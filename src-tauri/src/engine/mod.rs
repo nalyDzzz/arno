@@ -103,6 +103,7 @@ enum Request {
 #[derive(Clone)]
 pub struct Engine {
     jobs: edit::Jobs,
+    qpdf: edit::Qpdf,
     sender: mpsc::Sender<Request>,
     generations: Arc<Generations>,
 }
@@ -148,6 +149,7 @@ impl Engine {
         ready.recv().map_err(AppError::internal)??;
         Ok(Self {
             jobs: Default::default(),
+            qpdf: edit::Qpdf::new(&resources),
             sender,
             generations,
         })
@@ -600,6 +602,7 @@ mod tests {
         drop(rx);
         let engine = Engine {
             jobs: Default::default(),
+            qpdf: edit::Qpdf::new(&PathBuf::new()),
             sender,
             generations: Arc::default(),
         };

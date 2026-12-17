@@ -2,11 +2,16 @@
 //! Jobs own their file handles, snapshots and temporary paths. Only small
 //! requests, page probes and publication need to enter the PDFium queue.
 use super::*;
+mod compress;
 mod images;
+mod qpdf;
+mod rewrite;
 use super::save::temporary;
 use crate::engine::{Request, document, navigation};
 pub use images::{Format as ImageFormat, Orientation as ImageOrientation, Size as ImageSize};
 use pdfium_render::prelude::Pdfium;
+pub(in crate::engine) use qpdf::Qpdf;
+use rewrite::{Encryption, Rewrite, RewriteResult};
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -56,6 +61,10 @@ fn preflight(paths: impl Iterator<Item = Result<PathBuf>>) -> Result<Vec<PathBuf
     rename_all_fields = "camelCase"
 )]
 pub enum OrganizeJob {
+    Rewrite {
+        doc_id: DocId,
+        options: Rewrite,
+    },
     ImagesToPdf {
         paths: Vec<String>,
         path: String,
@@ -81,11 +90,15 @@ pub enum OrganizeJob {
         allow_invalidating_signatures: bool,
     },
     Extract {
+        #[serde(default)]
+        keep_encryption: bool,
         doc_id: DocId,
         pages: Vec<usize>,
         path: String,
     },
     Split {
+        #[serde(default)]
+        keep_encryption: bool,
         doc_id: DocId,
         split: SplitMode,
         directory: String,
@@ -110,6 +123,8 @@ pub struct JobProgress {
 #[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JobResult {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rewrite: Option<RewriteResult>,
     pub paths: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub edit: Option<EditResult>,
@@ -174,6 +189,7 @@ pub(super) fn budget(bytes: u64) -> Result<()> {
 }
 
 struct Source {
+    encrypted: bool,
     file: File,
     suffix: preview::Tail,
     password: Option<String>,
@@ -187,13 +203,24 @@ impl Source {
         if doc.needs_repair {
             return Err(repair());
         }
+        Self::current(doc, bookmarks)
+    }
+
+    fn current(doc: &Document, bookmarks: bool) -> Result<Self> {
         if doc.editor.as_ref().is_some_and(|e| e.lock.is_none()) {
             return Err(invalid(
                 "Source lock lost. Save As before extracting pages.",
             ));
         }
         Ok(Self {
-            file: locked(&doc.path)?,
+            encrypted: !matches!(
+                doc.pdf.permissions().security_handler_revision(),
+                Ok(pdfium_render::prelude::PdfSecurityHandlerRevision::Unprotected)
+            ),
+            file: match doc.editor.as_ref().and_then(|e| e.repaired.as_ref()) {
+                Some(repair) => File::open(&repair.path)?,
+                None => locked(&doc.path)?,
+            },
             suffix: doc
                 .editor
                 .as_ref()
@@ -239,6 +266,9 @@ impl Source {
                 self.count,
                 Some(&mut ranges),
             )?;
+            if file.get_prev_documents().was_encrypted() != self.encrypted {
+                return Err(save::failed("Readers disagree on source encryption"));
+            }
             let mut editor = Editor::from_source(file, pages, Some(self.file));
             editor.deferred_images = ranges;
             Ok((editor, self.password))
@@ -320,6 +350,9 @@ impl Engine {
         progress.report(0, 0)?;
         let mut staged = Vec::new();
         match job {
+            OrganizeJob::Rewrite { doc_id, options } => {
+                return self.rewrite(doc_id, options, progress).await;
+            }
             OrganizeJob::ImagesToPdf {
                 paths,
                 path,
@@ -333,7 +366,7 @@ impl Engine {
                 let pdf =
                     background(move || images::create(paths, size, margin, orientation, &notify))
                         .await?;
-                staged.push(self.stage_pdf(pdf, path.into(), count).await?);
+                staged.push(self.stage_pdf(pdf, path.into(), count, None).await?);
             }
             OrganizeJob::ExportImages {
                 doc_id,
@@ -371,19 +404,23 @@ impl Engine {
                         Ok((e.version(), e.target()?, current_size))
                     })
                     .await?;
-                let source = self
+                let (source, info) = self
                     .pdfium_op(move |pdfium| {
                         let guard = locked(&path)?;
                         budget(current_size.saturating_add(guard.metadata()?.len()))?;
-                        let (doc, _) =
+                        let (doc, info) =
                             document::open(pdfium, String::new(), path, password.as_deref())?;
-                        Source::snapshot(&doc, false)
+                        require(doc.permissions.copy)?;
+                        Ok((Source::current(&doc, false)?, info))
                     })
                     .await
                     .map_err(source_error)?;
                 let indexes = organize::selection(source.count, pages)?;
                 progress.report(0, indexes.len())?;
-                let editor = source.load(self, &progress).await.map_err(source_error)?;
+                let editor = source
+                    .load_for_merge(self, info, current_size, &progress)
+                    .await
+                    .map_err(source_error)?;
                 let notify = progress.clone();
                 let bundle = background(move || {
                     editor.copy_pages(&indexes, destination, false, |n| {
@@ -410,10 +447,11 @@ impl Engine {
                     .await?;
                 return Ok(JobResult {
                     edit: Some(edit),
-                    paths: vec![],
+                    ..Default::default()
                 });
             }
             OrganizeJob::Extract {
+                keep_encryption,
                 doc_id,
                 pages,
                 path,
@@ -423,16 +461,26 @@ impl Engine {
                     .document(doc_id, |doc| Source::snapshot(doc, false))
                     .await?;
                 let indexes = organize::selection(source.count, Some(pages))?;
+                let password = source.password.clone().unwrap_or_default();
                 let editor = source.load(self, &progress).await.map_err(source_error)?;
+                let enc = Encryption::for_subset(
+                    &editor,
+                    password,
+                    keep_encryption,
+                    &self.qpdf,
+                    &progress,
+                )
+                .await?;
                 let len = indexes.len();
                 let progress = progress.clone();
                 let pdf = background(move || {
                     subset(&editor, &indexes, |n| progress.report(n, indexes.len()))
                 })
                 .await?;
-                staged.push(self.stage_pdf(pdf, path.into(), len).await?);
+                staged.push(self.stage_pdf(pdf, path.into(), len, enc).await?);
             }
             OrganizeJob::Split {
+                keep_encryption,
                 doc_id,
                 split,
                 directory,
@@ -451,7 +499,16 @@ impl Engine {
                 )?;
                 let total = parts.len();
                 progress.report(0, total)?;
+                let password = source.password.clone().unwrap_or_default();
                 let editor = Arc::new(source.load(self, &progress).await?);
+                let enc = Encryption::for_subset(
+                    &editor,
+                    password,
+                    keep_encryption,
+                    &self.qpdf,
+                    &progress,
+                )
+                .await?;
                 for (i, (indexes, path)) in parts.into_iter().zip(paths).enumerate() {
                     progress.check()?;
                     let len = indexes.len();
@@ -459,7 +516,7 @@ impl Engine {
                     let cancel = progress.clone();
                     let pdf =
                         background(move || subset(&src, &indexes, |_| cancel.check())).await?;
-                    staged.push(self.stage_pdf(pdf, path, len).await?);
+                    staged.push(self.stage_pdf(pdf, path, len, enc.clone()).await?);
                     progress.report(i + 1, total)?;
                 }
             }
@@ -472,9 +529,15 @@ impl Engine {
         mut pdf: lopdf::Document,
         path: PathBuf,
         count: usize,
+        encryption: Option<Arc<Encryption>>,
     ) -> Result<Staged> {
-        let staged = background(move || {
-            let mut temp = temporary(&path)?;
+        let (staged, password) = background(move || {
+            // Never put an unencrypted intermediate in the destination directory.
+            let mut temp = if encryption.is_some() {
+                tempfile::NamedTempFile::new()?
+            } else {
+                temporary(&path)?
+            };
             let expected: Vec<_> = pdf.get_pages().into_values().collect();
             pdf.save_to(temp.as_file_mut())?;
             temp.as_file().sync_all()?;
@@ -487,15 +550,33 @@ impl Engine {
                     "Output page tree changed during serialization",
                 ));
             }
-            Ok(Staged {
-                temp: temp.into_temp_path(),
-                path,
-            })
+            let mut password = None;
+            if let Some(enc) = encryption {
+                let output = temporary(&path)?;
+                password = Some(enc.apply(temp.path(), output.as_file())?);
+                output.as_file().sync_all()?;
+                let (file, _) = Editor::parse(
+                    read_source(&mut output.reopen()?)?,
+                    password.as_deref(),
+                    count,
+                )?;
+                if !file.get_prev_documents().was_encrypted() {
+                    return Err(save::failed("Output encryption was lost"));
+                }
+                temp = output;
+            }
+            Ok((
+                Staged {
+                    temp: temp.into_temp_path(),
+                    path,
+                },
+                password,
+            ))
         })
         .await?;
         self.pdfium_op(move |pdfium| {
             let pdf = pdfium
-                .load_pdf_from_reader(File::open(&staged.temp)?, None)
+                .load_pdf_from_reader(File::open(&staged.temp)?, password.as_deref())
                 .map_err(|e| AppError::new(ErrorCode::SaveFailed, e.to_string()))?;
             if !document::valid_xref(&pdf)
                 || pdf.pages().len() as usize != count
@@ -607,5 +688,8 @@ fn publish(files: Vec<Staged>, progress: &Progress) -> Result<JobResult> {
         }
         paths.push(file.path.to_string_lossy().into_owned());
     }
-    Ok(JobResult { paths, edit: None })
+    Ok(JobResult {
+        paths,
+        ..Default::default()
+    })
 }

@@ -2,6 +2,10 @@
 use std::path::Path;
 
 pub fn check(path: &str, password: &str, signed: bool) {
+    check_against(path, password, signed, None)
+}
+
+pub fn check_against(path: &str, password: &str, signed: bool, reference: Option<(&str, &str)>) {
     let file = lopdf::Document::load_with_password(path, password).unwrap();
     assert_eq!(file.xref_recovery, None, "{path}");
     let mut command = std::process::Command::new("python");
@@ -9,6 +13,9 @@ pub fn check(path: &str, password: &str, signed: bool) {
         .arg("-I")
         .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/check-pdf.py"))
         .args([path, "--password", password]);
+    if let Some((original, pw)) = reference {
+        command.args(["--reference", original, "--reference-password", pw]);
+    }
     if signed {
         command.arg("--signed");
     }

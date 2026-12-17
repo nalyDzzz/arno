@@ -1,0 +1,630 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+use super::*;
+use crate::engine::DocumentInfo;
+use std::io::{Seek, Write};
+use tempfile::NamedTempFile;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Rewrite {
+    path: Option<String>,
+    #[serde(default)]
+    linearize: bool,
+    #[serde(default)]
+    allow_invalidating_signatures: bool,
+    #[serde(flatten)]
+    action: Action,
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "action",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+enum Action {
+    Repair,
+    Clean,
+    Compress {
+        preset: Preset,
+    },
+    Encrypt {
+        current_owner_password: Option<String>,
+        user_password: String,
+        owner_password: String,
+        permissions: Permissions,
+    },
+    Decrypt {
+        current_owner_password: Option<String>,
+    },
+}
+
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "camelCase")]
+enum Preset {
+    Lossless,
+    Balanced,
+    Strong,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Permissions {
+    print: Print,
+    copy: bool,
+    assemble: bool,
+    annotate: bool,
+    fill_forms: bool,
+    modify: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Print {
+    None,
+    Low,
+    Full,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RewriteResult {
+    pub bytes_before: u64,
+    pub bytes_after: u64,
+    pub kept_original: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub document: Option<DocumentInfo>,
+}
+
+fn file_arg(path: &Path) -> Result<String> {
+    std::path::absolute(path)?
+        .into_os_string()
+        .into_string()
+        .map_err(|_| invalid("Invalid temporary path"))
+}
+
+impl Source {
+    // Never give the child the actual source path. The editor may have
+    // unsaved changes and qpdf needs a seekable, private input.
+    pub(super) fn materialize(mut self, progress: &Progress) -> Result<NamedTempFile> {
+        let mut temp = NamedTempFile::new()?;
+        let mut buffer = [0; 65536];
+        loop {
+            progress.check()?;
+            let n = self.file.read(&mut buffer)?;
+            if n == 0 {
+                break;
+            }
+            temp.write_all(&buffer[..n])?;
+        }
+        self.suffix.copy_to(temp.as_file_mut())?;
+        Ok(temp)
+    }
+}
+
+impl Qpdf {
+    fn require_owner(&self, path: &Path, password: &str, progress: &Progress) -> Result<()> {
+        let mut out = tempfile::tempfile()?;
+        self.run(
+            &[
+                "--json".into(),
+                "--json-key=encrypt".into(),
+                format!("--password={password}"),
+                file_arg(path)?,
+            ],
+            &out,
+            progress,
+            false,
+        )?;
+        out.rewind()?;
+        let data: serde_json::Value =
+            serde_json::from_reader(out.take(65536)).map_err(save::failed)?;
+        let security = &data["encrypt"];
+        require(
+            security["encrypted"] == false
+                || security["ownerpasswordmatched"] == true
+                || security["capabilities"]
+                    .as_object()
+                    .is_some_and(|c| !c.is_empty() && c.values().all(|v| v == true)),
+        )
+    }
+}
+
+fn structure() -> Vec<String> {
+    [
+        "--object-streams=generate",
+        "--compress-streams=y",
+        "--recompress-flate",
+        "--compression-level=9",
+        "--remove-unreferenced-resources=yes",
+    ]
+    .map(String::from)
+    .into()
+}
+
+struct Candidate {
+    password: Option<String>,
+    encrypted: bool,
+    editor: Editor,
+    // Drop the exclusive read handle before removing its file on Windows.
+    temp: TempPath,
+    bytes_before: u64,
+}
+
+impl Rewrite {
+    fn repair(&self) -> bool {
+        matches!(self.action, Action::Repair)
+    }
+
+    fn prepare(
+        &self,
+        source: Source,
+        qpdf: &Qpdf,
+        target: &Path,
+        encrypted: bool,
+        progress: &Progress,
+    ) -> Result<Option<Candidate>> {
+        let mut password = source.password.clone();
+        let count = source.count;
+        let mut input = source.materialize(progress)?;
+        let bytes_before = input.as_file().metadata()?.len();
+        progress.report(1, 4)?;
+        let mut args = structure();
+        if self.linearize {
+            args.push("--linearize".into());
+        }
+        let mut output_encrypted = encrypted;
+        if let Action::Encrypt {
+            current_owner_password,
+            ..
+        }
+        | Action::Decrypt {
+            current_owner_password,
+        } = &self.action
+            && encrypted
+        {
+            if let Some(owner) = current_owner_password {
+                password = Some(owner.clone());
+            }
+            qpdf.require_owner(
+                input.path(),
+                password.as_deref().unwrap_or_default(),
+                progress,
+            )?;
+        }
+        if let Some(p) = &password {
+            args.push(format!("--password={p}"));
+        }
+        match &self.action {
+            Action::Encrypt {
+                user_password,
+                owner_password,
+                permissions: p,
+                ..
+            } => {
+                if owner_password.is_empty()
+                    || user_password == owner_password
+                    || user_password.len() > 127
+                    || owner_password.len() > 127
+                {
+                    return Err(invalid(
+                        "Use a nonempty, distinct owner password and at most 127 UTF-8 bytes per password",
+                    ));
+                }
+                let print = match p.print {
+                    Print::None => "none",
+                    Print::Low => "low",
+                    Print::Full => "full",
+                };
+                let yn = |v| if v { "y" } else { "n" };
+                args.extend([
+                    "--encrypt".into(),
+                    format!("--user-password={user_password}"),
+                    format!("--owner-password={owner_password}"),
+                    "--bits=256".into(),
+                    format!("--print={print}"),
+                    format!("--extract={}", yn(p.copy)),
+                    format!("--assemble={}", yn(p.assemble)),
+                    format!("--annotate={}", yn(p.annotate)),
+                    format!("--form={}", yn(p.fill_forms)),
+                    format!("--modify-other={}", yn(p.modify)),
+                    "--".into(),
+                ]);
+                password = Some(owner_password.clone());
+                output_encrypted = true;
+            }
+            Action::Decrypt { .. } => {
+                args.push("--decrypt".into());
+                password = None;
+                output_encrypted = false;
+            }
+            Action::Compress {
+                preset: Preset::Balanced,
+            } => {
+                input = compress::downsample(input, password.as_deref(), count, 180., 82, progress)?
+            }
+            Action::Compress {
+                preset: Preset::Strong,
+            } => {
+                input = compress::downsample(input, password.as_deref(), count, 100., 60, progress)?
+            }
+            _ => {}
+        }
+        progress.report(2, 4)?;
+        let out = if self.repair() {
+            NamedTempFile::new()?
+        } else {
+            temporary(target)?
+        };
+        args.extend([file_arg(input.path())?, "-".into()]);
+        qpdf.run(&args, out.as_file(), progress, self.repair())?;
+        out.as_file().sync_all().map_err(save::io_error)?;
+        progress.report(3, 4)?;
+        let size = out.as_file().metadata()?.len();
+        if matches!(self.action, Action::Compress { .. }) && size >= bytes_before {
+            return Ok(None);
+        }
+        budget(size)?;
+        let temp = out.into_temp_path();
+        let mut lock = locked(
+            temp.to_str()
+                .ok_or_else(|| invalid("Invalid temporary path"))?,
+        )?;
+        let bytes = read_source(&mut lock)?;
+        let (file, pages) =
+            Editor::parse(bytes, password.as_deref(), count).map_err(save::failed)?;
+        let editor = Editor::from_source(file, pages, Some(lock));
+        Ok(Some(Candidate {
+            temp,
+            password,
+            encrypted: output_encrypted,
+            editor,
+            bytes_before,
+        }))
+    }
+}
+
+impl Engine {
+    pub(super) async fn rewrite(
+        &self,
+        id: DocId,
+        options: Rewrite,
+        progress: Progress,
+    ) -> Result<JobResult> {
+        let repairing = options.repair();
+        if repairing && (options.path.is_some() || options.linearize) {
+            return Err(invalid("Repair does not publish a file"));
+        }
+        if let Some(path) = &options.path {
+            preflight(std::iter::once(Ok(path.into())))?;
+        }
+        let allow = options.allow_invalidating_signatures;
+        let lossy = matches!(
+            options.action,
+            Action::Compress {
+                preset: Preset::Balanced | Preset::Strong
+            }
+        );
+        let (source, path, version, encrypted, bytes_before) = self
+            .document(id.clone(), move |doc| {
+                if doc.signed && !allow {
+                    return Err(AppError::new(
+                        ErrorCode::SignedDocument,
+                        "Rewriting invalidates digital signatures. Confirm to continue.",
+                    ));
+                }
+                // Confirmation covers signature invalidation only. DocMDP
+                // never permits rewriting the certified byte ranges.
+                require(!doc.certified)?;
+                if doc.needs_repair && !repairing {
+                    return Err(repair());
+                }
+                if repairing && !doc.needs_repair {
+                    return Err(invalid("This document does not require repair"));
+                }
+                if lossy {
+                    require(doc.permissions.modify)?;
+                }
+                let source = Source::current(doc, false)?;
+                let size = source
+                    .file
+                    .metadata()?
+                    .len()
+                    .saturating_add(source.suffix.len as u64);
+                budget(size)?;
+                let encrypted = source.encrypted;
+                Ok((
+                    source,
+                    doc.path.clone(),
+                    doc.editor.as_ref().map(Editor::version),
+                    encrypted,
+                    size,
+                ))
+            })
+            .await?;
+        let target = options.path.clone().unwrap_or_else(|| path.clone());
+        let dest = target.clone();
+        let qpdf = self.qpdf.clone();
+        let notify = progress.clone();
+        let candidate = background(move || {
+            options.prepare(source, &qpdf, Path::new(&dest), encrypted, &notify)
+        })
+        .await?;
+        let doc_id = id.clone();
+        self.queued_document(id, Request::JobSlice, move |doc| {
+            progress.check()?;
+            if path != doc.path || version != doc.editor.as_ref().map(Editor::version) {
+                return Err(AppError::new(
+                    ErrorCode::DocumentChanged,
+                    "Document changed during rewrite. Retry the operation.",
+                ));
+            }
+            let Some(candidate) = candidate else {
+                progress.report(4, 4)?;
+                return Ok(JobResult {
+                    rewrite: Some(RewriteResult {
+                        bytes_before,
+                        bytes_after: bytes_before,
+                        kept_original: true,
+                        document: None,
+                    }),
+                    ..Default::default()
+                });
+            };
+            candidate.install(doc, doc_id, target, repairing, &progress)
+        })
+        .await
+    }
+}
+
+impl Candidate {
+    fn install(
+        self,
+        doc: &mut Document,
+        id: DocId,
+        target: String,
+        repairing: bool,
+        progress: &Progress,
+    ) -> Result<JobResult> {
+        let Self {
+            temp,
+            mut editor,
+            encrypted,
+            password,
+            bytes_before,
+        } = self;
+        let (candidate, mut info) = document::open(
+            doc.pdfium,
+            id,
+            temp.to_string_lossy().into_owned(),
+            password.as_deref(),
+        )
+        .map_err(save::failed)?;
+        if info.is_encrypted != encrypted
+            || info.needs_repair
+            || info.page_count != editor.pages.len()
+            || info.pages.iter().any(|p| p.broken)
+        {
+            return Err(save::failed("Rewritten file failed PDFium validation"));
+        }
+        for (i, page) in info.pages.iter_mut().enumerate() {
+            let old = doc.pdf.pages().page_size(i as i32).map_err(save::failed)?;
+            if (page.width - old.width().value).abs() > 0.01
+                || (page.height - old.height().value).abs() > 0.01
+            {
+                return Err(save::failed("Rewrite changed page dimensions"));
+            }
+            if let Some(previous) = &doc.editor {
+                let key = previous.pages[i];
+                page.id = previous
+                    .initial
+                    .get(&key)
+                    .cloned()
+                    .unwrap_or_else(|| object_id(key));
+                editor.initial.insert(editor.pages[i], page.id.clone());
+                editor.file.new_document.max_id = editor
+                    .file
+                    .new_document
+                    .max_id
+                    .max(previous.file.new_document.max_id);
+            }
+        }
+        let certified = candidate.certified;
+        drop(candidate);
+        editor
+            .initialize(doc.pdfium, password.as_deref())
+            .map_err(save::failed)?;
+        // Invalidate outstanding print, OCR, merge, close and search snapshots.
+        let state = doc.editor.as_ref().map_or(1, |e| e.next + 1);
+        editor.state = state;
+        editor.published = state;
+        editor.next = state;
+        for i in 0..info.page_count as u32 {
+            let revision = doc
+                .editor
+                .as_ref()
+                .and_then(|e| e.revisions.get(&i))
+                .copied()
+                .unwrap_or_default();
+            editor.revisions.insert(i, revision + 1);
+        }
+        info.path = target.clone();
+        info.file_name = Path::new(&target)
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        info.dirty = repairing;
+        let mut paths = vec![];
+        if !repairing && target == doc.path {
+            doc.editor()?;
+        }
+        progress.report(4, 4)?;
+        let reader = if repairing {
+            let reader = File::open(&temp)?;
+            editor.repaired = Some(Repaired {
+                _lock: editor
+                    .lock
+                    .take()
+                    .ok_or_else(|| save::failed("Missing repair lock"))?,
+                path: temp,
+            });
+            editor.lock = Some(locked(&target)?);
+            reader
+        } else {
+            drop(editor.lock.take());
+            let lock = doc.publish_verified(
+                temp,
+                &target,
+                editor.file.get_prev_documents_bytes(),
+                target == doc.path,
+            )?;
+            let reader = lock.try_clone().map_err(save::failed)?;
+            editor.lock = Some(lock);
+            editor.saved = state;
+            paths.push(target.clone());
+            reader
+        };
+        doc.pdf = doc
+            .pdfium
+            .load_pdf_from_reader(reader, password.as_deref())
+            .map_err(save::failed)?;
+        doc.password = password;
+        doc.path = target;
+        doc.signed = info.signed;
+        doc.certified = certified;
+        doc.needs_repair = false;
+        doc.permissions = info.permissions;
+        doc.reset_geometry(&info.pages);
+        let edit = editor.status(0..info.page_count as u32);
+        doc.editor = Some(editor);
+        Ok(JobResult {
+            paths,
+            edit: Some(edit),
+            rewrite: Some(RewriteResult {
+                bytes_before,
+                bytes_after: info.file_size,
+                kept_original: false,
+                document: Some(info),
+            }),
+        })
+    }
+}
+
+// A split reuses one immutable encryption source across all output parts.
+pub(super) struct Encryption {
+    source: NamedTempFile,
+    password: String,
+    qpdf: Qpdf,
+    progress: Progress,
+}
+
+impl Encryption {
+    pub(super) async fn for_subset(
+        editor: &Editor,
+        password: String,
+        keep: bool,
+        qpdf: &Qpdf,
+        progress: &Progress,
+    ) -> Result<Option<Arc<Self>>> {
+        if !keep || !editor.file.get_prev_documents().was_encrypted() {
+            return Ok(None);
+        }
+        let mut file = editor
+            .lock
+            .as_ref()
+            .ok_or_else(|| invalid("Missing source file"))?
+            .try_clone()?;
+
+        let source = background(move || {
+            file.rewind()?;
+            let mut temp = NamedTempFile::new()?;
+            std::io::copy(&mut file, &mut temp)?;
+            Ok(temp)
+        })
+        .await?;
+        Ok(Some(Arc::new(Self {
+            source,
+            password,
+            qpdf: qpdf.clone(),
+            progress: progress.clone(),
+        })))
+    }
+
+    pub(super) fn apply(&self, path: &Path, out: &File) -> Result<String> {
+        let args = [
+            format!("--copy-encryption={}", file_arg(self.source.path())?),
+            format!("--encryption-file-password={}", self.password),
+            file_arg(path)?,
+            "-".into(),
+        ];
+        self.qpdf.run(&args, out, &self.progress, false)?;
+        Ok(self.password.clone())
+    }
+}
+
+impl Source {
+    pub(super) async fn load_for_merge(
+        mut self,
+        engine: &Engine,
+        info: DocumentInfo,
+        current_size: u64,
+        progress: &Progress,
+    ) -> Result<Editor> {
+        // Retry parser failures only. Never paper over ambiguous page identity,
+        // a permission denial or a mismatch between the readers.
+        if !info.needs_repair {
+            let attempt = Source {
+                encrypted: self.encrypted,
+                file: self.file.try_clone()?,
+                password: self.password.clone(),
+                count: self.count,
+                suffix: Default::default(),
+                bookmarks: vec![],
+            };
+            match attempt.load(engine, progress).await {
+                Err(e) if matches!(e.code, ErrorCode::SourceInvalid | ErrorCode::NeedsRepair) => {
+                    self.file.rewind()?
+                }
+                other => return other,
+            }
+        }
+        let qpdf = engine.qpdf.clone();
+        let notify = progress.clone();
+        let password = self.password.clone();
+        let temp = background(move || {
+            let mut args = structure();
+            if let Some(p) = self.password.as_ref() {
+                args.push(format!("--password={p}"));
+            }
+            let input = self.materialize(&notify)?;
+            let out = NamedTempFile::new()?;
+            args.extend([file_arg(input.path())?, "-".into()]);
+            qpdf.run(&args, out.as_file(), &notify, true)?;
+            budget(current_size.saturating_add(out.as_file().metadata()?.len()))?;
+            Ok(out.into_temp_path())
+        })
+        .await?;
+        progress.check()?;
+        let (src, temp) = engine
+            .pdfium_op(move |pdfium| {
+                let (doc, normalized) =
+                    document::open(pdfium, String::new(), file_arg(&temp)?, password.as_deref())?;
+                if normalized.is_encrypted != info.is_encrypted
+                    || normalized.page_count != info.page_count
+                    || normalized.pages.iter().zip(info.pages).any(|(a, b)| {
+                        a.broken || b.broken || a.width != b.width || a.height != b.height
+                    })
+                {
+                    return Err(invalid("Normalization changed the source pages"));
+                }
+                Ok((Source::snapshot(&doc, false)?, temp))
+            })
+            .await?;
+        let mut editor = src.load(engine, progress).await?;
+        // Page probes have finished. Release the Windows lock before TempPath.
+        editor.lock = None;
+        drop(temp);
+        Ok(editor)
+    }
+}

@@ -38,6 +38,10 @@ export const errorCodes = [
   "invalidEdit",
   "signedDocument",
   "documentChanged",
+  "qpdfUnavailable",
+  "qpdfFailed",
+  "qpdfWarning",
+  "qpdfTimeout",
   "sourceInvalid",
   "pathExists",
   "tooLarge",
@@ -347,7 +351,33 @@ export type SplitMode =
   | { mode: "ranges"; ranges: number[][] }
   | { mode: "every"; count: number }
   | { mode: "bookmarks" };
+export interface PdfPermissions {
+  print: "none" | "low" | "full";
+  copy: boolean;
+  assemble: boolean;
+  annotate: boolean;
+  fillForms: boolean;
+  modify: boolean;
+}
+
+export type RewriteOptions = { allowInvalidatingSignatures?: boolean } & (
+  | { action: "repair" }
+  | ({ path?: string; linearize?: boolean } & (
+      | { action: "clean" }
+      | { action: "compress"; preset: "lossless" | "balanced" | "strong" }
+      | { action: "encrypt"; currentOwnerPassword?: string; userPassword: string;
+          ownerPassword: string; permissions: PdfPermissions }
+      | { action: "decrypt"; currentOwnerPassword?: string }
+    ))
+);
+export interface RewriteResult {
+  bytesBefore: number;
+  bytesAfter: number;
+  keptOriginal: boolean;
+  document?: OpenedDocument;
+}
 export type OrganizeJob =
+  | { kind: "rewrite"; docId: DocId; options: RewriteOptions }
   | {
       kind: "insertFile";
       docId: DocId;
@@ -357,11 +387,12 @@ export type OrganizeJob =
       target: number;
       allowInvalidatingSignatures?: boolean;
     }
-  | { kind: "extract"; docId: DocId; pages: number[]; path: string }
+  | { kind: "extract"; docId: DocId; pages: number[]; path: string; keepEncryption?: boolean }
   | {
       kind: "split";
       docId: DocId;
       split: SplitMode;
+      keepEncryption?: boolean;
       directory: string;
       pattern: string;
     }
@@ -387,6 +418,7 @@ export interface JobProgress {
   total: number;
 }
 export interface JobResult {
+  rewrite?: RewriteResult;
   paths: string[];
   edit?: EditResult;
 }

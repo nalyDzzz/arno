@@ -13,10 +13,10 @@ mod destinations;
 mod jobs;
 mod labels;
 mod layers;
-pub(super) use jobs::Jobs;
 pub use jobs::{
     ImageFormat, ImageOrientation, ImageSize, JobProgress, JobResult, OrganizeJob, SplitMode,
 };
+pub(super) use jobs::{Jobs, Qpdf};
 mod organize;
 pub use organize::OrganizeEdit;
 mod preview;
@@ -173,12 +173,21 @@ impl Change {
 
 type ImageRanges = BTreeMap<ObjectId, std::ops::Range<usize>>;
 
+// A repaired document keeps two locks until Save: one on the damaged
+// original and one here on the prefix used by previews and output jobs.
+// Field order releases the Windows lock before attempting deletion.
+struct Repaired {
+    _lock: File,
+    path: tempfile::TempPath,
+}
+
 pub(super) struct Editor {
     deferred_images: ImageRanges,
     removed_content_recoverable: bool,
     file: IncrementalDocument,
     ids: BTreeMap<(ObjectId, ObjectId), String>,
-    initial: BTreeMap<ObjectId, usize>,
+    initial: BTreeMap<ObjectId, String>,
+    repaired: Option<Repaired>,
     published_pages: Vec<ObjectId>,
     original_max: u32,
     pages: Vec<ObjectId>,
@@ -281,7 +290,16 @@ impl Editor {
                 ..lopdf::LoadOptions::with_password(password.unwrap_or_default())
             },
         )
-        .map_err(|e| unsupported(format!("Cannot edit this PDF: {e}")))?;
+        .map_err(|e| {
+            if images.is_some() {
+                AppError::new(
+                    ErrorCode::SourceInvalid,
+                    format!("Cannot parse PDF source: {e}"),
+                )
+            } else {
+                unsupported(format!("Cannot edit this PDF: {e}"))
+            }
+        })?;
         if !bytes.starts_with(b"%PDF-") || pdf.xref_recovery.is_some() || pdf.xref_start == 0 {
             return Err(repair());
         }
@@ -354,9 +372,20 @@ impl Editor {
             doc.pdf.pages().len() as usize,
         )?;
         let mut editor = Self::from_source(file, pages, Some(lock));
-        editor.verify_pages(doc.pdfium, doc.password.as_deref())?;
+        editor.initialize(doc.pdfium, doc.password.as_deref())?;
+        Ok(editor)
+    }
+
+    fn initialize(
+        &mut self,
+        pdfium: &'static pdfium_render::prelude::Pdfium,
+        password: Option<&str>,
+    ) -> Result<()> {
+        self.verify_pages(pdfium, password)?;
+        let editor = self;
         // Freeze the original ordinal before any insertions or removals.
         let mut ids = BTreeMap::new();
+        let mut reserved = editor.file.new_document.max_id;
         for page in 0..editor.pages.len() as u32 {
             let mut seen = BTreeSet::new();
             for (i, obj) in editor.annots(page)?.iter().enumerate() {
@@ -368,8 +397,17 @@ impl Editor {
                         .map(string_value)
                         .unwrap_or_default();
                     let id = listing::slot(page, i, &nm);
+                    // qpdf renumbers indirect objects but keeps Recto /NM.
+                    // Never allocate that public ID a second time.
+                    if let Some((number, _)) = id.split_once('.')
+                        && let Ok(number) = number.parse::<u32>()
+                    {
+                        if number >= i32::MAX as u32 {
+                            return Err(unsupported("Invalid annotation id"));
+                        }
+                        reserved = reserved.max(number);
+                    }
                     if !seen.insert(id.clone())
-                        || (!id.starts_with("slot:") && id != object_id(key))
                         || ids.insert((editor.pages[page as usize], key), id).is_some()
                     {
                         return Err(unsupported("Ambiguous annotation identity"));
@@ -377,8 +415,9 @@ impl Editor {
                 }
             }
         }
+        editor.file.new_document.max_id = reserved;
         editor.ids = ids;
-        Ok(editor)
+        Ok(())
     }
 
     fn from_source(file: IncrementalDocument, pages: Vec<ObjectId>, lock: Option<File>) -> Self {
@@ -388,7 +427,12 @@ impl Editor {
             original_max: file.get_prev_documents().max_id,
             file,
             ids: BTreeMap::new(),
-            initial: pages.iter().enumerate().map(|(i, &k)| (k, i)).collect(),
+            initial: pages
+                .iter()
+                .enumerate()
+                .map(|(i, &k)| (k, format!("p{i}")))
+                .collect(),
+            repaired: None,
             published_pages: pages.clone(),
             pages,
             lock,
@@ -600,7 +644,8 @@ impl Document {
                         editor
                             .initial
                             .get(&key)
-                            .map_or_else(|| object_id(key), |i| format!("p{i}"))
+                            .cloned()
+                            .unwrap_or_else(|| object_id(key))
                     })
                 });
                 if pages

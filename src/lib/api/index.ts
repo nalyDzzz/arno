@@ -12,6 +12,7 @@ import type {
   OrganizeEdit,
   OrganizeJob,
   JobProgress,
+  RewriteOptions,
   JobResult,
   Annotation,
   AnnotationPatch,
@@ -345,6 +346,16 @@ export function flattenForm(docId: DocId, pageIndex?: number) {
 
 export function organize(docId: DocId, edit: OrganizeEdit) {
   return invoke<EditResult>("organize", { docId, edit });
+}
+
+/** Omit path for in-place publication. Repair stays dirty until Save. */
+export function rewriteDocument(
+  docId: DocId,
+  options: RewriteOptions,
+  onProgress?: (progress: JobProgress) => void,
+  signal?: AbortSignal,
+) {
+  return runOrganizeJob({ kind: "rewrite", docId, options }, onProgress, signal);
 }
 
 export function cancelOrganizeJob(jobId: string) {
