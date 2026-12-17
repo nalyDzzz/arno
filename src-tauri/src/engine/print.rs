@@ -4,12 +4,17 @@ mod layout;
 mod tests;
 mod windows_print;
 
-use super::{DocId, Engine, Request, Worker, document::Document};
+use super::{DocId, Engine, Request, document::Document};
 use crate::error::{AppError, ErrorCode};
 use layout::Range;
 use pdfium_render::prelude::PdfiumLibraryBindingsAccessor;
 use serde::{Deserialize, Serialize};
-use windows_print::Printer;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, AtomicU32, Ordering},
+    mpsc,
+};
+use windows_print::{Bitmap, Printer};
 
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -115,20 +120,33 @@ pub struct Ticket {
 pub struct Selection {
     ticket: Ticket,
     printer: Printer,
-    #[cfg(test)]
-    output: std::path::PathBuf,
 }
 
-type Sink = Box<dyn Fn(PrintEvent) -> bool + Send>;
-pub(super) struct Job {
+pub(super) struct Control {
     pub doc_id: DocId,
-    pub id: String,
-    source: Source,
-    options: PrintOptions,
-    printer: Printer,
-    pages: std::vec::IntoIter<u32>,
-    count: u32,
-    send: Sink,
+    cancelled: AtomicBool,
+    thread: AtomicU32,
+}
+
+impl Control {
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Release);
+        windows_print::dismiss(self.thread.load(Ordering::Acquire));
+    }
+    fn check(&self) -> Result<(), AppError> {
+        if self.cancelled.load(Ordering::Acquire) {
+            Err(AppError::new(ErrorCode::Cancelled, "Printing cancelled"))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+trait PrintSink: Send + 'static {
+    fn start(&mut self, control: &Arc<Control>) -> Result<layout::Paper, AppError>;
+    fn page(&mut self, bitmap: Bitmap) -> Result<(), AppError>;
+    fn finish(&mut self) -> Result<(), AppError>;
+    fn abort(&mut self) -> Result<(), AppError>;
 }
 
 impl Engine {
@@ -155,38 +173,66 @@ impl Engine {
         selection: Selection,
         send: impl Fn(PrintEvent) -> bool + Send + 'static,
     ) -> Result<PrintOutcome, AppError> {
-        let Some(Selection {
-            ticket, printer, ..
-        }) = selection.start().await?
-        else {
-            send(PrintEvent::Cancelled);
-            return Ok(PrintOutcome::Cancelled);
-        };
-        let Ticket {
-            doc_id,
-            source,
-            options,
-            ranges,
-        } = ticket;
-        let pages: Vec<_> = ranges
-            .into_iter()
-            .flat_map(|(from, to)| from - 1..to)
-            .collect();
+        self.start_print(selection.ticket, selection.printer, send)
+            .await
+    }
+
+    async fn start_print(
+        &self,
+        ticket: Ticket,
+        mut sink: impl PrintSink,
+        send: impl Fn(PrintEvent) -> bool + Send + 'static,
+    ) -> Result<PrintOutcome, AppError> {
+        let engine = self.sender.clone();
         self.request(|reply| {
             Request::Document(Box::new(move |worker| {
+                if !worker.documents.contains_key(&ticket.doc_id) {
+                    let _ = reply.send(Err(AppError::missing_document()));
+                    return;
+                }
                 let id = worker.id();
-                let job = Job {
-                    doc_id,
-                    id: id.clone(),
-                    source,
-                    options,
-                    printer,
-                    count: pages.len() as u32,
-                    pages: pages.into_iter(),
-                    send: Box::new(send),
-                };
-                if reply.send(Ok(PrintOutcome::Started { job_id: id })).is_ok() {
-                    worker.scheduler.push(Request::PrintPage(Box::new(job)));
+                let job_id = id.clone();
+                let control = Arc::new(Control {
+                    doc_id: ticket.doc_id.clone(),
+                    cancelled: AtomicBool::new(false),
+                    thread: AtomicU32::new(0),
+                });
+                worker.prints.insert(id.clone(), control.clone());
+                let active = control.clone();
+                let started = std::thread::Builder::new()
+                    .name("recto-print".into())
+                    .spawn(move || {
+                        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            spool(&engine, &active, ticket, &mut sink, &send)
+                        }))
+                        .unwrap_or_else(|_| Err(AppError::internal("Printer failed")));
+                        active.cancelled.store(true, Ordering::Release);
+                        let event = match result {
+                            Ok(()) => PrintEvent::Done,
+                            Err(error) => {
+                                let error = sink.abort().err().unwrap_or(error);
+                                if error.code == ErrorCode::Cancelled {
+                                    PrintEvent::Cancelled
+                                } else {
+                                    PrintEvent::Error { error }
+                                }
+                            }
+                        };
+                        active.thread.store(0, Ordering::Release);
+                        drop(sink);
+                        let _ = engine.send(Request::Document(Box::new(move |worker| {
+                            worker.prints.remove(&job_id);
+                        })));
+                        send(event);
+                    });
+                if let Err(e) = started {
+                    worker.prints.remove(&id);
+                    let _ = reply.send(Err(e.into()));
+                } else if reply
+                    .send(Ok(PrintOutcome::Started { job_id: id }))
+                    .is_err()
+                {
+                    control.cancel();
                 }
             }))
         })
@@ -196,74 +242,84 @@ impl Engine {
     pub async fn cancel_print(&self, id: String) -> Result<(), AppError> {
         self.request(|reply| {
             Request::Document(Box::new(move |worker| {
-                let result =
-                    worker.guarded(None, |w| w.scheduler.cancel_prints(|job| job.id == id));
-                let _ = reply.send(result);
+                if let Some(job) = worker.prints.get(&id) {
+                    job.cancel();
+                }
+                let _ = reply.send(Ok(()));
             }))
         })
         .await
     }
 }
 
-impl Job {
-    fn slice(&mut self, doc: &Document) -> Result<bool, AppError> {
-        if self.source != Source::read(doc)? {
-            return Err(AppError::new(
-                ErrorCode::InvalidEdit,
-                "The document changed during printing",
-            ));
-        }
-        let Some(index) = self.pages.next() else {
-            self.printer.finish()?;
-            (self.send)(PrintEvent::Done);
-            return Ok(false);
-        };
-        self.printer
-            .page(doc, index, &self.options, self.source.degraded)?;
-        if !(self.send)(PrintEvent::Progress {
-            pages_printed: self.count - self.pages.len() as u32,
-            page_count: self.count,
-        }) {
-            self.printer.abort()?;
-            return Ok(false);
-        }
-        // Even the last page yields before committing the job, so cancellation
-        // queued during that page has a chance to reach AbortDoc.
-        Ok(true)
-    }
-
-    pub fn cancel(&mut self) -> Result<(), AppError> {
-        match self.printer.abort() {
-            Ok(()) => {
-                (self.send)(PrintEvent::Cancelled);
-                Ok(())
-            }
-            Err(error) => {
-                (self.send)(PrintEvent::Error {
-                    error: AppError::new(error.code, &error.message),
+// Two credits, each returned only when the printer consumes a page.
+// Never wait for capacity or a driver call on the engine. The last empty
+// slice checks the source revision again before committing the spool job.
+fn spool(
+    engine: &mpsc::Sender<Request>,
+    control: &Arc<Control>,
+    ticket: Ticket,
+    sink: &mut impl PrintSink,
+    send: &impl Fn(PrintEvent) -> bool,
+) -> Result<(), AppError> {
+    control.check()?;
+    let paper = sink.start(control)?;
+    let mut pages = ticket.ranges.iter().flat_map(|&(a, b)| a - 1..b);
+    let count = ticket.ranges.iter().map(|(a, b)| b - a + 1).sum();
+    let source = Arc::new(ticket.source);
+    let options = Arc::new(ticket.options);
+    let request = |page: Option<u32>| {
+        let (tx, rx) = mpsc::sync_channel(1);
+        let source = source.clone();
+        let control = control.clone();
+        let options = options.clone();
+        engine
+            .send(Request::JobSlice(Box::new(move |worker| {
+                let id = &control.doc_id;
+                let result = worker.guarded(Some(id), |worker| {
+                    control.check()?;
+                    let doc = worker
+                        .documents
+                        .get(id)
+                        .ok_or_else(AppError::missing_document)?;
+                    if *source != Source::read(doc)? {
+                        return Err(AppError::new(
+                            ErrorCode::InvalidEdit,
+                            "The document changed during printing",
+                        ));
+                    }
+                    page.map(|i| windows_print::render(paper, doc, i, &options, source.degraded))
+                        .transpose()
                 });
-                Err(error)
-            }
-        }
+                let _ = tx.send(result);
+            })))
+            .map_err(|_| AppError::engine_unavailable())?;
+        Ok::<_, AppError>(rx)
+    };
+    let mut pending = std::collections::VecDeque::new();
+    for i in pages.by_ref().take(2) {
+        pending.push_back(request(Some(i))?);
     }
-}
-
-impl Worker<'_> {
-    pub(super) fn print_page(&mut self, mut job: Box<Job>) {
-        let id = job.doc_id.clone();
-        match self.guarded(Some(&id), |worker| {
-            let doc = worker
-                .documents
-                .get(&id)
-                .ok_or_else(AppError::missing_document)?;
-            job.slice(doc)
+    let mut printed = 0;
+    while let Some(rx) = pending.pop_front() {
+        let page = rx.recv().map_err(|_| AppError::engine_unavailable())??;
+        control.check()?;
+        sink.page(page.ok_or_else(|| AppError::internal("Missing print page"))?)?;
+        printed += 1;
+        if !send(PrintEvent::Progress {
+            pages_printed: printed,
+            page_count: count,
         }) {
-            Ok(true) => self.scheduler.push(Request::PrintPage(job)),
-            Ok(false) => {}
-            Err(error) => {
-                let error = job.printer.abort().err().unwrap_or(error);
-                (job.send)(PrintEvent::Error { error });
-            }
+            control.cancel();
+        }
+        control.check()?;
+        if let Some(i) = pages.next() {
+            pending.push_back(request(Some(i))?);
         }
     }
+    request(None)?
+        .recv()
+        .map_err(|_| AppError::engine_unavailable())??;
+    control.check()?;
+    sink.finish()
 }

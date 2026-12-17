@@ -66,8 +66,6 @@ enum Request {
     SearchPage(search::Search),
     #[cfg(windows)]
     OcrRender(Box<dyn FnOnce(&mut Worker<'_>) + Send>),
-    #[cfg(windows)]
-    PrintPage(Box<print::Job>),
     PageText {
         doc_id: DocId,
         page_index: u32,
@@ -321,6 +319,8 @@ impl Engine {
 
 type Prompt = (String, Vec<(DocId, u64)>);
 struct Worker<'a> {
+    #[cfg(windows)]
+    prints: HashMap<String, Arc<print::Control>>,
     prompt: Option<Prompt>,
     recovery: PathBuf,
     originals: HashMap<PathBuf, String>,
@@ -339,6 +339,8 @@ fn run(
     recovery: PathBuf,
 ) {
     let mut worker = Worker {
+        #[cfg(windows)]
+        prints: HashMap::new(),
         prompt: None,
         originals: HashMap::new(),
         recovery,
@@ -365,7 +367,9 @@ impl Worker<'_> {
         self.generations.remove(id);
         self.scheduler.cancel_searches(|job| job.doc_id == id);
         #[cfg(windows)]
-        let _ = self.scheduler.cancel_prints(|job| job.doc_id == id);
+        for job in self.prints.values().filter(|job| job.doc_id == id) {
+            job.cancel();
+        }
         self.documents
             .remove(id)
             .map(drop)
@@ -434,8 +438,6 @@ impl Worker<'_> {
             Request::Document(run) | Request::JobSlice(run) => run(self),
             #[cfg(windows)]
             Request::OcrRender(run) => run(self),
-            #[cfg(windows)]
-            Request::PrintPage(job) => self.print_page(job),
             Request::Open {
                 path,
                 password,

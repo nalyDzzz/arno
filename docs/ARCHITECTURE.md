@@ -247,27 +247,15 @@ command since events may arrive before the promise resolves.
 - `scaling` is `"fit"` (default), `"actualSize"` (can clip), or `"shrink"`
   (never enlarge). `autoRotate`, `center` and `includeAnnotations` default to
   true. The last includes printable annotations and form values together.
-  `printAsImage` defaults to false.
+  `printAsImage` is accepted for compatibility.
 - Cancellation in the dialog resolves to `{kind:"cancelled"}` and sends
   `{kind:"cancelled"}`. Setup failures reject with AppError. Success resolves
   to `{kind:"started", jobId}`. The engine sends
   `{kind:"progress", pagesPrinted, pageCount}` after each page, then one
   terminal event with kind `done`, `cancelled` or `error` (with `error: AppError`).
   Done means the spooler accepted the job. `cancelPrint(jobId)` is idempotent.
-- The dialog and StartDoc (which can prompt for an output file) run outside
-  the engine. One background slice prints one page. Cancellation and close
-  abort the spool job between pages. A change to the published revision
-  aborts with `invalidEdit`. A driver call can delay the next slice.
-- Effective PDF permissions are checked before the dialog. Printing disabled
-  gives `restricted`. Low-quality-only forces a bitmap capped at 150 dpi.
-  Image mode, pages requiring form widget painting and destinations above
-  128 Mi pixels use up to 300 dpi with a 16 Mi pixel budget. This bounds
-  the intermediate bitmap even on very large sheets. Other pages use
-  PDFium's GDI print renderer. PDFium 8179 sent glyph outlines to Microsoft
-  Print to PDF. The resulting text was sharp but could not be extracted.
-  Run `cargo test --manifest-path src-tauri/Cargo.toml --lib engine::print -- --nocapture`
-  to repeat the extraction and vector checks. The spool tests use temporary
-  files and skip when that virtual printer is absent.
+- PrintDlgEx runs on the main STA. A dedicated thread owns the printer DC, StartDoc, driver prompts, StartPage, StretchDIBits, EndPage and EndDoc or AbortDoc. Driver prompts are owned by the main window. For Microsoft Print to PDF a Windows Save dialog collects the output path before StartDoc, preventing the driver from choosing another foreground application as owner. The engine renders at most two outstanding page bitmaps in background slices. It never waits on a driver. Cancel and document close signal the thread and dismiss its prompts. A revision check before each render and before committing aborts a changed document with invalidEdit.
+- Permissions are checked before the dialog. Disabled printing gives restricted. Low-quality printing is capped at 150 dpi, otherwise 300 dpi. Each BGRA page is limited to 16 Mi pixels. All jobs use the bitmap path, including requests with the legacy printAsImage option set to false. Run the engine::print tests for simulated blocked drivers and Microsoft Print to PDF output checks.
 
 ## Editing and saving (phases 2 to 4)
 
@@ -523,7 +511,7 @@ removes Recto content stamps only.
 - **Comments panel** (`src/sidebar/Comments.tsx`, `commentList.ts`): reads every page's annotations through the shared source, one page at a time, and follows edits. Grouping, ordering and the filter are pure and tested. Choosing a comment switches to Annotate mode and selects it there.
 - **Forms** (`src/forms/`): in Read mode, `FormLayer` puts a native control over each fillable field. Text fields are see-through: the page draws the value until the field is edited, then the control draws on white. List boxes use the PDF appearance until focused. Regeneration scrolls /TI to the selection, highlights it and paints visible rows from the top left using the DA size (12 for auto). Values commit through `runEdit` with the "fill" action. Tab and Shift+Tab follow tabOrder across pages. /Tabs R and C group rows and columns, S follows structure-tree object references, and the default is annotation array order (`fields.ts`). The form bar offers field highlights, Reset and Flatten, or says why the form can't be filled (XFA, permissions).
 - **Signatures** (`src/signature/`): made in the web view on a canvas (drawn strokes, a typed name in an installed handwriting font, or a photo with its paper removed against the local paper brightness) and exported as a trimmed transparent PNG within the engine's stamp limits. Saved ones live in the settings store; session-only ones are never written. Placing one adds a Stamp with `imagePng`; Flatten into page makes it page content.
-- **Print** (`src/print/`): `printDocument` shows the Windows print dialog over the main window, then the engine prints the chosen pages; progress and Cancel show in one toast. On current Windows 11 the dialog itself is the system's modern print dialog, hosted by the shell.
+- **Print** (`src/print/`): `printDocument` shows the Windows print dialog over the main window, then the print thread spools the chosen pages; progress and Cancel show in one toast. On current Windows 11 the dialog itself is the system's modern print dialog, hosted by the shell.
 - Window chrome: frameless window with Mica. The title bar uses `app-region: drag`, and `tauri-plugin-frame` answers `HTMAXBUTTON` over the maximize button for Snap Layouts (DESIGN 2.1).
 - System font stack (`"Segoe UI Variable", "Segoe UI", system-ui, sans-serif` on Windows). No web font downloads.
 

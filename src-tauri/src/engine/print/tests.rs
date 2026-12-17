@@ -90,7 +90,14 @@ fn pdf_printer() -> Option<Printer> {
         eprintln!("Skipping: Microsoft Print to PDF is absent");
         return None;
     }
-    Some(Printer { dc, active: false })
+    Some(Printer {
+        dc,
+        active: false,
+        owner: 0,
+        pdf_output: false,
+        hook: std::ptr::null_mut(),
+        output: Default::default(),
+    })
 }
 
 async fn prepare(engine: &Engine, name: &str, dir: &Path, printer: Printer) -> Selection {
@@ -141,8 +148,11 @@ async fn prepare(engine: &Engine, name: &str, dir: &Path, printer: Printer) -> S
         .unwrap();
     Selection {
         ticket,
-        printer,
-        output: dir.join(name),
+        printer: {
+            let mut p = printer;
+            p.output = dir.join(name);
+            p
+        },
     }
 }
 
@@ -234,24 +244,6 @@ fn microsoft_print_to_pdf() {
                         red[0]
                     );
                 }
-                if name == "text.pdf" {
-                    let text = engine
-                        .page_text(info.doc_id.clone(), index as u32, None)
-                        .await
-                        .unwrap();
-                    let text: String = text.runs.into_iter().map(|r| r.text).collect();
-                    if text.is_empty() {
-                        // The pinned GDI renderer outlines glyphs. Detect this
-                        // explicitly and require actual vector paths, not pixels.
-                        eprintln!("No extractable text on page {index}, checking outlines");
-                        let pdf = lopdf::Document::load(&output).unwrap();
-                        let stream = pdf.get_page_content(pdf.get_pages()[&(index as u32 + 1)]);
-                        let ops = lopdf::content::Content::decode(&stream).unwrap().operations;
-                        assert!(ops.iter().filter(|op| op.operator == "m").count() > 1000);
-                    } else {
-                        assert!(text.contains(&format!("Station {}", index + 1)));
-                    }
-                }
             }
             engine.close(info.doc_id).await.unwrap();
         }
@@ -291,15 +283,140 @@ fn cancel_between_pages_aborts_the_spool_job() {
                 page_count: 4
             }
         ));
-        // Queue cancellation while the first slice is still running.
-        let mut cancel = std::pin::pin!(engine.cancel_print(job_id.clone()));
-        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
-        assert!(cancel.as_mut().poll(&mut context).is_pending());
+        // A blocked callback must not block the engine or cancellation.
+        engine.cancel_print(job_id.clone()).await.unwrap();
         release.send(()).unwrap();
-        cancel.await.unwrap();
         assert!(matches!(rx.recv().unwrap(), PrintEvent::Cancelled));
         engine.cancel_print(job_id).await.unwrap();
         engine.close(id).await.unwrap();
         assert!(rx.recv().is_err());
+    });
+}
+
+struct FakePrinter {
+    entered: mpsc::Sender<()>,
+    resume: mpsc::Receiver<()>,
+    fail: bool,
+    aborted: mpsc::Sender<bool>,
+}
+impl PrintSink for FakePrinter {
+    fn start(&mut self, _: &Arc<Control>) -> Result<layout::Paper, AppError> {
+        assert_eq!(std::thread::current().name(), Some("recto-print"));
+        Ok(layout::Paper {
+            printable: [100, 100],
+            physical: [100, 100],
+            offset: [0, 0],
+            dpi: [300, 300],
+        })
+    }
+    fn page(&mut self, _: Bitmap) -> Result<(), AppError> {
+        self.entered.send(()).unwrap();
+        self.resume.recv_timeout(Duration::from_secs(15)).unwrap();
+        if self.fail {
+            return Err(AppError::new(ErrorCode::Io, "Fake printer error"));
+        }
+        Ok(())
+    }
+    fn finish(&mut self) -> Result<(), AppError> {
+        self.aborted.send(false).unwrap();
+        Ok(())
+    }
+    fn abort(&mut self) -> Result<(), AppError> {
+        self.aborted.send(true).unwrap();
+        Ok(())
+    }
+}
+
+#[test]
+fn blocked_driver_allows_render_and_terminates_on_close_cancel_or_error() {
+    with_engine(async |engine, _| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/text.pdf");
+        for mode in ["cancel", "close", "error", "revision"] {
+            let id = engine
+                .open(path.to_string_lossy().into_owned(), None)
+                .await
+                .unwrap()
+                .doc_id;
+            let ticket = engine
+                .prepare_print(id.clone(), PrintOptions::default())
+                .await
+                .unwrap();
+            let (entered, ready) = mpsc::channel();
+            let (release, resume) = mpsc::channel();
+            let (aborted, status) = mpsc::channel();
+            let (tx, events) = mpsc::channel();
+            let printer = FakePrinter {
+                entered,
+                resume,
+                fail: mode == "error",
+                aborted,
+            };
+            let PrintOutcome::Started { job_id } = engine
+                .start_print(ticket, printer, move |e| tx.send(e).is_ok())
+                .await
+                .unwrap()
+            else {
+                panic!()
+            };
+            let timeout = Duration::from_secs(15);
+            ready.recv_timeout(timeout).unwrap();
+            let pixels = engine
+                .render(RenderRequest {
+                    doc_id: id.clone(),
+                    page_index: 2,
+                    scale: 1.,
+                    view: View::Main,
+                    generation: 1,
+                    hide_annotations: false,
+                    tile: None,
+                })
+                .await
+                .unwrap();
+            assert!(pixels.width > 0);
+            match mode {
+                "cancel" => engine.cancel_print(job_id).await.unwrap(),
+                "close" => engine.close(id.clone()).await.unwrap(),
+                "revision" => {
+                    engine
+                        .create_annotation(
+                            id.clone(),
+                            0,
+                            NewAnnotation {
+                                subtype: "Square".into(),
+                                props: AnnotationPatch {
+                                    rect: Some(Rect {
+                                        x: 15.,
+                                        y: 15.,
+                                        width: 40.,
+                                        height: 40.,
+                                    }),
+                                    ..Default::default()
+                                },
+                                ..Default::default()
+                            },
+                        )
+                        .await
+                        .unwrap();
+                }
+                _ => {}
+            }
+            for _ in 0..3 {
+                let _ = release.send(());
+            }
+            assert!(status.recv_timeout(timeout).unwrap());
+            let terminal = events.into_iter().last().unwrap();
+            match mode {
+                "error" => assert!(
+                    matches!(terminal,PrintEvent::Error{error} if error.code==ErrorCode::Io)
+                ),
+                "revision" => assert!(
+                    matches!(terminal,PrintEvent::Error{error} if error.code==ErrorCode::InvalidEdit)
+                ),
+                _ => assert!(matches!(terminal, PrintEvent::Cancelled)),
+            }
+            if mode != "close" {
+                engine.close_document(id, true).await.unwrap();
+            }
+        }
     });
 }
