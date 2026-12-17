@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { describe, expect, test } from "vitest";
 import { computeLayout, visibleRange, type PageSize } from "./layout";
-import { planMain, planThumbnails, thumbnailScale, visibleSurfaceRect } from "./plan";
+import { pageKey, planMain, planThumbnails, thumbnailScale, tileKey, visibleSurfaceRect } from "./plan";
 
 const letter: PageSize = { width: 612, height: 792 };
 const pages = Array.from({ length: 20 }, () => letter);
@@ -165,5 +165,38 @@ describe("broken pages", () => {
   test("get no thumbnail renders", () => {
     const jobs = planThumbnails("1/thumbs", pages, 0, [0, 4], 120, 1, 2, (index) => index % 2 === 0);
     expect(jobs.map((job) => job.pageIndex).sort()).toEqual([1, 3]);
+  });
+});
+
+describe("page revisions", () => {
+  test("an edited page gets new keys and carries its revision; others keep theirs", () => {
+    const layout = layoutAt(1);
+    const { jobs } = planMain({
+      prefix: "1/main",
+      layout,
+      pages,
+      range: [0, 1],
+      viewport: { x: 0, y: 0, width: 1200, height: 800 },
+      settled: true,
+      hasAny: () => true,
+      revisionOf: (index) => (index === 1 ? 4 : 0),
+      msPerMegapixel: 10,
+    });
+    const scale = layout.scale.toFixed(4);
+    const byPage = new Map(jobs.map((job) => [job.pageIndex, job]));
+    expect(byPage.get(0)).toMatchObject({ key: `1/main/0@${scale}`, group: "1/main/0" });
+    expect(byPage.get(0)!.revision).toBeUndefined();
+    expect(byPage.get(1)).toMatchObject({ key: `1/main/1@${scale}~r4`, group: "1/main/1", revision: 4 });
+  });
+
+  test("tiles and thumbnails are keyed by revision too", () => {
+    expect(tileKey("d/main", 2, 2, "0,1", 3)).toBe("d/main/2@2.0000~r3#0,1");
+    expect(pageKey("d/main", 2, 2)).toBe("d/main/2@2.0000");
+    const jobs = planThumbnails("1/thumbs", pages, 0, [0, 1], 120, 1, 0, undefined, (index) => index + 1);
+    expect(jobs.map((job) => [job.pageIndex, job.revision])).toEqual([
+      [0, 1],
+      [1, 2],
+    ]);
+    expect(jobs[1]!.key.endsWith("~r2")).toBe(true);
   });
 });

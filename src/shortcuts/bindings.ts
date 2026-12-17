@@ -51,6 +51,21 @@ export type Command =
   | "modeOrganize"
   | "toolSelect"
   | "toolHand"
+  | "toolUnderline"
+  | "toolStrikeout"
+  | "toolNote"
+  | "toolPen"
+  | "toolRectangle"
+  | "toolEllipse"
+  | "toolLine"
+  | "toolArrow"
+  | "toolTextBox"
+  | "toolSignature"
+  | "undo"
+  | "redo"
+  | "save"
+  | "saveAs"
+  | "print"
   | "settings"
   | "shortcutsSheet"
   | "nextRegion"
@@ -115,20 +130,36 @@ export const BINDINGS: readonly Binding<Command>[] = [
   { command: "toggleFullScreen", keys: ["F11"], label: "Full screen" },
   { command: "escape", keys: ["Esc"], scope: "view" },
   { command: "modeRead", keys: ["Alt+1"], label: "Read mode" },
-  { command: "modeAnnotate", keys: ["Alt+2"] },
+  { command: "modeAnnotate", keys: ["Alt+2"], label: "Annotate mode" },
   { command: "modeOrganize", keys: ["Alt+3"] },
-  { command: "toolSelect", keys: ["V"], scope: "view", label: "Select text tool" },
-  { command: "toolHand", keys: ["H"], scope: "view", label: "Hand tool" },
+  { command: "save", keys: ["Ctrl+S"], label: "Save" },
+  { command: "saveAs", keys: ["Ctrl+Shift+S"], label: "Save as" },
+  { command: "print", keys: ["Ctrl+P"], label: "Print" },
+  // Undo and redo leave text fields alone, so typing keeps its own undo.
+  { command: "undo", keys: ["Ctrl+Z"], scope: "view", label: "Undo" },
+  { command: "redo", keys: ["Ctrl+Y", "Ctrl+Shift+Z"], scope: "view", label: "Redo" },
+  { command: "toolSelect", keys: ["V"], scope: "view", label: "Select tool" },
+  // H is the hand in Read mode and the highlighter in Annotate mode.
+  { command: "toolHand", keys: ["H"], scope: "view", label: "Hand tool (Read), highlight (Annotate)" },
+  { command: "toolUnderline", keys: ["U"], scope: "view", label: "Underline (Annotate)" },
+  { command: "toolStrikeout", keys: ["K"], scope: "view", label: "Strikeout (Annotate)" },
+  { command: "toolNote", keys: ["N"], scope: "view", label: "Note (Annotate)" },
+  { command: "toolPen", keys: ["P"], scope: "view", label: "Pen (Annotate)" },
+  { command: "toolRectangle", keys: ["R"], scope: "view", label: "Rectangle (Annotate)" },
+  { command: "toolEllipse", keys: ["O"], scope: "view", label: "Ellipse (Annotate)" },
+  { command: "toolLine", keys: ["L"], scope: "view", label: "Line (Annotate)" },
+  { command: "toolArrow", keys: ["A"], scope: "view", label: "Arrow (Annotate)" },
+  { command: "toolTextBox", keys: ["T"], scope: "view", label: "Text box (Annotate)" },
+  { command: "toolSignature", keys: ["S"], scope: "view", label: "Signature (Annotate)" },
   { command: "settings", keys: ["Ctrl+,"], label: "Settings" },
   { command: "shortcutsSheet", keys: ["Ctrl+/"], label: "Keyboard shortcuts" },
   { command: "nextRegion", keys: ["F6"], label: "Next region" },
   { command: "previousRegion", keys: ["Shift+F6"], label: "Previous region" },
-  // WebView2 browser shortcuts that must not reach the web view: print, save
-  // page, reload, downloads, history, view source. Print gets its Recto
-  // meaning in a later milestone.
+  // WebView2 browser shortcuts that must not reach the web view: reload,
+  // downloads, history, view source.
   {
     command: "reserved",
-    keys: ["Ctrl+P", "Ctrl+S", "Ctrl+Shift+S", "Ctrl+R", "Ctrl+Shift+R", "F5", "Ctrl+J", "Ctrl+H", "Ctrl+U"],
+    keys: ["Ctrl+R", "Ctrl+Shift+R", "F5", "Ctrl+J", "Ctrl+H", "Ctrl+U"],
   },
 ];
 

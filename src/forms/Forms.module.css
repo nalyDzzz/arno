@@ -1,0 +1,180 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Form fields over the page (FormLayer) and the form bar under the toolbar.
+   Lengths on the page are points times --s. */
+.layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.field {
+  position: absolute;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 calc(var(--s) * 2px);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  /* See-through: the page draws the value until the field is edited. */
+  color: transparent;
+  font-family: Arial, Helvetica, sans-serif;
+  line-height: 1.15;
+  pointer-events: auto;
+  caret-color: #000;
+  outline: none;
+  appearance: none;
+  forced-color-adjust: none;
+  transition: background-color var(--duration-fast) linear;
+}
+
+.field:hover {
+  background: var(--color-field-hover);
+}
+
+/* "Highlight fields": every fillable field gets a tint, required ones an edge. */
+.highlight .field {
+  background: var(--color-field);
+}
+
+.highlight .required {
+  box-shadow: inset 0 0 0 1px var(--color-field-required);
+}
+
+.field:focus-visible,
+.text:focus,
+.choice:focus {
+  box-shadow: 0 0 0 2px var(--color-focus);
+}
+
+/* Being edited, or a committed value still rendering: drawn by us, on the
+   page's own white. */
+.editing,
+.editing:hover,
+.highlight .editing {
+  background: #fff;
+  color: #000;
+}
+
+:global(.dark-pages) .editing,
+:global(.dark-pages) .editing:hover {
+  background: #1f1f1f;
+  color: #e6e6e6;
+  caret-color: #e6e6e6;
+}
+
+.text {
+  cursor: text;
+}
+
+textarea.text {
+  padding-top: calc(var(--s) * 2px);
+  overflow: auto;
+  resize: none;
+  scrollbar-width: thin;
+}
+
+.box {
+  cursor: default;
+}
+
+.radio {
+  border-radius: 50%;
+}
+
+.choice {
+  cursor: default;
+}
+
+/* A combo's drop-down: readable on its own white in both themes. */
+.choice:not(.list) option {
+  background: #fff;
+  color: #000;
+}
+
+/* A list box draws its options itself, always: its rows scroll and show the
+   chosen item, which the page's drawing of the list can't keep up with. */
+.list,
+.list:hover {
+  overflow-y: auto;
+  /* The page's own field border (usually 1pt) stays visible around it. */
+  border: calc(var(--s) * 1px) solid transparent;
+  background: #fff padding-box;
+  color: #000;
+  scrollbar-width: thin;
+}
+
+.highlight .list {
+  background: linear-gradient(var(--color-field), var(--color-field)) padding-box, #fff padding-box;
+}
+
+.list option {
+  padding: 0 calc(var(--s) * 2px);
+  background: transparent;
+  color: inherit;
+}
+
+/* A gradient, because Chromium paints its own color over a chosen option's
+   background-color. */
+.list option:checked {
+  background: linear-gradient(var(--color-text-selection), var(--color-text-selection));
+  color: inherit;
+}
+
+:global(.dark-pages) .list,
+:global(.dark-pages) .list:hover {
+  background: #1f1f1f padding-box;
+  color: #e6e6e6;
+}
+
+/* ------------------------------------------------------------- Form bar */
+.bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 40px;
+  padding: 0 var(--space-2) 0 var(--space-4);
+  border-bottom: 1px solid var(--color-border-subtle);
+  background: var(--color-chrome);
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
+}
+
+.barIcon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--color-accent-text);
+}
+
+.barText {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.barActions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-2);
+  color: var(--color-text);
+  cursor: default;
+}
+
+.dialogText {
+  margin: 0 0 var(--space-3);
+}
+
+.dialogText:last-child {
+  margin-bottom: 0;
+}

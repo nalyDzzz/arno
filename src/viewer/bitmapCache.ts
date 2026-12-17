@@ -14,6 +14,8 @@ export interface CacheEntry<B extends Bitmap = Bitmap> {
   bitmap: B;
   /** Device pixels per point the bitmap was rendered at. */
   scale: number;
+  /** Page revision the bitmap shows (ARCHITECTURE "Editing and saving"). */
+  revision: number;
   bytes: number;
 }
 
@@ -50,13 +52,14 @@ export class BitmapCache<B extends Bitmap = Bitmap> {
     return this.entries.has(key);
   }
 
-  set(key: string, group: string, bitmap: B, scale: number) {
+  set(key: string, group: string, bitmap: B, scale: number, revision = 0) {
     this.delete(key);
     const entry: CacheEntry<B> = {
       key,
       group,
       bitmap,
       scale,
+      revision,
       bytes: bitmap.width * bitmap.height * 4,
     };
     this.entries.set(key, entry);
@@ -89,15 +92,33 @@ export class BitmapCache<B extends Bitmap = Bitmap> {
 
   /**
    * The most useful bitmap of a group for drawing at `scale`: the exact scale
-   * if cached, else the sharpest one, else nothing.
+   * if cached, else the sharpest one, else nothing. With a revision, bitmaps
+   * of that revision come first; without any, the newest older revision is
+   * returned so an edited page keeps showing something until it re-renders.
    */
-  best(group: string, scale: number): CacheEntry<B> | undefined {
+  best(group: string, scale: number, revision?: number): CacheEntry<B> | undefined {
+    let pool = this.inGroup(group);
+    if (revision !== undefined && pool.length > 0) {
+      const current = pool.filter((entry) => entry.revision === revision);
+      if (current.length > 0) pool = current;
+      else {
+        const newest = Math.max(...pool.map((entry) => entry.revision));
+        pool = pool.filter((entry) => entry.revision === newest);
+      }
+    }
     let best: CacheEntry<B> | undefined;
-    for (const entry of this.inGroup(group)) {
+    for (const entry of pool) {
       if (Math.abs(entry.scale - scale) < 1e-6) return this.get(entry.key);
       if (!best || entry.scale > best.scale) best = entry;
     }
     return best && this.get(best.key);
+  }
+
+  /** Drops a group's bitmaps of revisions older than `revision`. */
+  pruneOlder(group: string, revision: number) {
+    for (const entry of this.inGroup(group)) {
+      if (entry.revision < revision) this.delete(entry.key);
+    }
   }
 
   deleteWhere(predicate: (entry: CacheEntry<B>) => boolean) {

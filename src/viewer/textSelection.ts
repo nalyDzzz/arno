@@ -28,6 +28,11 @@ export function registerTextLayer(element: HTMLElement, info: TextLayerInfo) {
   return () => layers.delete(element);
 }
 
+/** What a mounted text layer shows (markup from a selection, textRange.ts). */
+export function textLayerInfo(element: HTMLElement): TextLayerInfo | undefined {
+  return layers.get(element);
+}
+
 function mountedLayers(root: ParentNode = document) {
   return [...root.querySelectorAll<HTMLElement>("[data-text-layer]")];
 }
@@ -106,6 +111,8 @@ export function installTextSelection(scroller: HTMLElement): () => void {
   const onMouseDown = (event: MouseEvent) => {
     pointerDown = true;
     if (event.button !== 0 || scroller.dataset.tool !== "select") return;
+    // Annotation targets, handles and drawing surfaces own their presses.
+    if ((event.target as HTMLElement | null)?.closest("[data-no-text-select]")) return;
     const layer = (event.target as HTMLElement | null)?.closest<HTMLElement>("[data-text-layer]");
     if (layer && isOverText(event.target)) {
       layer.classList.add(SELECTING);

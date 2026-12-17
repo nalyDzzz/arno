@@ -19,6 +19,8 @@ import {
 import { showInFolder } from "../lib/api/files";
 import { splitForMiddleEllipsis } from "../lib/paths";
 import { useTabs, type Tab } from "../stores/tabs";
+import { useEdits } from "../stores/edits";
+import { requestCloseTab, requestCloseTabs } from "../document/closing";
 import styles from "./TitleBar.module.css";
 
 const GLYPH = { minimize: "\uE921", maximize: "\uE922", restore: "\uE923", close: "\uE8BB" };
@@ -38,16 +40,27 @@ function TabItem({
   focusable: boolean;
   onContextMenu: (event: MouseEvent, tab: Tab) => void;
 }) {
-  const { activate, closeTab } = useTabs.getState();
+  const { activate } = useTabs.getState();
   const label = tabLabel(tab);
   const [head, tail] = splitForMiddleEllipsis(label);
   const opening = tab.kind === "doc" && (tab.status === "opening" || tab.unlocking);
   const failed = tab.kind === "doc" && tab.status === "error";
+  const docId = tab.kind === "doc" ? tab.doc?.docId : undefined;
+  const dirty = useEdits((state) => Boolean(docId && state.docs[docId]?.dirty));
+  const recovered = tab.kind === "doc" && Boolean(tab.recovered);
+  const unsaved = dirty || recovered;
+  const name = failed
+    ? `${label}, could not open`
+    : recovered
+      ? `${label}, recovered copy, not saved`
+      : dirty
+        ? `${label}, unsaved changes`
+        : label;
   return (
     <div
       role="tab"
       aria-selected={selected}
-      aria-label={failed ? `${label}, could not open` : label}
+      aria-label={name}
       tabIndex={focusable ? 0 : -1}
       data-tab-id={tab.id}
       className={styles.tab}
@@ -57,7 +70,7 @@ function TabItem({
         if (event.button === 1) event.preventDefault();
       }}
       onAuxClick={(event) => {
-        if (event.button === 1) closeTab(tab.id);
+        if (event.button === 1) requestCloseTab(tab.id);
       }}
       onContextMenu={(event) => onContextMenu(event, tab)}
     >
@@ -76,12 +89,15 @@ function TabItem({
         role="button"
         aria-label={`Close ${label}`}
         className={styles.close}
+        data-unsaved={unsaved || undefined}
         onMouseDown={(event) => event.stopPropagation()}
         onClick={(event) => {
           event.stopPropagation();
-          closeTab(tab.id);
+          requestCloseTab(tab.id);
         }}
       >
+        {/* Unsaved: a dot in the close button's place, the close button on hover. */}
+        {unsaved && <i className={styles.dirtyDot} aria-hidden="true" />}
         <Icon icon={X} />
       </span>
     </div>
@@ -168,7 +184,7 @@ export function TitleBar() {
     else if (event.key === "End") next = tabs.length - 1;
     else if (event.key === "Delete") {
       event.preventDefault();
-      useTabs.getState().closeTab(rovingId);
+      requestCloseTab(rovingId);
       return;
     } else if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
@@ -193,18 +209,18 @@ export function TitleBar() {
     const state = useTabs.getState();
     const index = state.tabs.findIndex((t) => t.id === tab.id);
     const items: MenuEntry[] = [
-      { id: "close", label: "Close", shortcut: "Ctrl+W", onSelect: () => state.closeTab(tab.id) },
+      { id: "close", label: "Close", shortcut: "Ctrl+W", onSelect: () => requestCloseTab(tab.id) },
       {
         id: "others",
         label: "Close other tabs",
         disabled: state.tabs.length < 2,
-        onSelect: () => state.tabs.filter((t) => t.id !== tab.id).forEach((t) => state.closeTab(t.id)),
+        onSelect: () => requestCloseTabs(state.tabs.filter((t) => t.id !== tab.id).map((t) => t.id)),
       },
       {
         id: "right",
         label: "Close tabs to the right",
         disabled: index === state.tabs.length - 1,
-        onSelect: () => state.tabs.slice(index + 1).forEach((t) => state.closeTab(t.id)),
+        onSelect: () => requestCloseTabs(state.tabs.slice(index + 1).map((t) => t.id)),
       },
       { type: "separator", id: "s1" },
       {

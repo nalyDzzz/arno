@@ -18,6 +18,8 @@ export interface Toast {
   action?: ToastAction;
   /** Toasts with the same key replace each other instead of stacking. */
   key?: string;
+  /** Stays until dismissed or replaced (progress that is still running). */
+  sticky?: boolean;
 }
 
 export const MAX_TOASTS = 3;
@@ -61,4 +63,24 @@ export const useToasts = create<ToastsState>()((set) => ({
 
 export function showToast(toast: Omit<Toast, "id">) {
   return useToasts.getState().show(toast);
+}
+
+/** Removes the toast with this key, if one is showing. */
+export function dismissToast(key: string) {
+  const toast = useToasts.getState().toasts.find((item) => item.key === key);
+  if (toast) useToasts.getState().dismiss(toast.id);
+}
+
+/**
+ * Updates a toast in place when one with the same key is showing, so
+ * progress does not restart its entrance animation on every step.
+ */
+export function updateToast(toast: Omit<Toast, "id"> & { key: string }) {
+  const state = useToasts.getState();
+  const existing = state.toasts.find((item) => item.key === toast.key);
+  if (!existing || existing.kind !== toast.kind) return state.show(toast);
+  useToasts.setState({
+    toasts: state.toasts.map((item) => (item.id === existing.id ? { ...toast, id: existing.id } : item)),
+  });
+  return existing.id;
 }

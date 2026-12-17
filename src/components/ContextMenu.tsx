@@ -34,6 +34,11 @@ export function openContextMenu(
   });
 }
 
+/** True while a context menu is open (the quick-annotate bar steps aside). */
+export function useContextMenuOpen() {
+  return useContextMenu((state) => state.menu !== null);
+}
+
 export function ContextMenuHost() {
   const menu = useContextMenu((state) => state.menu);
   if (!menu) return null;

@@ -22,6 +22,7 @@ import { runCommand } from "../app/commands";
 import { openContextMenu } from "../components/ContextMenu";
 import { visibleRange, type Rotation } from "../viewer/layout";
 import { ThumbRenderer } from "../viewer/renderers";
+import { pageRevision, useEdits } from "../stores/edits";
 import { surfaceTransform } from "../viewer/tiles";
 import { useDevicePixelRatio } from "../viewer/useDevicePixelRatio";
 import { THUMB_BOX_WIDTH, scrollToReveal, thumbBoxHeight, thumbLayout } from "./thumbLayout";
@@ -106,9 +107,18 @@ export function Thumbnails({ tabId, doc, view }: { tabId: string; doc: DocumentI
       new ThumbRenderer(doc.docId, {
         isBroken: (index) => isPageBroken(doc, index),
         onFailure: (index, error) => void handleDocumentError(doc.docId, error, index),
+        revisionOf: (index) => pageRevision(doc.docId, index),
       }),
     [doc],
   );
+  // After an edit, give the page view a moment to render the changed page,
+  // so the thumbnail can reuse its bitmap instead of asking again.
+  const editVersion = useEdits((state) => state.docs[doc.docId]?.version ?? 0);
+  const [settledVersion, setSettledVersion] = useState(editVersion);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSettledVersion(editVersion), 400);
+    return () => window.clearTimeout(timer);
+  }, [editVersion]);
   const brokenFound = useBrokenPages((state) => state.byDoc[doc.docId]);
   useLayoutEffect(() => {
     renderer.resume();
@@ -160,7 +170,7 @@ export function Thumbnails({ tabId, doc, view }: { tabId: string; doc: DocumentI
       dpr,
       focus: middle,
     });
-  }, [renderer, range, layout, doc.pages, view.rotation, dpr]);
+  }, [renderer, range, layout, doc.pages, view.rotation, dpr, settledVersion]);
 
   const reveal = useCallback(
     (index: number) => {

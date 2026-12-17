@@ -14,6 +14,8 @@ export interface PageDataOptions<T> {
   limit?: number;
   /** Delay before asking again when nothing advanced the generation yet. */
   retryDelay?: number;
+  /** A refreshed value equal to the cached one keeps the cached object. */
+  equals?: (a: T, b: T) => boolean;
   setTimer?: (callback: () => void, ms: number) => unknown;
 }
 
@@ -22,6 +24,8 @@ export class PageDataSource<T> {
   private inFlight = new Set<number>();
   private wanted = new Map<number, number>();
   private failed = new Set<number>();
+  /** Pages whose in-flight request started before the last refresh. */
+  private stale = new Set<number>();
   private listeners = new Set<() => void>();
   private disposed = false;
 
@@ -81,6 +85,25 @@ export class PageDataSource<T> {
     this.failed.clear();
   }
 
+  /**
+   * The page changed in the engine (an edit). A mounted page loads again and
+   * keeps showing the old value until the new one arrives; an unmounted one
+   * is dropped from the cache.
+   */
+  refresh(pageIndex: number) {
+    if (this.disposed) return;
+    this.failed.delete(pageIndex);
+    if (!this.wanted.has(pageIndex)) {
+      if (this.cache.delete(pageIndex)) this.notify();
+      return;
+    }
+    if (this.inFlight.has(pageIndex)) {
+      this.stale.add(pageIndex);
+      return;
+    }
+    this.request(pageIndex, true);
+  }
+
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
     return () => {
@@ -100,7 +123,7 @@ export class PageDataSource<T> {
     for (const listener of [...this.listeners]) listener();
   }
 
-  private request(pageIndex: number) {
+  private request(pageIndex: number, refreshing = false) {
     if (this.disposed || this.inFlight.has(pageIndex) || this.failed.has(pageIndex)) return;
     const { generations, fetch } = this.options;
     const generation = generations.current;
@@ -109,12 +132,21 @@ export class PageDataSource<T> {
       (value) => {
         this.inFlight.delete(pageIndex);
         if (this.disposed) return;
+        if (this.stale.delete(pageIndex)) {
+          // An edit landed while this was loading: ask again.
+          this.request(pageIndex, true);
+          if (this.cache.has(pageIndex)) return;
+        }
+        const old = this.cache.get(pageIndex);
+        if (refreshing && old !== undefined && this.options.equals?.(old, value)) return;
+        this.cache.delete(pageIndex);
         this.cache.set(pageIndex, value);
         this.trim();
         this.notify();
       },
       (error: unknown) => {
         this.inFlight.delete(pageIndex);
+        this.stale.delete(pageIndex);
         if (this.disposed) return;
         if (isCancelled(error)) {
           if (!this.wanted.has(pageIndex)) return;
@@ -123,7 +155,9 @@ export class PageDataSource<T> {
           const delay = generations.current === generation ? (this.options.retryDelay ?? 150) : 0;
           const setTimer = this.options.setTimer ?? ((callback, ms) => setTimeout(callback, ms));
           setTimer(() => {
-            if (this.wanted.has(pageIndex) && !this.cache.has(pageIndex)) this.request(pageIndex);
+            if (this.wanted.has(pageIndex) && (refreshing || !this.cache.has(pageIndex))) {
+              this.request(pageIndex, refreshing);
+            }
           }, delay);
           return;
         }

@@ -119,7 +119,7 @@ describe("closing and switching", () => {
     const [a, b, c] = await openThree();
     useTabs.getState().activate(b!);
     useTabs.getState().closeTab(b!);
-    expect(api.closeDocument).toHaveBeenCalledWith("2");
+    expect(api.closeDocument).toHaveBeenCalledWith("2", false);
     expect(useTabs.getState().activeId).toBe(c);
     useTabs.getState().closeTab(c!);
     expect(useTabs.getState().activeId).toBe(a);
@@ -204,5 +204,34 @@ describe("lost documents", () => {
     useTabs.getState().recoverDocument("6");
     expect(useTabs.getState().tabs[0]).toMatchObject({ status: "error", doc: undefined });
     expect(api.openDocument).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("unsaved changes and recovery copies", () => {
+  test("a forced close tells the engine to drop unsaved changes", async () => {
+    api.openDocument.mockImplementation((path: string) => Promise.resolve(doc(path, "7")));
+    useTabs.getState().openPaths(["C:\\a.pdf"]);
+    await flush();
+    const id = useTabs.getState().activeId;
+    await useTabs.getState().closeTab(id, true);
+    expect(api.closeDocument).toHaveBeenCalledWith("7", true);
+  });
+
+  test("a recovery copy opens in its own tab under its original's name", async () => {
+    api.openDocument.mockImplementation((path: string) => Promise.resolve(doc(path, "9")));
+    const info = { recoveryPath: "C:\\data\\Recto-recovery-Lease-abcdefghijklmnop.pdf", originalPath: "D:\\Lease.pdf" };
+    useTabs.getState().openRecovered(info, "Lease");
+    await flush();
+    const tab = useTabs.getState().tabs.find((item) => item.kind === "doc")!;
+    expect(tab).toMatchObject({ title: "Lease", path: info.recoveryPath, recovered: info, status: "ready" });
+    expect(useTabs.getState().tabs).toHaveLength(1);
+    // Save as moved it: it is an ordinary document now.
+    useTabs.getState().updateDoc(tab.id, { path: "D:\\Lease.pdf", fileName: "Lease.pdf", fileSize: 10 });
+    const saved = useTabs.getState().tabs.find((item) => item.id === tab.id);
+    expect(saved).toMatchObject({ path: "D:\\Lease.pdf", title: "Lease", recovered: undefined });
+    expect(saved?.kind === "doc" && saved.doc?.fileSize).toBe(10);
+    // Closing it does not offer the recovery copy for Reopen closed tab.
+    await useTabs.getState().closeTab(tab.id);
+    expect(useTabs.getState().closed).toEqual(["D:\\Lease.pdf"]);
   });
 });

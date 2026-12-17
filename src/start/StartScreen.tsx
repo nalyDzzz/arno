@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Start tab (DESIGN.md 2.8): open a file, or pick one of the recent files.
-import { Ellipsis, FolderOpen, Pin, Search, X } from "lucide-react";
+import { Ellipsis, FileClock, FolderOpen, Pin, Search, X } from "lucide-react";
 import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
-import { Button, Field, IconButton, cx } from "../components/controls";
+import { Button, Field, Icon, IconButton, cx } from "../components/controls";
+import { useRecovery, type RecoveryOffer } from "../document/recovery";
 import { Menu, useMenu, type MenuEntry } from "../components/Menu";
 import { pdfExists, showInFolder } from "../lib/api/files";
 import { documentTitle, folderOf, pathKey, splitForMiddleEllipsis } from "../lib/paths";
@@ -147,7 +148,62 @@ function moveBetweenRows(event: KeyboardEvent<HTMLElement>) {
   }
 }
 
+/** Unsaved work Recto kept when a document closed unexpectedly. */
+function RecoveredSection({ offers }: { offers: RecoveryOffer[] }) {
+  const { open, discard } = useRecovery.getState();
+  return (
+    <section className={styles.recovered} aria-labelledby="recovered-heading">
+      <h2 className={styles.heading} id="recovered-heading">
+        Recovered changes
+      </h2>
+      <p className={styles.recoveredHint}>
+        Recto kept these unsaved changes when a document closed unexpectedly. Open one to check it, then save it to
+        keep it.
+      </p>
+      <ul className={styles.list} onKeyDown={moveBetweenRows}>
+        {offers.map((offer) => (
+          <li
+            key={offer.path}
+            className={cx(styles.row, styles.recoveredRow)}
+            tabIndex={0}
+            data-recent-row
+            aria-label={`${offer.title}, recovered changes`}
+            title={offer.originalPath ?? offer.path}
+            onClick={() => open(offer)}
+            onKeyDown={(event) => {
+              if (event.target !== event.currentTarget) return;
+              if (event.key === "Enter") {
+                event.preventDefault();
+                open(offer);
+              }
+            }}
+          >
+            <span className={styles.recoveredIcon}>
+              <Icon icon={FileClock} size={20} />
+            </span>
+            <span className={styles.names}>
+              <span className={styles.name}>{offer.title}</span>
+              {offer.originalPath ? (
+                <MiddleEllipsis text={`From ${folderOf(offer.originalPath)}`} className={styles.path} />
+              ) : (
+                <span className={styles.path}>Original location unknown</span>
+              )}
+            </span>
+            <span className={styles.recoveredActions} onClick={(event) => event.stopPropagation()}>
+              <Button onClick={() => open(offer)}>Open</Button>
+              <Button variant="subtle" onClick={() => void discard(offer)}>
+                Discard
+              </Button>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export function StartScreen() {
+  const offers = useRecovery((state) => state.offers);
   const files = useRecents((state) => state.files);
   const missing = useRecents((state) => state.missing);
   const [filter, setFilter] = useState("");
@@ -193,6 +249,7 @@ export function StartScreen() {
           </Button>
           <span>Or drop PDFs anywhere in this window.</span>
         </div>
+        {offers.length > 0 && <RecoveredSection offers={offers} />}
         <div className={styles.recentHead}>
           <h2 className={styles.heading}>Recent files</h2>
           {!empty && (

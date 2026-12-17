@@ -20,6 +20,10 @@ export type MenuEntry =
       /** Radio item: shows a dot when checked. */
       radio?: boolean;
       danger?: boolean;
+      /** A color swatch in the icon column (annotation colors). */
+      swatch?: string;
+      /** A small picture before the label, on paper white (saved signatures). */
+      image?: string;
       onSelect: () => void;
     }
   | { type: "separator"; id: string }
@@ -156,7 +160,7 @@ export function Menu({ anchor, items, label, align = "start", startOnChecked, on
     event.preventDefault();
   };
 
-  const hasIcons = actionable.some((item) => item.icon || item.checked !== undefined);
+  const hasIcons = actionable.some((item) => item.icon || item.swatch || item.checked !== undefined);
   let actionIndex = -1;
 
   return createPortal(
@@ -193,13 +197,19 @@ export function Menu({ anchor, items, label, align = "start", startOnChecked, on
               styles.item,
               index === active && styles.active,
               item.danger && styles.danger,
+              item.image && styles.withImage,
             )}
             onPointerMove={() => !item.disabled && setActive(index)}
             onClick={() => select(index)}
           >
             {hasIcons && (
               <span className={styles.icon}>
-                {item.radio && item.checked ? (
+                {item.swatch ? (
+                  <span
+                    className={cx(styles.swatch, item.checked && styles.swatchChecked)}
+                    style={{ background: item.swatch }}
+                  />
+                ) : item.radio && item.checked ? (
                   <span className={styles.dot} />
                 ) : item.checked ? (
                   <Icon icon={Check} />
@@ -208,6 +218,7 @@ export function Menu({ anchor, items, label, align = "start", startOnChecked, on
                 ) : null}
               </span>
             )}
+            {item.image && <img className={styles.image} src={item.image} alt="" draggable={false} />}
             <span className={styles.label}>{item.label}</span>
             {item.shortcut && <span className={styles.shortcut}>{item.shortcut}</span>}
           </div>

@@ -5,6 +5,7 @@ import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { useUi } from "../app/ui";
 import { Button, Segmented } from "../components/controls";
 import { Dialog } from "../components/Dialog";
+import { FlattenFormDialog } from "../forms/FormBar";
 import { appVersion } from "../lib/api/app";
 import { externalLink, openExternal, visibleUri } from "../lib/api/links";
 import { showToast } from "../stores/toasts";
@@ -214,6 +215,8 @@ export function AppDialogs() {
       return doc ? <PropertiesDialog doc={doc} onClose={close} /> : null;
     case "openLink":
       return link ? <OpenLinkDialog uri={link} onClose={close} /> : null;
+    case "flattenForm":
+      return doc ? <FlattenFormDialog doc={doc} onClose={close} /> : null;
     default:
       return null;
   }

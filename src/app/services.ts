@@ -18,16 +18,22 @@ import {
   type DocTab,
 } from "../stores/tabs";
 import { useViews } from "../stores/views";
+import { useEdits } from "../stores/edits";
 import { forgetDocument, generationFor } from "../viewer/engine";
 import { forgetHistory } from "../viewer/history";
 import { forgetFind } from "../find/findSession";
 import { suppressSystemContextMenu } from "../components/ContextMenu";
+import { forgetCommentFilter } from "../sidebar/Comments";
 import { forgetOutline } from "../sidebar/Outline";
 import { isCancelled } from "../viewer/renderQueue";
 import { runCommand } from "./commands";
+import { listenForWindowClose } from "../document/closing";
+import { startRecovery } from "../document/recovery";
 import { reportEngineDown } from "./documentErrors";
 import { describeFocus, dispatchKey } from "./keyboard";
 import { useUi } from "./ui";
+import { annotateSnapshot, useAnnotate } from "../annotate/store";
+import { persistedSignatures, useSignatures } from "../signature/library";
 
 type Cleanup = () => void;
 
@@ -94,12 +100,16 @@ function keyboard(): Cleanup {
 }
 
 async function persistence(): Promise<Cleanup> {
-  const [settings, recents] = await Promise.all([
+  const [settings, recents, annotate, signatures] = await Promise.all([
     readValue<unknown>("settings").catch(() => undefined),
     readValue<unknown>("recents").catch(() => undefined),
+    readValue<unknown>("annotate").catch(() => undefined),
+    readValue<unknown>("signatures").catch(() => undefined),
   ]);
   if (settings !== undefined) useSettings.getState().hydrate(settings);
   if (recents !== undefined) useRecents.getState().hydrate(recents);
+  if (annotate !== undefined) useAnnotate.getState().hydrate(annotate);
+  if (signatures !== undefined) useSignatures.getState().hydrate(signatures);
 
   // Subscribe only after hydrating, so defaults never overwrite saved values.
   const saveSettings = debounce(
@@ -110,18 +120,37 @@ async function persistence(): Promise<Cleanup> {
     () => void writeValue("recents", useRecents.getState().files).catch(() => {}),
     500,
   );
+  // Tool styles (the highlighter's last color) and saved signatures.
+  const saveAnnotate = debounce(
+    () => void writeValue("annotate", annotateSnapshot(useAnnotate.getState())).catch(() => {}),
+    500,
+  );
+  const saveSignatures = debounce(
+    () => void writeValue("signatures", persistedSignatures(useSignatures.getState().items)).catch(() => {}),
+    300,
+  );
   const stopSettings = useSettings.subscribe(saveSettings);
   const stopRecents = useRecents.subscribe((state, previous) => {
     if (state.files !== previous.files) saveRecents();
   });
+  const stopAnnotate = useAnnotate.subscribe((state, previous) => {
+    if (state.styles !== previous.styles || state.signatureId !== previous.signatureId) saveAnnotate();
+  });
+  const stopSignatures = useSignatures.subscribe((state, previous) => {
+    if (state.items !== previous.items) saveSignatures();
+  });
   const flush = () => {
     saveSettings.flush();
     saveRecents.flush();
+    saveAnnotate.flush();
+    saveSignatures.flush();
   };
   window.addEventListener("beforeunload", flush);
   return () => {
     stopSettings();
     stopRecents();
+    stopAnnotate();
+    stopSignatures();
     window.removeEventListener("beforeunload", flush);
   };
 }
@@ -140,18 +169,30 @@ function theme(): Cleanup {
   });
 }
 
+/** The window title: the active document, with a dot while it has unsaved changes. */
+export function windowTitleFor(tab: ReturnType<typeof activeTab>, dirty: boolean) {
+  if (tab?.kind !== "doc") return "Recto";
+  return `${dirty || tab.recovered ? "● " : ""}${tab.title} – Recto`;
+}
+
 function windowTitle(): Cleanup {
   let last = "";
   const update = () => {
     const tab = activeTab(useTabs.getState());
-    const title = tab?.kind === "doc" ? `${tab.title} – Recto` : "Recto";
+    const docId = tab?.kind === "doc" ? tab.doc?.docId : undefined;
+    const title = windowTitleFor(tab, Boolean(docId && useEdits.getState().docs[docId]?.dirty));
     if (title === last) return;
     last = title;
     document.title = title;
     void setWindowTitle(title).catch(() => {});
   };
   update();
-  return useTabs.subscribe(update);
+  const stopTabs = useTabs.subscribe(update);
+  const stopEdits = useEdits.subscribe(update);
+  return () => {
+    stopTabs();
+    stopEdits();
+  };
 }
 
 function launchPaths(): Cleanup {
@@ -186,16 +227,30 @@ const SESSION_KEY = "recto.session";
  * what was open, each at its last page from the recent list.
  */
 function session(): Cleanup {
-  let saved: { paths: string[]; active?: string } | undefined;
+  type Saved = {
+    paths: string[];
+    active?: string;
+    /** Tabs showing a recovery copy, so they reopen marked as one. */
+    recovered?: { path: string; originalPath?: string; title: string }[];
+  };
+  let saved: Saved | undefined;
   try {
     const text = window.sessionStorage.getItem(SESSION_KEY);
-    saved = text ? (JSON.parse(text) as typeof saved) : undefined;
+    saved = text ? (JSON.parse(text) as Saved) : undefined;
   } catch {
     saved = undefined;
   }
   if (saved && Array.isArray(saved.paths) && saved.paths.length) {
-    const paths = saved.paths.filter((path) => typeof path === "string");
+    const recovered = Array.isArray(saved.recovered) ? saved.recovered : [];
+    const isRecovered = (path: string) => recovered.some((item) => item.path === path);
+    const paths = saved.paths.filter((path) => typeof path === "string" && !isRecovered(path));
     useTabs.getState().openPaths(paths);
+    for (const item of recovered) {
+      if (typeof item?.path !== "string") continue;
+      useTabs
+        .getState()
+        .openRecovered({ recoveryPath: item.path, originalPath: item.originalPath }, String(item.title ?? ""));
+    }
     const active = useTabs
       .getState()
       .tabs.find((tab) => tab.kind === "doc" && tab.path === saved.active);
@@ -211,7 +266,10 @@ function session(): Cleanup {
         JSON.stringify({
           paths: docs.map((tab) => tab.path),
           active: active?.kind === "doc" ? active.path : undefined,
-        }),
+          recovered: docs
+            .filter((tab) => tab.recovered)
+            .map((tab) => ({ path: tab.path, originalPath: tab.recovered!.originalPath, title: tab.title })),
+        } satisfies Saved),
       );
     } catch {
       // Storage is a convenience; nothing depends on it.
@@ -282,6 +340,7 @@ async function captureThumbnail(doc: DocumentInfo) {
 
 function documents(): Cleanup {
   const stopOpened = onDocumentOpened((tab, doc) => {
+    useEdits.getState().open(doc.docId, doc.dirty);
     const recents = useRecents.getState();
     // A tab that reopened its lost document keeps its view as it was.
     if (!useViews.getState().views[tab.id]) {
@@ -296,13 +355,21 @@ function documents(): Cleanup {
     }
     recents.recordOpen(doc.path, doc.pageCount);
   });
-  const stopLost = onDocumentLost((_tab, docId) => forgetDocument(docId));
+  const stopLost = onDocumentLost((_tab, docId) => {
+    forgetDocument(docId);
+    useEdits.getState().forget(docId);
+  });
   const stopClosed = onTabClosed((tab) => {
     useViews.getState().remove(tab.id);
+    useAnnotate.getState().forgetTab(tab.id);
     forgetHistory(tab.id);
     forgetFind(tab.id);
     forgetOutline(tab.id);
-    if (tab.kind === "doc" && tab.doc) forgetDocument(tab.doc.docId);
+    forgetCommentFilter(tab.id);
+    if (tab.kind === "doc" && tab.doc) {
+      forgetDocument(tab.doc.docId);
+      useEdits.getState().forget(tab.doc.docId);
+    }
   });
   // A file that could not be found is marked missing in the recent list.
   const stopMissing = useTabs.subscribe((state, previous) => {
@@ -330,6 +397,7 @@ export function startServices(): Cleanup {
     windowTitle(),
     documents(),
     fileDrops(),
+    listenForWindowClose(),
   ];
   let stopPersistence: Cleanup | undefined;
   let stopped = false;
@@ -346,7 +414,7 @@ export function startServices(): Cleanup {
         return;
       }
       stopPersistence = stop;
-      cleanups.push(session(), launchPaths());
+      cleanups.push(session(), launchPaths(), startRecovery());
     });
   return () => {
     stopped = true;

@@ -5,6 +5,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { handleDocumentError } from "../app/documentErrors";
 import { getPageLinks, getPageText } from "../lib/api";
 import type { PageLink } from "../lib/api/types";
+import { onPagesChanged } from "../stores/edits";
 import { generationFor, onForgetDocument } from "./engine";
 import { PageDataSource } from "./pageData";
 import { prepareText, type PreparedText } from "./textMeasure";
@@ -31,16 +32,30 @@ export function documentData(docId: string): DocumentData {
       onError,
       fetch: (pageIndex, generation) =>
         getPageText(docId, pageIndex, "main", generation).then((page) => prepareText(page.runs)),
+      // Most edits (annotations, form values) leave the text as it was; keep
+      // the spans, and with them the reader's selection.
+      equals: (a, b) => JSON.stringify(a.runs) === JSON.stringify(b.runs),
     }),
     links: new PageDataSource({
       generations,
       onError,
       fetch: (pageIndex, generation) => getPageLinks(docId, pageIndex, "main", generation),
+      equals: (a, b) => JSON.stringify(a) === JSON.stringify(b),
     }),
   };
   registry.set(docId, data);
   return data;
 }
+
+// Edited pages: flattening paints into page content, so text can change.
+onPagesChanged((docId, pages) => {
+  const data = registry.get(docId);
+  if (!data) return;
+  for (const page of pages) {
+    data.text.refresh(page);
+    data.links.refresh(page);
+  }
+});
 
 onForgetDocument((docId) => {
   const data = registry.get(docId);

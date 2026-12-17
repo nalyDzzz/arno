@@ -72,3 +72,20 @@ test("lowering the budget evicts immediately", () => {
   expect(cache.size).toBe(1);
   expect(cache.has("b")).toBe(true);
 });
+
+test("prefers the asked revision, else the newest older one, and prunes older revisions", () => {
+  const cache = new BitmapCache(10_000);
+  cache.set("p@2", "p", bitmap(4), 2, 0);
+  cache.set("p@1~r1", "p", bitmap(2), 1, 1);
+  // Revision 1 is asked for: only its bitmap counts, even at another scale.
+  expect(cache.best("p", 2, 1)?.key).toBe("p@1~r1");
+  // Revision 2 is not rendered yet: show the newest older revision.
+  expect(cache.best("p", 2, 2)?.key).toBe("p@1~r1");
+  // Without a revision, scale decides as before.
+  expect(cache.best("p", 2)?.key).toBe("p@2");
+  const old = cache.get("p@2")!.bitmap as ReturnType<typeof bitmap>;
+  cache.pruneOlder("p", 1);
+  expect(cache.has("p@2")).toBe(false);
+  expect(old.closed).toBe(true);
+  expect(cache.has("p@1~r1")).toBe(true);
+});

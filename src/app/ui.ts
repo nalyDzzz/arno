@@ -3,7 +3,7 @@
 // full screen, and the file drop overlay.
 import { create } from "zustand";
 
-export type DialogKind = "settings" | "shortcuts" | "properties" | "about" | "openLink";
+export type DialogKind = "settings" | "shortcuts" | "properties" | "about" | "openLink" | "flattenForm";
 
 interface UiState {
   dialog: DialogKind | null;

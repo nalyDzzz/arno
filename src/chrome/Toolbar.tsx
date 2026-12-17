@@ -16,7 +16,8 @@ import {
   TextCursor,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { Divider, IconButton, Segmented, cx } from "../components/controls";
+import { Button, Divider, IconButton, Segmented, cx } from "../components/controls";
+import { undoText, useEdits } from "../stores/edits";
 import { Menu, useMenu, type MenuEntry } from "../components/Menu";
 import type { DocumentInfo } from "../lib/api/types";
 import { useSettings, type Theme } from "../stores/settings";
@@ -27,6 +28,11 @@ import { runCommand } from "../app/commands";
 import { dismissFind } from "../find/FindBar";
 import { openFind, useFind } from "../find/findSession";
 import { FOCUS_PAGE_INPUT } from "../app/events";
+import { AnnotateToolbar } from "../annotate/AnnotateToolbar";
+import { setMode } from "../annotate/mode";
+import { useUi } from "../app/ui";
+import { resetFields } from "../forms/actions";
+import { formFlattenBlocked } from "../forms/FormBar";
 import controls from "../components/controls.module.css";
 import styles from "./Toolbar.module.css";
 
@@ -50,10 +56,19 @@ export function hasPageLabels(doc: Pick<DocumentInfo, "pages">) {
   return doc.pages.some((info, index) => Boolean(info.label) && info.label !== String(index + 1));
 }
 
+/** Characters the page box must show: the longest label, or the page count. */
+export function pageInputChars(doc: Pick<DocumentInfo, "pages" | "pageCount">, labels: boolean) {
+  let longest = String(doc.pageCount).length;
+  if (labels) for (const page of doc.pages) longest = Math.max(longest, page.label?.length ?? 0);
+  return Math.min(longest, 18);
+}
+
 function PageIndicator({ tabId, doc, page }: { tabId: string; doc: DocumentInfo; page: number }) {
   const input = useRef<HTMLInputElement>(null);
   const hasLabels = useMemo(() => hasPageLabels(doc), [doc]);
   const display = (hasLabels ? doc.pages[page]?.label : undefined) ?? String(page + 1);
+  // Wide enough for "Station 1" or "xxiv", not just digits (phase 1 review).
+  const chars = useMemo(() => pageInputChars(doc, hasLabels), [doc, hasLabels]);
   // Typed text while editing; otherwise the input shows the current page.
   const [draft, setDraft] = useState<string | null>(null);
   const text = draft ?? display;
@@ -90,22 +105,25 @@ function PageIndicator({ tabId, doc, page }: { tabId: string; doc: DocumentInfo;
   const of = hasLabels ? `(${page + 1} of ${doc.pageCount})` : `of ${doc.pageCount}`;
   return (
     <>
-      <IconButton
-        icon={ArrowUp}
-        label="Previous page"
-        tip={"Previous page  PgUp"}
-        inert={page <= 0}
-        onClick={() => controllerFor(tabId)?.previousPage()}
-      />
-      <IconButton
-        icon={ArrowDown}
-        label="Next page"
-        tip={"Next page  PgDn"}
-        inert={page >= doc.pageCount - 1}
-        onClick={() => controllerFor(tabId)?.nextPage()}
-      />
+      <span className={styles.pageArrows}>
+        <IconButton
+          icon={ArrowUp}
+          label="Previous page"
+          tip={"Previous page  PgUp"}
+          inert={page <= 0}
+          onClick={() => controllerFor(tabId)?.previousPage()}
+        />
+        <IconButton
+          icon={ArrowDown}
+          label="Next page"
+          tip={"Next page  PgDn"}
+          inert={page >= doc.pageCount - 1}
+          onClick={() => controllerFor(tabId)?.nextPage()}
+        />
+      </span>
       <label
         className={cx(controls.field, styles.pageInput)}
+        style={{ width: `max(48px, calc(${chars + 1}ch + 2 * var(--space-2) + 2px))` }}
         data-tip={"Go to page  Ctrl+G"}
       >
         <input
@@ -224,10 +242,34 @@ function ZoomControl({ tabId, view }: { tabId: string; view: ViewState }) {
   );
 }
 
-function MoreMenu({ hasDocument }: { hasDocument: boolean }) {
+function formItems(doc: DocumentInfo | undefined, highlight: boolean): MenuEntry[] {
+  if (!doc?.hasForm || doc.needsRepair) return [];
+  const canFill = doc.permissions.fillForms;
+  return [
+    { type: "separator", id: "s-form" },
+    {
+      id: "highlight-fields",
+      label: "Highlight form fields",
+      checked: highlight,
+      onSelect: () => useSettings.getState().setHighlightFields(!highlight),
+    },
+    { id: "reset-form", label: "Reset form", disabled: !canFill, onSelect: () => void resetFields(doc.docId) },
+    {
+      id: "flatten-form",
+      label: "Flatten form…",
+      disabled: !canFill || Boolean(formFlattenBlocked(doc)),
+      onSelect: () => useUi.getState().openDialog("flattenForm"),
+    },
+  ];
+}
+
+function MoreMenu({ hasDocument, doc }: { hasDocument: boolean; doc?: DocumentInfo }) {
+  const docId = doc?.docId;
   const menu = useMenu();
   const theme = useSettings((state) => state.theme);
   const darkPages = useSettings((state) => state.darkPages);
+  const highlightFields = useSettings((state) => state.highlightFields);
+  const edit = useEdits((state) => (docId ? state.docs[docId] : undefined));
   const themes: [Theme, string][] = [
     ["system", "System theme"],
     ["light", "Light theme"],
@@ -235,6 +277,43 @@ function MoreMenu({ hasDocument }: { hasDocument: boolean }) {
   ];
   const items: MenuEntry[] = [
     { id: "open", label: "Open…", shortcut: "Ctrl+O", onSelect: () => runCommand("openFile") },
+    {
+      id: "save",
+      label: "Save",
+      shortcut: "Ctrl+S",
+      disabled: !hasDocument || !edit?.dirty,
+      onSelect: () => runCommand("save"),
+    },
+    {
+      id: "save-as",
+      label: "Save as…",
+      shortcut: "Ctrl+Shift+S",
+      disabled: !hasDocument,
+      onSelect: () => runCommand("saveAs"),
+    },
+    {
+      id: "print",
+      label: "Print…",
+      shortcut: "Ctrl+P",
+      disabled: !hasDocument,
+      onSelect: () => runCommand("print"),
+    },
+    { type: "separator", id: "s0" },
+    {
+      id: "undo",
+      label: undoText(edit, "undo"),
+      shortcut: "Ctrl+Z",
+      disabled: !edit?.canUndo,
+      onSelect: () => runCommand("undo"),
+    },
+    {
+      id: "redo",
+      label: undoText(edit, "redo"),
+      shortcut: "Ctrl+Y",
+      disabled: !edit?.canRedo,
+      onSelect: () => runCommand("redo"),
+    },
+    { type: "separator", id: "s0b" },
     {
       id: "folder",
       label: "Show in folder",
@@ -248,6 +327,7 @@ function MoreMenu({ hasDocument }: { hasDocument: boolean }) {
       disabled: !hasDocument,
       onSelect: () => runCommand("documentProperties"),
     },
+    ...formItems(doc, highlightFields),
     { type: "separator", id: "s1" },
     ...themes.map(
       ([value, label]): MenuEntry => ({
@@ -293,7 +373,7 @@ function MoreMenu({ hasDocument }: { hasDocument: boolean }) {
 
 const MODES: { value: Mode; label: string; tip: string; disabled?: boolean }[] = [
   { value: "read", label: "Read", tip: "Read  Alt+1" },
-  { value: "annotate", label: "Annotate", tip: "Annotate  Alt+2\nComing in a later version", disabled: true },
+  { value: "annotate", label: "Annotate", tip: "Annotate  Alt+2" },
   { value: "organize", label: "Organize", tip: "Organize  Alt+3\nComing in a later version", disabled: true },
 ];
 
@@ -306,7 +386,7 @@ export function Toolbar({ tabId, doc, view }: { tabId: string; doc?: DocumentInf
   const announce = useAnnouncedPage(view?.page, doc?.pageCount);
 
   return (
-    <div className={styles.toolbar} role="toolbar" aria-label="Document">
+    <div className={styles.toolbar} role="toolbar" aria-label="Document" data-mode={view?.mode}>
       <IconButton
         icon={PanelLeft}
         label="Sidebar"
@@ -319,35 +399,40 @@ export function Toolbar({ tabId, doc, view }: { tabId: string; doc?: DocumentInf
         label="Mode"
         items={MODES}
         value={view?.mode ?? "read"}
-        onChange={(mode) => patch(tabId, { mode })}
+        onChange={(mode) => setMode(tabId, mode)}
       />
       <Divider />
-      <div className={styles.group}>
-        <Segmented<Tool>
-          label="Pointer"
-          variant="icons"
-          items={[
-            { value: "select", label: "Select text", icon: TextCursor, tip: "Select text  V" },
-            { value: "hand", label: "Hand", icon: Hand, tip: "Hand  H" },
-          ]}
-          value={view?.tool ?? "select"}
-          onChange={(tool) => patch(tabId, { tool })}
-        />
-        <IconButton
-          icon={RotateCw}
-          label="Rotate view"
-          tip={"Rotate view  Ctrl+Shift+Plus"}
-          inert={!enabled}
-          onClick={() => controllerFor(tabId)?.rotate(1)}
-        />
-        <IconButton
-          icon={Moon}
-          label="Dark pages"
-          pressed={darkPages}
-          onClick={() => useSettings.getState().setDarkPages(!darkPages)}
-        />
-      </div>
+      {view?.mode === "annotate" && doc ? (
+        <AnnotateToolbar tabId={tabId} doc={doc} />
+      ) : (
+        <div className={styles.group}>
+          <Segmented<Tool>
+            label="Pointer"
+            variant="icons"
+            items={[
+              { value: "select", label: "Select text", icon: TextCursor, tip: "Select text  V" },
+              { value: "hand", label: "Hand", icon: Hand, tip: "Hand  H" },
+            ]}
+            value={view?.tool ?? "select"}
+            onChange={(tool) => patch(tabId, { tool })}
+          />
+          <IconButton
+            icon={RotateCw}
+            label="Rotate view"
+            tip={"Rotate view  Ctrl+Shift+Plus"}
+            inert={!enabled}
+            onClick={() => controllerFor(tabId)?.rotate(1)}
+          />
+          <IconButton
+            icon={Moon}
+            label="Dark pages"
+            pressed={darkPages}
+            onClick={() => useSettings.getState().setDarkPages(!darkPages)}
+          />
+        </div>
+      )}
       <div className={styles.spacer} />
+      {doc && <SaveButton docId={doc.docId} />}
       {doc && view && (
         <div className={styles.group}>
           <PageIndicator tabId={tabId} doc={doc} page={view.page} />
@@ -365,11 +450,29 @@ export function Toolbar({ tabId, doc, view }: { tabId: string; doc?: DocumentInf
         inert={!enabled}
         onClick={() => (findOpen ? dismissFind(tabId) : openFind(tabId))}
       />
-      <MoreMenu hasDocument={enabled} />
+      <MoreMenu hasDocument={enabled} doc={doc} />
       <span className="visually-hidden" aria-live="polite">
         {announce}
       </span>
     </div>
+  );
+}
+
+/** DESIGN.md 2.3: a quiet Save button only while there is something to save. */
+function SaveButton({ docId }: { docId: string }) {
+  const dirty = useEdits((state) => Boolean(state.docs[docId]?.dirty));
+  const saving = useEdits((state) => Boolean(state.docs[docId]?.saving));
+  if (!dirty) return null;
+  return (
+    <Button
+      variant="subtle"
+      className={styles.save}
+      data-tip={"Save  Ctrl+S"}
+      aria-disabled={saving || undefined}
+      onClick={() => !saving && runCommand("save")}
+    >
+      {saving ? "Saving…" : "Save"}
+    </Button>
   );
 }
 

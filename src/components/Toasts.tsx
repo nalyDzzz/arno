@@ -13,14 +13,14 @@ function ToastItem({ toast }: { toast: Toast }) {
   const remaining = useRef(TOAST_TIMEOUT_MS);
 
   useEffect(() => {
-    if (toast.kind === "error" || held) return;
+    if (toast.kind === "error" || toast.sticky || held) return;
     const started = performance.now();
     const timer = window.setTimeout(() => dismiss(toast.id), remaining.current);
     return () => {
       window.clearTimeout(timer);
       remaining.current = Math.max(1000, remaining.current - (performance.now() - started));
     };
-  }, [toast.id, toast.kind, held, dismiss]);
+  }, [toast.id, toast.kind, toast.sticky, held, dismiss]);
 
   return (
     <div

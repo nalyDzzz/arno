@@ -1,0 +1,238 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Create signature and Saved signatures dialogs. The pad and previews are a
+   sheet of paper in both themes: what is drawn there is what the page gets. */
+.methods {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin: calc(var(--space-2) * -1) 0 var(--space-3);
+}
+
+.padWrap {
+  position: relative;
+}
+
+.pad {
+  display: block;
+  width: 100%;
+  height: 180px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-page);
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.pad.small {
+  height: 140px;
+}
+
+/* A signature line with the familiar ×, a quarter from the bottom. */
+.baseline {
+  position: absolute;
+  right: 24px;
+  bottom: 44px;
+  left: 24px;
+  border-bottom: 1px solid #b8bcc4;
+  color: #8a8f98;
+  font-size: var(--font-size-body-large);
+  pointer-events: none;
+}
+
+.baseline span {
+  position: absolute;
+  bottom: 2px;
+  left: 0;
+}
+
+.placeholder {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  translate: -50% -80%;
+  color: #8a8f98;
+  font-size: var(--font-size-body-large);
+  pointer-events: none;
+}
+
+.clear {
+  position: absolute;
+  top: var(--space-1);
+  right: var(--space-1);
+}
+
+.type {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.fonts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-2);
+}
+
+.font {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  height: 64px;
+  padding: 0 var(--space-3);
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-page);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: default;
+}
+
+.font:hover {
+  border-color: var(--color-border-strong);
+}
+
+.font:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
+}
+
+.fontChecked,
+.fontChecked:hover {
+  border-color: var(--color-accent);
+  box-shadow: inset 0 0 0 1px var(--color-accent);
+}
+
+.image {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.imageRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.fileName {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* A checkerboard shows what became transparent. */
+.preview {
+  display: grid;
+  /* Definite tracks, so the image's max-height has something to be 100% of. */
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  height: 160px;
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background-color: var(--color-page);
+  background-image: conic-gradient(#eceef1 25%, #fff 0 50%, #eceef1 0 75%, #fff 0);
+  background-size: 16px 16px;
+  color: #6b7079;
+}
+
+.preview img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.slider {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.slider input {
+  flex: 1;
+  accent-color: var(--color-accent);
+}
+
+.sliderValue {
+  width: 4ch;
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.problem {
+  margin: 0;
+  color: var(--color-warning);
+}
+
+.keep {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+.keep input {
+  accent-color: var(--color-accent);
+}
+
+.privacy {
+  margin: var(--space-2) 0 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-caption);
+}
+
+.saved {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.savedItem {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+}
+
+.savedItem + .savedItem {
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.savedPreview {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  flex: none;
+  place-items: center;
+  width: 160px;
+  height: 56px;
+  padding: var(--space-1);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-page);
+}
+
+.savedPreview img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.savedText {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.savedMeta {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-caption);
+}

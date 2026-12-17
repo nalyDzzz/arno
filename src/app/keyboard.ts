@@ -21,7 +21,8 @@ function isTextField(element: Element): boolean {
 /**
  * Canvas keys (arrows, Space) belong to the document only when focus is on
  * the viewer or on nothing in particular; anywhere else they keep their
- * native meaning (buttons, lists, tabs, menus).
+ * native meaning (buttons, lists, tabs, menus). Form fields on the page
+ * (`data-field`) are widgets too: Space ticks a checkbox there.
  */
 export function describeFocus(element: Element | null): FocusInfo {
   if (!element || element === document.body || element === document.documentElement) {
@@ -30,7 +31,7 @@ export function describeFocus(element: Element | null): FocusInfo {
   const dialog = element.closest("[role=dialog]");
   return {
     inTextField: isTextField(element),
-    inWidget: !element.closest("[data-viewer]"),
+    inWidget: !element.closest("[data-viewer]") || Boolean(element.closest("[data-field]")),
     dialog: !dialog ? "none" : dialog.hasAttribute("data-tab-modal") ? "tab" : "window",
   };
 }
@@ -75,13 +76,16 @@ export function dispatchKey(event: KeyEventLike, focus: FocusInfo, run: Runner):
   if (!command) return null;
 
   // Window-modal dialogs own the keyboard; only keep WebView2's own
-  // shortcuts (print, reload, find) from firing behind them.
+  // shortcuts (print, save page, reload, find) from firing behind them.
   if (focus.dialog === "window") {
-    if (command === "reserved") event.preventDefault();
+    if (command === "reserved" || event.ctrlKey || event.metaKey) event.preventDefault();
     return null;
   }
   // A tab-modal dialog (password) blocks its own tab, not the other tabs.
-  if (focus.dialog === "tab" && !TAB_LEVEL.has(command)) return null;
+  if (focus.dialog === "tab" && !TAB_LEVEL.has(command)) {
+    if (event.ctrlKey || event.metaKey) event.preventDefault();
+    return null;
+  }
 
   const handled = run(command, { repeat: event.repeat });
   // Ctrl chords never fall through to WebView2 (zoom, print, reload, ...).

@@ -15,6 +15,7 @@ import type { DocumentInfo, PageLink } from "../lib/api/types";
 import { useUi } from "../app/ui";
 import { useRecents } from "../stores/recents";
 import { useSettings } from "../stores/settings";
+import { pageRevision, useEdits } from "../stores/edits";
 import { rotate, useViews, type ViewState } from "../stores/views";
 import { cx } from "../components/controls";
 import { handleDocumentError } from "../app/documentErrors";
@@ -50,6 +51,8 @@ import {
   type Layout,
 } from "./layout";
 import { PageLayers } from "./PageLayers";
+import { QuickAnnotateBar } from "../annotate/QuickAnnotateBar";
+import { annotationAt, annotationMenu } from "../annotate/menus";
 import { PageView, type PageOverlay } from "./PageView";
 import { ViewRenderer } from "./renderers";
 import { installTextSelection } from "./textSelection";
@@ -88,6 +91,7 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
     () =>
       new ViewRenderer(doc.docId, {
         isBroken: (index) => isPageBroken(doc, index),
+        revisionOf: (index) => pageRevision(doc.docId, index),
         onFailure: (index, error) => {
           if (!handleDocumentError(doc.docId, error, index)) {
             console.warn(`Page ${index + 1} could not be rendered`, error);
@@ -104,6 +108,26 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
     above: boolean;
   } | null>(null);
   const tipTimer = useRef<number | undefined>(undefined);
+  // No link tooltips while a button is down (drag-selecting across a link).
+  const buttonDown = useRef(false);
+  useEffect(() => {
+    const down = () => {
+      buttonDown.current = true;
+      window.clearTimeout(tipTimer.current);
+      setLinkTip(null);
+    };
+    const up = () => {
+      buttonDown.current = false;
+    };
+    window.addEventListener("pointerdown", down, true);
+    window.addEventListener("pointerup", up, true);
+    window.addEventListener("pointercancel", up, true);
+    return () => {
+      window.removeEventListener("pointerdown", down, true);
+      window.removeEventListener("pointerup", up, true);
+      window.removeEventListener("pointercancel", up, true);
+    };
+  }, []);
   const layerActions = useMemo<LayerActions>(() => {
     const describeLink = (link: PageLink) =>
       link.dest ? describeDestination(link.dest, doc.pages) : (link.uri ?? "");
@@ -121,8 +145,9 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
       },
       hoverLink: (link, element) => {
         hide();
-        if (!link || !element) return;
+        if (!link || !element || buttonDown.current) return;
         tipTimer.current = window.setTimeout(() => {
+          if (buttonDown.current) return;
           const rect = element.getBoundingClientRect();
           const above = rect.bottom + 40 > window.innerHeight;
           setLinkTip({
@@ -141,8 +166,8 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
   useEffect(() => () => window.clearTimeout(tipTimer.current), []);
 
   const overlay = useCallback<PageOverlay>(
-    (props) => <PageLayers tabId={tabId} docId={doc.docId} {...props} />,
-    [tabId, doc.docId],
+    (props) => <PageLayers tabId={tabId} doc={doc} rotation={view.rotation} {...props} />,
+    [tabId, doc, view.rotation],
   );
   // A layout effect, so the renderer is live again before the relayout effect
   // below asks it for renders after a (StrictMode) remount.
@@ -261,6 +286,12 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
     },
     [],
   );
+
+  // An edit changed page revisions: plan again so changed pages re-render.
+  const editVersion = useEdits((state) => state.docs[doc.docId]?.version ?? 0);
+  useEffect(() => {
+    if (editVersion > 0) scheduleSync();
+  }, [editVersion, scheduleSync]);
 
   // Viewport size.
   useLayoutEffect(() => {
@@ -426,12 +457,25 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
   const onContextMenu = (event: ReactMouseEvent) => {
     const page = (event.target as HTMLElement).closest<HTMLElement>("[data-page]");
     const pageIndex = page ? Number(page.dataset.page) : live.current.view.page;
-    if (selectedPageText().trim()) openContextMenu(event, "Selection", selectionMenu(pageIndex));
-    else openContextMenu(event, "Page", pageMenu(tabId, pageIndex, live.current.view));
+    const { view } = live.current;
+    if (selectedPageText().trim()) {
+      const canAnnotate = doc.permissions.annotate && !doc.needsRepair;
+      openContextMenu(event, "Selection", selectionMenu(pageIndex, { tabId, docId: doc.docId, canAnnotate }));
+      return;
+    }
+    // Read mode: markup under the pointer gets its own menu (Annotate mode's
+    // layer handles its targets itself).
+    const hit =
+      page && view.mode === "read"
+        ? annotationAt(doc, page, pageIndex, { x: event.clientX, y: event.clientY }, view.rotation)
+        : undefined;
+    if (hit) openContextMenu(event, "Annotation", annotationMenu(tabId, doc, pageIndex, hit));
+    else openContextMenu(event, "Page", pageMenu(tabId, pageIndex, view));
   };
 
   const onPointerDown = (event: ReactPointerEvent) => {
-    const hand = live.current.view.tool === "hand" || space.current.held;
+    const { view } = live.current;
+    const hand = (view.mode === "read" && view.tool === "hand") || space.current.held;
     if (!hand || event.button !== 0) return;
     event.preventDefault();
     scroller.current!.setPointerCapture(event.pointerId);
@@ -653,6 +697,7 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
     return registerController(tabId, controller);
   }, [patch, tabId, pages]);
 
+  const handTool = (view.mode === "read" && view.tool === "hand") || spaceHeld;
   const first = range[0];
   const last = Math.min(range[1], layout.count - 1);
   const mounted: number[] = [];
@@ -665,20 +710,21 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
         className={cx(
           styles.scroller,
           darkPages && styles.darkPages,
-          (view.tool === "hand" || spaceHeld) && styles.hand,
+          handTool && styles.hand,
           dragging && styles.dragging,
         )}
         tabIndex={0}
         aria-label={doc.fileName}
         data-viewer
-        data-tool={view.tool === "hand" || spaceHeld ? "hand" : "select"}
+        data-tool={handTool ? "hand" : "select"}
+        data-mode={view.mode}
         data-rotation={view.rotation}
         onScroll={() => {
           scheduleSync();
           if (linkTip) setLinkTip(null);
         }}
         onContextMenu={onContextMenu}
-      onPointerDown={onPointerDown}
+        onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={endDrag}
         onPointerCancel={endDrag}
@@ -721,6 +767,7 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
           </LayerContext.Provider>
         )}
       </div>
+      <QuickAnnotateBar tabId={tabId} doc={doc} scroller={scroller} enabled={ready && view.mode === "read" && !handTool} />
       {ready && (
         <FindTicks
           tabId={tabId}
