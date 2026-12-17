@@ -97,6 +97,13 @@ impl Editor {
         Ok(())
     }
 
+    pub(super) fn only_signature_widgets(&self, page: u32) -> Result<bool> {
+        Ok(self
+            .widgets(page, None)?
+            .iter()
+            .all(|w| w.field.kind == FieldKind::Signature))
+    }
+
     fn widgets(&self, page: u32, display: Option<Display>) -> Result<Vec<Widget>> {
         let mut result = Vec::new();
         for obj in self.annots(page)? {
@@ -747,7 +754,7 @@ pub(super) fn detach(
     Err(invalid("Invalid field hierarchy"))
 }
 impl Document {
-    fn flatten_form(&mut self, page: Option<u32>) -> Result<EditResult> {
+    pub(super) fn flatten_form(&mut self, page: Option<u32>) -> Result<EditResult> {
         require(self.permissions.modify && self.permissions.fill_forms)?;
         if let Some(index) = page {
             self.page(index)?;

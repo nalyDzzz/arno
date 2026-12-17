@@ -45,6 +45,7 @@ fn main() {
             commands::edit::undo,
             commands::edit::redo,
             commands::edit::save_document,
+            commands::edit::save_flattened_copy,
             commands::edit::save_document_as,
             commands::edit::list_annotations,
             commands::edit::create_annotation,

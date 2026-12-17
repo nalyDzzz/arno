@@ -185,3 +185,12 @@ pub async fn default_comment_author() -> String {
         .or_else(|_| std::env::var("USER"))
         .unwrap_or_default()
 }
+
+#[tauri::command(rename = "saveFlattenedCopy")]
+pub async fn save_flattened_copy(
+    engine: State<'_, Engine>,
+    doc_id: DocId,
+    path: String,
+) -> Result<(), AppError> {
+    engine.save_flattened_copy(doc_id, path).await
+}

@@ -284,7 +284,7 @@ impl Editor {
         self.file.new_document.max_id = reserved;
         result
     }
-    fn write_candidate(&self, out: &mut File) -> Result<()> {
+    pub(super) fn write_candidate(&self, out: &mut File) -> Result<()> {
         use std::io::Seek;
         let base = self.file.get_prev_documents_bytes();
         if let Some(mut lock) = self.lock.as_ref() {
@@ -303,7 +303,7 @@ impl Editor {
 }
 
 impl Document {
-    fn verify_candidate(&self, path: &Path) -> Result<IncrementalDocument> {
+    pub(super) fn verify_candidate(&self, path: &Path) -> Result<IncrementalDocument> {
         let editor = self
             .editor
             .as_ref()

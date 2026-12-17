@@ -14,7 +14,7 @@ import { selectPageText } from "../viewer/pageText";
 import { requestPageInputFocus } from "./events";
 import { requestCloseTab } from "../document/closing";
 import { redoEdit, undoEdit } from "../document/edit";
-import { saveTab } from "../document/save";
+import { exportFlattened, saveTab } from "../document/save";
 import { printDocumentFlow } from "../print/print";
 import { focusRegion } from "./regions";
 import { useUi } from "./ui";
@@ -244,6 +244,9 @@ export function runCommand(command: AppCommand, event: CommandEvent = {}): boole
       return true;
     case "save":
       void saveTab(tab.id);
+      return true;
+    case "saveFlattenedCopy":
+      void exportFlattened(tab.id);
       return true;
     case "saveAs":
       void saveTab(tab.id, { as: true });

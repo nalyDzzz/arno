@@ -27,7 +27,7 @@ Milestones are merged to `main` in order. Each one leaves the app usable.
 - [x] Freehand ink, rectangles, ellipses, lines, arrows
 - [x] Text boxes
 - [x] Form filling (text, checkbox, radio, dropdown, list), flatten in place
-- [ ] Flatten on export (save a flattened copy)
+- [x] Flatten on export (save a flattened copy)
 - [x] Signatures: draw, type, image; saved signature library
 - [x] Undo/redo, save (incremental), save as
 

@@ -305,6 +305,7 @@ confirmWindowClose(requestId: string): Promise<void>
 interface RecoveryFile { path: string; originalPath?: string; fileName: string; modified: string; size: number }
 listRecoveryFiles(): Promise<RecoveryFile[]>
 deleteRecoveryFile(path: string): Promise<void>
+saveFlattenedCopy(docId, path: string): void
 saveDocument(docId): SaveResult
 saveDocumentAs(docId, path: string, options?: { incremental: boolean }): SaveResult
 interface SaveResult extends EditResult { path: string; fileName: string; fileSize: number }
@@ -350,6 +351,7 @@ flattenForm(docId, pageIndex?: number): EditResult
 - New markup accepts selection quads. Ink needs paths, a Line accepts endpoints and None/OpenArrow/ClosedArrow endings, a Stamp needs an image. Opacity is 0–1. A rect-only patch transforms existing points with the rect. Imported annotations retain their appearance. Unsupported style or rich-content changes return unsupportedAnnotation. Deleting or flattening the parent removes its popups and reply tree. Create returns the new annotationId. Use flattenAnnotation on a signature Stamp to paint it permanently into page content. This does not sign with a certificate.
 - Unchecked checkboxes and radio buttons report checked=false and value="Off". Set button states by exportValue or "Off", choices by option value. A group update, reset or flatten is one undo step even across pages. Flatten only the requested widgets, keeping other annotations interactive.
 - DocumentInfo gains dirty, needsRepair and permissions { annotate, fillForms, modify } for the effective password and PDFium-reported DocMDP certification permissions. Repaired tables and files with bytes before the PDF header are view-only (needsRepair). Disallowed edits return restricted. Flatten also requires modify. Query getEditState for current status and revisions. For edits, invalidate changedPages only. RenderRequest accepts revision (cache key) and hideAnnotations (default false, widgets stay visible). Ignore late bitmaps for obsolete revisions. Close refuses dirty documents unless forced.
+- Save flattened copy snapshots the published revision including unsaved edits. It flattens annotations and non-signature widgets on that copy, verifies the incremental output and publishes to a new name only. The current path, dirty state and history are unchanged. Certified files are refused. Earlier revisions remain recoverable, so flattening is unsuitable for redaction.
 - Save appends an incremental revision. Save As also appends incrementally and switches the open path. Explicit incremental=false returns unsupported. Clean in-place Save writes nothing. Both retain docId. The save point determines dirty, including after undo and redo. Preserving signed bytes does not imply that a certification policy permits the change.
 - Additional AppError codes are needsRepair, restricted, unsupportedCharacters, readOnlyFile, unsupportedAnnotation, unsupportedXfa, saveFailed, unsavedChanges and invalidEdit. Unknown or locked annotations are listed read-only.
 

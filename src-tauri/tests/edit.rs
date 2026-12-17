@@ -1399,6 +1399,57 @@ fn undo_restores_discarded_objects_after_save_and_rebase() {
 }
 
 #[test]
+fn flattened_copy_preserves_live_edits_history_and_signature_fields() {
+    block_on(async {
+        let e = engine();
+        for name in ["form.pdf", "signed.pdf", "annotation.pdf"] {
+            let (dir, path) = copy(name);
+            let original = fs::read(&path).unwrap();
+            let id = open(&path).await;
+            e.create_annotation(id.clone(), 0, annotation("Square"))
+                .await
+                .unwrap();
+            let before = e.get_edit_state(id.clone()).await.unwrap();
+            let target = dir.path().join("flat.pdf").to_string_lossy().into_owned();
+            e.save_flattened_copy(id.clone(), target.clone())
+                .await
+                .unwrap();
+            assert_eq!(
+                e.save_flattened_copy(id.clone(), target.clone())
+                    .await
+                    .unwrap_err()
+                    .code,
+                ErrorCode::PathExists
+            );
+            check(&target, "", name == "signed.pdf");
+            let out = open(&target).await;
+            assert!(
+                annotations(&out, 0)
+                    .await
+                    .iter()
+                    .all(|a| a.subtype == "Widget")
+            );
+            let remaining = fields(&out, 0).await;
+            assert_eq!(remaining.len(), usize::from(name == "signed.pdf"));
+            assert!(remaining.iter().all(|f| f.kind == FieldKind::Signature));
+            assert_eq!(
+                e.get_edit_state(id.clone()).await.unwrap().undo_label,
+                before.undo_label
+            );
+            assert!(
+                annotations(&id, 0)
+                    .await
+                    .iter()
+                    .any(|a| a.subtype == "Square")
+            );
+            assert!(!e.undo(id.clone()).await.unwrap().dirty);
+            assert_eq!(fs::read(&path).unwrap(), original);
+            e.close(id).await.unwrap();
+            e.close(out).await.unwrap();
+        }
+    })
+}
+#[test]
 fn certification_limits_changes_even_when_signed_bytes_are_preserved() {
     block_on(async {
         let e = engine();
@@ -1408,6 +1459,13 @@ fn certification_limits_changes_even_when_signed_bytes_are_preserved() {
             !info.permissions.modify && !info.permissions.annotate && info.permissions.fill_forms
         );
         let id = info.doc_id;
+        assert_eq!(
+            e.save_flattened_copy(id.clone(), format!("{path}.flat.pdf"))
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::Restricted
+        );
         assert_eq!(
             e.create_annotation(id.clone(), 0, annotation("Square"))
                 .await

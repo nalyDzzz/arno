@@ -281,6 +281,10 @@ export function redo(docId: DocId) {
   return invoke<EditResult>("redo", { docId });
 }
 
+export function saveFlattenedCopy(docId: DocId, path: string) {
+  return invoke<void>("saveFlattenedCopy", { docId, path });
+}
+
 export function saveDocument(docId: DocId) {
   return invoke<SaveResult>("saveDocument", { docId });
 }

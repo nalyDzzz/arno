@@ -510,6 +510,65 @@ enum Action {
 }
 
 impl Document {
+    // Only called on a private copy after flatten_form has removed all
+    // non-signature widgets. Paint in array order, including imported APs.
+    pub(super) fn flatten_comments(&mut self) -> Result<()> {
+        let editor = self
+            .editor
+            .as_ref()
+            .ok_or_else(|| invalid("Missing snapshot"))?;
+        let mut change = editor.change("Flatten annotations");
+        for page in 0..editor.pages.len() as u32 {
+            let annots = editor.annots(page)?;
+            if annots.is_empty() {
+                continue;
+            }
+            if !editor.only_signature_widgets(page)? {
+                return Err(unsupported("Cannot flatten a widget without its form"));
+            }
+            let mut keep = Vec::new();
+            let display = self.geometry(page)?;
+            for obj in annots {
+                let mut d = editor
+                    .resolve(obj)
+                    .and_then(|o| o.as_dict().ok())
+                    .cloned()
+                    .ok_or_else(|| invalid("Invalid annotation"))?;
+                let kind = editor
+                    .get(&d, b"Subtype")
+                    .map(string_value)
+                    .unwrap_or_default();
+                if kind == "Widget" {
+                    keep.push(obj.clone());
+                    continue;
+                }
+                require(self.permissions.annotate)?;
+                if kind == "Popup" || (kind == "Link" && !d.has(b"AP")) {
+                    continue;
+                }
+                if !d.has(b"AP") && SUPPORTED.contains(&kind.as_str()) && kind != "Stamp" {
+                    let mut a = editor.annotation(display, &d, String::new());
+                    if kind == "Text" && !d.has(b"C") {
+                        a.color = Some([255, 255, 0]);
+                    }
+                    a.patch(AnnotationPatch::default(), false)?;
+                    let key = appearance::make(editor, &mut change, &a, display, &mut d, None)?;
+                    d.set("AP", dictionary! {"N"=>key});
+                }
+                flatten::paint(editor, &mut change, page, &d, display.rotation)?;
+            }
+            if keep.len() != annots.len() {
+                let key = editor.pages[page as usize];
+                let mut d = change.dict(editor, key)?;
+                d.set("Annots", keep);
+                change.set(key, d);
+                change.pages.insert(page);
+            }
+        }
+        self.commit(change)?;
+        Ok(())
+    }
+
     fn annotation_action(&mut self, page: u32, action: Action) -> Result<EditResult> {
         require(
             self.permissions.annotate
