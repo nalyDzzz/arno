@@ -134,6 +134,8 @@ event "open-paths": { paths: string[] } // a second launch forwarded its PDF pat
 
 Streaming results use `tauri::ipc::Channel`. Later phases extend this contract here first, then in code.
 
+Search IDs are opaque strings. The engine processes starts, cancellations and closes in arrival order before running any more background slices. Each slice opens one page, uses PDFium's native find and segment rectangles, then releases the page before requeueing. Snippets use up to 90 characters near the first segment. Unreadable pages count toward progress with no hits. Only completed searches send `done`. Replacement on the same document, cancellation and close drop the pending slice and channel. The UI helper `startSearch(docId, query, opts, onEvent, onError)` returns a synchronous cleanup function that also suppresses in-flight events.
+
 Ownership while phase 1 is built in parallel: the engine work owns `src-tauri/src/engine/`, `src-tauri/src/commands/`, and `src/lib/api/index.ts` + `types.ts` (wrappers for every command above). The UI work owns the rest of `src/`, and adds new API helpers only as new files under `src/lib/api/` (for example the launch-paths listener).
 
 ## Editing and saving (phases 2 to 4)

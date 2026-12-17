@@ -91,3 +91,17 @@ export interface TextRun extends Rect {
 export interface PageText {
   runs: TextRun[];
 }
+
+export type SearchId = string;
+export interface SearchOptions {
+  matchCase: boolean;
+  wholeWord: boolean;
+}
+export interface SearchHit {
+  rects: Rect[];
+  snippet: string;
+}
+export type SearchEvent =
+  | { kind: "hits"; pageIndex: number; hits: SearchHit[] }
+  | { kind: "progress"; pagesSearched: number; pageCount: number }
+  | { kind: "done"; totalHits: number };

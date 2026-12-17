@@ -17,6 +17,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             commands::open_document,
             commands::close_document,
+            commands::search_document,
+            commands::cancel_search,
             commands::get_page_text,
             commands::get_page_links,
             commands::get_outline,

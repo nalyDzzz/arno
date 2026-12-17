@@ -373,3 +373,288 @@ fn font_changes_preserve_spaces_without_inserting_line_breaks() {
         engine().close(doc.doc_id).await.unwrap();
     });
 }
+
+mod search {
+    use super::*;
+    use recto::engine::{SearchEvent, SearchOptions};
+    use std::{
+        sync::mpsc,
+        task::{Context, Waker},
+        time::{Duration, Instant},
+    };
+    const TIMEOUT: Duration = Duration::from_secs(10);
+
+    async fn events(id: &str, query: &str, match_case: bool, whole_word: bool) -> Vec<SearchEvent> {
+        let (tx, rx) = mpsc::channel();
+        engine()
+            .search(
+                id.into(),
+                query.into(),
+                SearchOptions {
+                    match_case,
+                    whole_word,
+                },
+                move |e| tx.send(e).is_ok(),
+            )
+            .await
+            .unwrap();
+        let mut results = Vec::new();
+        loop {
+            let event = rx.recv_timeout(TIMEOUT).unwrap();
+            let done = matches!(event, SearchEvent::Done { .. });
+            results.push(event);
+            if done {
+                return results;
+            }
+        }
+    }
+
+    #[test]
+    fn search_options_snippets_and_display_rects() {
+        block_on(async {
+            let doc = engine().open(fixture("text.pdf"), None).await.unwrap();
+            let id = &doc.doc_id;
+            let results = events(id, "STATION", false, true).await;
+            assert_eq!(results.len(), 7, "{results:?}");
+            for index in 0..3 {
+                let SearchEvent::Hits { page_index, hits } = &results[index * 2] else {
+                    panic!()
+                };
+                assert_eq!(*page_index, index as u32);
+                assert_eq!(hits.len(), 1);
+                assert!(
+                    hits[0]
+                        .snippet
+                        .contains(&format!("Field notes / Station {}", index + 1)),
+                    "{hits:?}"
+                );
+                let rect = hits[0].rects[0];
+                assert!(
+                    (160. ..185.).contains(&rect.x)
+                        && (45. ..52.).contains(&rect.y)
+                        && rect.width > 55.
+                        && rect.height > 10.,
+                    "{rect:?}"
+                );
+                let progress = serde_json::to_value(&results[index * 2 + 1]).unwrap();
+                assert_eq!(
+                    progress,
+                    serde_json::json!({"kind":"progress","pagesSearched":index+1,"pageCount":3})
+                );
+            }
+            assert!(matches!(
+                results.last(),
+                Some(SearchEvent::Done { total_hits: 3 })
+            ));
+            for (query, case, word, total) in [
+                ("station", true, false, 0),
+                ("Station", true, true, 3),
+                ("bird", false, true, 0),
+                ("bird", false, false, 144),
+            ] {
+                let results = events(id, query, case, word).await;
+                assert!(
+                    matches!(results.last(),Some(SearchEvent::Done{total_hits}) if *total_hits==total),
+                    "{query} {:?}",
+                    results.last()
+                );
+            }
+            engine().close(doc.doc_id).await.unwrap();
+            let mixed = engine().open(fixture("mixed.pdf"), None).await.unwrap();
+            let results = events(&mixed.doc_id, "400", false, false).await;
+            let SearchEvent::Hits {
+                page_index: 1,
+                hits,
+            } = &results[1]
+            else {
+                panic!("{results:?}")
+            };
+            let r = hits[0].rects[0];
+            assert!(
+                (358. ..362.).contains(&r.x)
+                    && (29. ..32.).contains(&r.y)
+                    && r.height > 17.
+                    && r.width < 11.,
+                "{r:?}"
+            );
+            engine().close(mixed.doc_id).await.unwrap();
+        });
+    }
+
+    // Gate the first two yield points so these tests never race the worker.
+    async fn paused(id: &str) -> (String, mpsc::Sender<()>, mpsc::Receiver<SearchEvent>) {
+        let (tx, rx) = mpsc::channel();
+        let (resume, gate) = mpsc::channel();
+        let search_id = engine()
+            .search(
+                id.into(),
+                "Station".into(),
+                SearchOptions::default(),
+                move |event| {
+                    let gated = matches!(
+                        event,
+                        SearchEvent::Progress {
+                            pages_searched: 1 | 2,
+                            ..
+                        }
+                    );
+                    tx.send(event).is_ok() && (!gated || gate.recv_timeout(TIMEOUT).is_ok())
+                },
+            )
+            .await
+            .unwrap();
+        while !matches!(
+            rx.recv_timeout(TIMEOUT).unwrap(),
+            SearchEvent::Progress {
+                pages_searched: 1,
+                ..
+            }
+        ) {}
+        (search_id, resume, rx)
+    }
+
+    fn submit<F: Future>(future: std::pin::Pin<&mut F>) {
+        assert!(
+            future
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_pending()
+        );
+    }
+
+    #[test]
+    fn cancellation_replacement_and_close_drop_the_pending_slice() {
+        block_on(async {
+            let id = engine()
+                .open(fixture("text.pdf"), None)
+                .await
+                .unwrap()
+                .doc_id;
+            let (search_id, resume, rx) = paused(&id).await;
+            let mut cancel = std::pin::pin!(engine().cancel_search(search_id));
+            submit(cancel.as_mut());
+            resume.send(()).unwrap();
+            cancel.await.unwrap();
+            assert!(matches!(
+                rx.recv_timeout(TIMEOUT),
+                Err(mpsc::RecvTimeoutError::Disconnected)
+            ));
+
+            let (_, resume, rx) = paused(&id).await;
+            let mut replacement = std::pin::pin!(events(&id, "Field", true, true));
+            submit(replacement.as_mut());
+            resume.send(()).unwrap();
+            assert!(matches!(
+                replacement.await.last(),
+                Some(SearchEvent::Done { total_hits: 3 })
+            ));
+            assert!(matches!(
+                rx.recv_timeout(TIMEOUT),
+                Err(mpsc::RecvTimeoutError::Disconnected)
+            ));
+
+            let (_, resume, rx) = paused(&id).await;
+            let mut close = std::pin::pin!(engine().close(id.clone()));
+            submit(close.as_mut());
+            resume.send(()).unwrap();
+            close.await.unwrap();
+            assert!(matches!(
+                rx.recv_timeout(TIMEOUT),
+                Err(mpsc::RecvTimeoutError::Disconnected)
+            ));
+        });
+    }
+
+    // All pages reference a shared content stream. No external PDF tools needed.
+    fn many_pages(count: usize) -> std::path::PathBuf {
+        use std::fmt::Write;
+        let kids = (5..5 + count)
+            .map(|i| format!("{i} 0 R "))
+            .collect::<String>();
+        let stream = "BT /F1 14 Tf 40 700 Td (Station report) Tj ET";
+        let mut pdf = String::from("%PDF-1.5\n");
+        let mut offsets = Vec::new();
+        let mut object = |s: &str| {
+            offsets.push(pdf.len());
+            writeln!(pdf, "{} 0 obj\n{s}\nendobj", offsets.len()).unwrap();
+        };
+        object("<< /Type /Catalog /Pages 2 0 R >>");
+        object(&format!(
+            "<< /Type /Pages /Kids [{kids}] /Count {count} /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> >>"
+        ));
+        object("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+        object(&format!(
+            "<< /Length {} >>\nstream\n{stream}\nendstream",
+            stream.len()
+        ));
+        for _ in 0..count {
+            object("<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>");
+        }
+        let start = pdf.len();
+        let size = offsets.len() + 1;
+        writeln!(pdf, "xref\n0 {size}\n0000000000 65535 f ").unwrap();
+        for offset in offsets {
+            writeln!(pdf, "{offset:010} 00000 n ").unwrap();
+        }
+        writeln!(
+            pdf,
+            "trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF"
+        )
+        .unwrap();
+        let path = std::env::temp_dir().join(format!("recto-search-{}.pdf", std::process::id()));
+        std::io::Write::write_all(
+            &mut std::fs::File::create_new(&path).unwrap(),
+            pdf.as_bytes(),
+        )
+        .unwrap();
+        path
+    }
+
+    #[test]
+    fn render_completes_during_long_search() {
+        block_on(async {
+            let path = many_pages(1000);
+            let doc = engine()
+                .open(path.to_string_lossy().into_owned(), None)
+                .await
+                .unwrap();
+            let (_, resume, rx) = paused(&doc.doc_id).await;
+            let job = RenderRequest {
+                doc_id: doc.doc_id.clone(),
+                page_index: 9,
+                scale: 1.,
+                view: View::Main,
+                generation: 1,
+                tile: None,
+            };
+            let mut render = std::pin::pin!(engine().render(job, Priority::Interactive));
+            submit(render.as_mut());
+            let start = Instant::now();
+            resume.send(()).unwrap();
+            while !matches!(
+                rx.recv_timeout(TIMEOUT).unwrap(),
+                SearchEvent::Progress {
+                    pages_searched: 2,
+                    ..
+                }
+            ) {}
+            // While the engine is paused on page two the render must already be ready.
+            let std::task::Poll::Ready(Ok(pixels)) = render
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+            else {
+                panic!("render did not preempt search")
+            };
+            assert_eq!(pixels.width, 612);
+            resume.send(()).unwrap();
+            loop {
+                if let SearchEvent::Done { total_hits } = rx.recv_timeout(TIMEOUT).unwrap() {
+                    assert_eq!(total_hits, 1000);
+                    eprintln!("999 remaining pages + render: {:?}", start.elapsed());
+                    break;
+                }
+            }
+            engine().close(doc.doc_id).await.unwrap();
+            std::fs::remove_file(path).unwrap();
+        });
+    }
+}

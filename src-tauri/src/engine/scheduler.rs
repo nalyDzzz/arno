@@ -14,14 +14,26 @@ pub enum Priority {
 
 #[derive(Default)]
 pub(super) struct Scheduler {
+    control: VecDeque<Request>,
     interactive: Vec<Request>,
     background: VecDeque<Request>,
 }
 
 impl Scheduler {
-    fn push(&mut self, request: Request) {
+    pub fn cancel_searches(&mut self, matches: impl Fn(&super::search::Search) -> bool) {
+        self.background
+            .retain(|request| !matches!(request, Request::SearchPage(job) if matches(job)));
+    }
+
+    pub fn push(&mut self, request: Request) {
         match request {
-            Request::Render {
+            // Process lifecycle operations in arrival order so two queued
+            // starts cannot accidentally supersede the newer query.
+            Request::StartSearch { .. } | Request::CancelSearch { .. } | Request::Close { .. } => {
+                self.control.push_back(request)
+            }
+            Request::SearchPage(_)
+            | Request::Render {
                 job: RenderRequest {
                     view: View::Thumbs, ..
                 },
@@ -36,14 +48,15 @@ impl Scheduler {
     }
 
     pub fn next(&mut self, incoming: &Receiver<Request>) -> Option<Request> {
-        if self.interactive.is_empty() && self.background.is_empty() {
+        if self.control.is_empty() && self.interactive.is_empty() && self.background.is_empty() {
             self.push(incoming.recv().ok()?);
         }
         for request in incoming.try_iter() {
             self.push(request);
         }
-        self.interactive
-            .pop()
+        self.control
+            .pop_front()
+            .or_else(|| self.interactive.pop())
             .or_else(|| self.background.pop_front())
     }
 }

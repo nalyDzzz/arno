@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import type {
   DocId,
@@ -8,6 +8,9 @@ import type {
   PageLink,
   PageText,
   RenderRequest,
+  SearchId,
+  SearchOptions,
+  SearchEvent,
 } from "./types";
 
 export function choosePdf() {
@@ -63,4 +66,44 @@ export function getPageLinks(docId: DocId, pageIndex: number) {
 
 export function getPageText(docId: DocId, pageIndex: number) {
   return invoke<PageText>("getPageText", { docId, pageIndex });
+}
+
+export function searchDocument(
+  docId: DocId,
+  query: string,
+  opts: SearchOptions,
+  onEvent: Channel<SearchEvent>,
+) {
+  return invoke<SearchId>("searchDocument", { docId, query, opts, onEvent });
+}
+
+export function cancelSearch(searchId: SearchId) {
+  return invoke<void>("cancelSearch", { searchId });
+}
+
+// Return a cleanup function synchronously, even if the user types another
+// query before the first invocation has returned its search id.
+export function startSearch(
+  docId: DocId,
+  query: string,
+  opts: SearchOptions,
+  onEvent: (event: SearchEvent) => void,
+  onError: (error: unknown) => void,
+) {
+  let active = true;
+  const channel = new Channel<SearchEvent>((event) => {
+    if (!active) return;
+    if (event.kind === "done") active = false;
+    onEvent(event);
+  });
+  const pending = searchDocument(docId, query, opts, channel);
+  void pending.catch((error: unknown) => {
+    if (active) onError(error);
+    active = false;
+  });
+  return () => {
+    if (!active) return;
+    active = false;
+    void pending.then(cancelSearch, () => {}).catch(onError);
+  };
 }

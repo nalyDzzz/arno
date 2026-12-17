@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use recto::{
-    engine::{DocId, DocumentInfo, Engine, OutlineItem, PageLink, PageText},
+    engine::{
+        DocId, DocumentInfo, Engine, OutlineItem, PageLink, PageText, SearchEvent, SearchId,
+        SearchOptions,
+    },
     error::AppError,
 };
 use tauri::State;
@@ -48,4 +51,24 @@ pub async fn get_page_text(
     page_index: u32,
 ) -> Result<PageText, AppError> {
     engine.page_text(doc_id, page_index).await
+}
+
+#[tauri::command(rename = "searchDocument")]
+pub async fn search_document(
+    engine: State<'_, Engine>,
+    doc_id: DocId,
+    query: String,
+    opts: SearchOptions,
+    on_event: tauri::ipc::Channel<SearchEvent>,
+) -> Result<SearchId, AppError> {
+    engine
+        .search(doc_id, query, opts, move |event| {
+            on_event.send(event).is_ok()
+        })
+        .await
+}
+
+#[tauri::command(rename = "cancelSearch")]
+pub async fn cancel_search(engine: State<'_, Engine>, search_id: SearchId) -> Result<(), AppError> {
+    engine.cancel_search(search_id).await
 }
