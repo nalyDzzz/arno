@@ -160,6 +160,83 @@ Register the main window's `open-paths` listener **before** calling `takeLaunchP
 - Annotations are standard PDF annotation objects (Highlight, Underline, StrikeOut, Text, Ink, Square, Circle, Line, FreeText, Stamp), so other readers show them.
 - Encryption, repair and structural optimization use qpdf, added in phase 3.
 
+## IPC contract (phase 2)
+
+All commands below run on the same FIFO as open and close. Signatures omit
+the outer Promise. Coordinates include crop and page rotation as in phase 1.
+IDs are opaque strings scoped to a document. Page revisions start at zero.
+
+```ts
+interface Point { x: number; y: number }
+type Quad = [Point, Point, Point, Point] // text-local TL, TR, BL, BR (Z order)
+interface Selection { text: string; quads: Quad[] }
+getSelection(docId, pageIndex, from: Point, to: Point): Selection
+
+interface EditResult {
+  changedPages: { pageIndex: number; revision: number }[]
+  dirty: boolean; canUndo: boolean; canRedo: boolean
+  undoLabel?: string; redoLabel?: string; annotationId?: string
+}
+getEditState(docId): EditResult
+undo(docId): EditResult
+redo(docId): EditResult
+closeDocument(docId, force?: boolean): void
+saveDocument(docId): SaveResult
+saveDocumentAs(docId, path: string, options?: { incremental: boolean }): SaveResult
+interface SaveResult extends EditResult { path: string; fileName: string; fileSize: number }
+
+type AnnotationSubtype = "Highlight" | "Underline" | "StrikeOut" | "Squiggly" |
+  "Text" | "Ink" | "Square" | "Circle" | "Line" | "FreeText" | "Stamp"
+type Color = [number, number, number] // RGB bytes
+interface AnnotationPatch {
+  rect?: Rect; color?: Color; opacity?: number; strokeWidth?: number
+  contents?: string; author?: string; fontSize?: number
+  quads?: Quad[]; inkPaths?: Point[][]; line?: [Point, Point]
+  lineEndings?: [string, string]; icon?: string; inReplyTo?: string
+  imagePng?: number[] // input only, transparent PNG bytes
+}
+interface NewAnnotation extends AnnotationPatch { subtype: AnnotationSubtype; rect: Rect }
+interface Annotation extends AnnotationPatch {
+  id: string; subtype: string; readOnly: boolean; rect: Rect; color: Color
+  opacity: number; contents: string; author: string; modified: string
+}
+listAnnotations(docId, pageIndex): Annotation[]
+createAnnotation(docId, pageIndex, annotation: NewAnnotation): EditResult
+updateAnnotation(docId, pageIndex, id: string, patch: AnnotationPatch): EditResult
+deleteAnnotation(docId, pageIndex, id: string): EditResult
+flattenAnnotation(docId, pageIndex, id: string): EditResult
+
+interface FormField {
+  id: string; name: string; rect: Rect
+  kind: "text" | "checkbox" | "radio" | "combo" | "list" | "button" | "signature" | "unknown"
+  value: string; options: { value: string; label: string }[]
+  readOnly: boolean; required: boolean; multiline: boolean; maxLength?: number
+  groupId?: string; exportValue?: string; checked?: boolean
+}
+listFormFields(docId, pageIndex): FormField[]
+setFormValue(docId, pageIndex, id: string, value: string): EditResult
+resetForm(docId): EditResult
+flattenForm(docId, pageIndex?: number): EditResult
+```
+
+- Selection is inclusive, in extraction order in either drag direction. Empty pages return empty text and quads.
+- New markup accepts selection quads. Ink needs paths, a Line accepts endpoints and None/OpenArrow/ClosedArrow endings, a Stamp needs an image. Opacity is 0–1. A rect-only patch transforms existing points with the rect. Create returns the new annotationId. Use flattenAnnotation on a signature Stamp to paint it permanently into page content. This does not sign with a certificate.
+- Set button states by exportValue or "Off", choices by option value. A group update, reset or flatten is one undo step even across pages. Flatten only the requested widgets, keeping other annotations interactive.
+- DocumentInfo gains dirty. Query getEditState for current status and revisions. For edits, invalidate changedPages only. RenderRequest accepts revision (cache key) and hideAnnotations (default false, widgets stay visible). Ignore late bitmaps for obsolete revisions. Close refuses dirty documents unless forced.
+- Save appends an incremental revision. Save As defaults to full rewrite and switches the open path. Both retain docId. The save point determines dirty, including after undo and redo. Preserving signed bytes does not imply that a certification policy permits the change.
+- Additional AppError codes are readOnlyFile, unsupportedAnnotation, unsupportedXfa, saveFailed, unsavedChanges and invalidEdit. Unknown or locked annotations are listed read-only.
+
+### Object editing
+
+PDFium remains the sole renderer and text engine. Its public API lacks general
+PDF dictionary setters (including line endpoints and endings) and cannot attach
+arbitrary resources to an appearance string. On first editing access the engine
+uses the MIT-licensed lopdf object reader/writer without default features to
+address indirect objects, write self-contained normal appearances and serialize
+incremental revisions. This keeps the reader open path lazy. Record inverse
+object changes per action and open the proposed revision with PDFium before
+publishing it. No PDF objects or file handles cross the engine boundary.
+
 ## UI
 
 - React + TypeScript + Vite. State in small Zustand stores per concern (documents/tabs, viewer per tab, tools, settings).
