@@ -51,10 +51,20 @@ def compare(index, q, mu, py, page):
              (mu.rect.width, mu.rect.height), page.get_size())
     if any(abs(a - b) > 0.05 for size in sizes[1:] for a, b in zip(size, sizes[0])):
         raise ValueError(f"Page {index}: different sizes {sizes}")
+    # pypdf extracts even text beyond the CropBox. Compare the raw markers
+    # separately from the clipped viewport (the odd-origin fixture has both).
+    raw = set()
+    for operands, op in pikepdf.parse_content_stream(q):
+        if str(op) in ("Tj", "'", '"'):
+            raw.update(markers(bytes(operands[-1]).decode("latin-1")))
+        elif str(op) == "TJ":
+            raw.update(markers("".join(bytes(s).decode("latin-1") for s in operands[0]
+                                       if isinstance(s, pikepdf.String))))
     with closing(page.get_textpage()) as text:
-        tags = (markers(mu.get_text()), markers(py.extract_text()), markers(text.get_text_bounded()))
-    if not tags[0] == tags[1] == tags[2]:
-        raise ValueError(f"Page {index}: different order markers {tags}")
+        tags = (raw, markers(py.extract_text()), markers(text.get_text_range()))
+        visible = (markers(mu.get_text()), markers(text.get_text_bounded()))
+    if not tags[0] == tags[1] == tags[2] or visible[0] != visible[1]:
+        raise ValueError(f"Page {index}: different order markers {tags}, visible {visible}")
     scale = min(0.5, 640 / max(sizes[0]))
     pix = mu.get_pixmap(matrix=pymupdf.Matrix(scale, scale), annots=True, alpha=False)
     a = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
