@@ -21,6 +21,7 @@ import { useViews } from "../stores/views";
 import { forgetDocument, generationFor } from "../viewer/engine";
 import { forgetHistory } from "../viewer/history";
 import { forgetFind } from "../find/findSession";
+import { forgetOutline } from "../sidebar/Outline";
 import { isCancelled } from "../viewer/renderQueue";
 import { runCommand } from "./commands";
 import { reportEngineDown } from "./documentErrors";
@@ -293,6 +294,7 @@ function documents(): Cleanup {
     useViews.getState().remove(tab.id);
     forgetHistory(tab.id);
     forgetFind(tab.id);
+    forgetOutline(tab.id);
     if (tab.kind === "doc" && tab.doc) forgetDocument(tab.doc.docId);
   });
   // A file that could not be found is marked missing in the recent list.

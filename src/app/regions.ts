@@ -15,7 +15,10 @@ interface Region {
 const REGIONS: Region[] = [
   { root: "[role=tablist]", entry: "[role=tab][tabindex='0']" },
   { root: "[role=toolbar]" },
-  { root: "[data-region=sidebar]", entry: "[role=option][tabindex='0'], [role=listbox][tabindex='0']" },
+  {
+    root: "[data-region=sidebar]",
+    entry: "[role=option][tabindex='0'], [role=listbox][tabindex='0'], [role=treeitem][tabindex='0']",
+  },
   { root: "[data-viewer], [data-region=start]", entry: "[data-viewer]" },
   { root: "[data-region=find]", entry: "input" },
   { root: "[data-region=toasts]:has(button)" },

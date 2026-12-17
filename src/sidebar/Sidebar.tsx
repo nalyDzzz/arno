@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Left sidebar (DESIGN.md 2.4): a view switcher and the active panel, with a
-// splitter on its right edge. Panels are registered in PANELS; outline,
-// comments and attachments slot in there later.
+// splitter on its right edge. Panels are registered in PANELS; comments and
+// attachments slot in there later.
 import { LayoutGrid, ListTree, type LucideIcon } from "lucide-react";
 import { useRef, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { Segmented, cx } from "../components/controls";
@@ -13,6 +13,7 @@ import {
   useSettings,
 } from "../stores/settings";
 import { useViews, type SidebarView, type ViewState } from "../stores/views";
+import { Outline } from "./Outline";
 import { Thumbnails } from "./Thumbnails";
 import styles from "./Sidebar.module.css";
 
@@ -42,9 +43,8 @@ export const PANELS: SidebarPanel[] = [
     id: "outline",
     label: "Outline",
     icon: ListTree,
-    unavailable: (doc) =>
-      doc.hasOutline ? "Outline arrives in a later version" : "This document has no outline",
-    render: () => null,
+    unavailable: (doc) => (doc.hasOutline ? undefined : "This document has no outline"),
+    render: (props) => <Outline key={props.doc.docId} {...props} />,
   },
 ];
 
