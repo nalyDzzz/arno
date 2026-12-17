@@ -17,6 +17,11 @@ use tauri::{
 struct Query {
     #[serde(default)]
     view: View,
+    #[serde(default)]
+    hide_annotations: bool,
+    // Cache discriminator only. The engine always paints its current revision.
+    #[serde(rename = "revision")]
+    _revision: Option<u64>,
     scale: f64,
     #[serde(rename = "gen")]
     generation: u64,
@@ -62,6 +67,7 @@ fn parse(request: &Request<Vec<u8>>) -> Result<RenderRequest, AppError> {
     Ok(RenderRequest {
         doc_id: id.to_owned(),
         page_index: index.parse().map_err(|_| invalid())?,
+        hide_annotations: query.hide_annotations,
         scale: query.scale,
         view: query.view,
         generation: query.generation,
@@ -250,6 +256,14 @@ mod tests {
             ("15", 0, 1.25, 4)
         );
         assert!(page.tile.is_none());
+        assert!(!page.hide_annotations);
+        assert!(
+            parse(&request(
+                "/render/15/0?scale=1&gen=2&hideAnnotations=true&revision=4"
+            ))
+            .unwrap()
+            .hide_annotations
+        );
         assert_eq!(page.view, View::Main);
         assert_eq!(
             parse(&request("/render/15/0?scale=2&gen=1&view=thumbs"))

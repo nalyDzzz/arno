@@ -8,12 +8,12 @@ mod search;
 mod text;
 
 pub use document::{DocumentInfo, Metadata, PageInfo};
-pub use geometry::Rect;
+pub use geometry::{Point, Quad, Rect};
 pub use navigation::{Destination, OutlineItem, PageLink};
 pub use render::{Pixels, RenderRequest, Tile, View};
 pub use scheduler::ViewGeneration;
 pub use search::{SearchEvent, SearchHit, SearchId, SearchOptions};
-pub use text::{PageText, TextRun};
+pub use text::{PageText, Selection, TextRun};
 
 use crate::error::AppError;
 use pdfium_render::prelude::Pdfium;
@@ -31,6 +31,7 @@ pub type DocId = String;
 type Reply<T> = oneshot::Sender<Result<T, AppError>>;
 
 enum Request {
+    Document(Box<dyn FnOnce(&mut Worker<'_>) + Send>),
     CloseAll,
     #[cfg(test)]
     Panic {
@@ -130,6 +131,40 @@ impl Engine {
             .send(make(reply))
             .map_err(|_| AppError::engine_unavailable())?;
         receiver.await.map_err(|_| AppError::engine_unavailable())?
+    }
+
+    // Capture only owned command arguments and a typed reply. The document
+    // stays on the engine thread and shares the normal FIFO and panic guard.
+    async fn document<T: Send + 'static>(
+        &self,
+        id: DocId,
+        operation: impl FnOnce(&mut document::Document) -> Result<T, AppError> + Send + 'static,
+    ) -> Result<T, AppError> {
+        self.request(|reply| {
+            Request::Document(Box::new(move |worker| {
+                let result = worker.guarded(Some(&id), |worker| {
+                    operation(
+                        worker
+                            .documents
+                            .get_mut(&id)
+                            .ok_or_else(AppError::missing_document)?,
+                    )
+                });
+                let _ = reply.send(result);
+            }))
+        })
+        .await
+    }
+
+    pub async fn selection(
+        &self,
+        id: DocId,
+        index: u32,
+        from: Point,
+        to: Point,
+    ) -> Result<Selection, AppError> {
+        self.document(id, move |doc| text::selection(doc, index, from, to))
+            .await
     }
 
     pub async fn open(
@@ -312,6 +347,7 @@ impl Worker<'_> {
 
     fn dispatch(&mut self, request: Request) {
         match request {
+            Request::Document(run) => run(self),
             Request::Open {
                 path,
                 password,

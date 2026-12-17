@@ -122,6 +122,7 @@ fn renders_page_and_exact_tile_within_generation() {
             view: View::Main,
             generation: 4,
             scale: 2.,
+            hide_annotations: false,
             tile: None,
         };
         let full = engine.render(job.clone()).await.unwrap();
@@ -173,6 +174,7 @@ fn high_zoom_allocates_only_the_tile_and_rejects_invalid_requests() {
             view: View::Main,
             generation: 1,
             scale: 50.,
+            hide_annotations: false,
             tile: Some(Tile {
                 x: 1000,
                 y: 1500,
@@ -708,6 +710,7 @@ mod search {
                 scale: 1.,
                 view: View::Main,
                 generation: 1,
+                hide_annotations: false,
                 tile: None,
             };
             let mut render = std::pin::pin!(engine().render(job));
@@ -753,6 +756,7 @@ fn job(id: &str, page_index: u32) -> RenderRequest {
         view: View::Main,
         generation: 1,
         scale: 1.,
+        hide_annotations: false,
         tile: None,
     }
 }
@@ -1021,5 +1025,43 @@ fn line_metrics_are_independent_of_letters_and_spaces() {
             assert!((run.height - runs[0].height).abs() < 0.01);
         }
         engine().close(doc.doc_id).await.unwrap();
+    });
+}
+
+#[test]
+fn inclusive_selection_across_lines_and_rotations() {
+    use recto::engine::Point;
+    block_on(async {
+        let id = engine()
+            .open(fixture("text.pdf"), None)
+            .await
+            .unwrap()
+            .doc_id;
+        let a = Point { x: 49., y: 56. };
+        let b = Point { x: 57., y: 101. };
+        let selected = engine().selection(id.clone(), 0, b, a).await.unwrap();
+        assert_eq!(selected.text, "Field notes / Station 1\n01");
+        assert_eq!(selected.quads.len(), 2);
+        let forward = engine().selection(id.clone(), 0, a, b).await.unwrap();
+        assert_eq!(forward.quads, selected.quads);
+        engine().close(id).await.unwrap();
+        let id = engine()
+            .open(fixture("mixed.pdf"), None)
+            .await
+            .unwrap()
+            .doc_id;
+        let s = engine()
+            .selection(
+                id.clone(),
+                1,
+                Point { x: 360., y: 31. },
+                Point { x: 360., y: 48. },
+            )
+            .await
+            .unwrap();
+        assert_eq!(s.text, "400");
+        let [a, b, c, _] = s.quads[0];
+        assert!((a.x - b.x).abs() < 0.1 && b.y > a.y && c.x < a.x);
+        engine().close(id).await.unwrap();
     });
 }

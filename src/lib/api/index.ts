@@ -13,6 +13,8 @@ import type {
   OutlineItem,
   PageLink,
   PageText,
+  Point,
+  Selection,
   RenderRequest,
   SearchId,
   SearchOptions,
@@ -72,12 +74,16 @@ export function renderUrl({
   generation,
   view,
   tile,
+  hideAnnotations,
+  revision,
 }: RenderRequest) {
   const params = new URLSearchParams({
     scale: String(scale),
     gen: String(generation),
   });
   if (view) params.set("view", view);
+  if (hideAnnotations) params.set("hideAnnotations", "true");
+  if (revision !== undefined) params.set("revision", String(revision));
   if (tile) {
     params.set("x", String(tile.x));
     params.set("y", String(tile.y));
@@ -165,4 +171,13 @@ export function startSearch(
     active = false;
     void pending.then(cancelSearch, () => {}).catch(onError);
   };
+}
+
+export function getSelection(
+  docId: DocId,
+  pageIndex: number,
+  from: Point,
+  to: Point,
+) {
+  return invoke<Selection>("getSelection", { docId, pageIndex, from, to });
 }

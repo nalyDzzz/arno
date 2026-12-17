@@ -61,6 +61,8 @@ export interface RenderRequest {
   generation: number;
   view?: "main" | "thumbs";
   tile?: Tile;
+  hideAnnotations?: boolean;
+  revision?: number;
 }
 
 export interface Destination {
@@ -114,3 +116,14 @@ export type SearchEvent =
   | { kind: "progress"; pagesSearched: number; pageCount: number }
   | { kind: "done"; totalHits: number; truncated: boolean }
   | { kind: "cancelled" };
+
+export interface Point {
+  x: number;
+  y: number;
+}
+/** Top left, top right, bottom left, bottom right in text-local axes. */
+export type Quad = [Point, Point, Point, Point];
+export interface Selection {
+  text: string;
+  quads: Quad[];
+}

@@ -24,6 +24,7 @@ fn main() {
             commands::search_document,
             commands::cancel_search,
             commands::get_page_text,
+            commands::get_selection,
             commands::get_page_links,
             commands::get_outline,
             #[cfg(feature = "transport-bench")]

@@ -95,3 +95,14 @@ pub async fn search_document(
 pub async fn cancel_search(engine: State<'_, Engine>, search_id: SearchId) -> Result<(), AppError> {
     engine.cancel_search(search_id).await
 }
+
+#[tauri::command(rename = "getSelection")]
+pub async fn get_selection(
+    engine: State<'_, Engine>,
+    doc_id: DocId,
+    page_index: u32,
+    from: recto::engine::Point,
+    to: recto::engine::Point,
+) -> Result<recto::engine::Selection, AppError> {
+    engine.selection(doc_id, page_index, from, to).await
+}
