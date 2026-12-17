@@ -4,7 +4,7 @@ use crate::error::{AppError, ErrorCode};
 use pdfium_render::prelude::*;
 
 // Limit destination allocation independently of the virtual page size.
-const MAX_PIXELS: i64 = 16 * 1024 * 1024;
+pub(super) const MAX_PIXELS: i64 = 16 * 1024 * 1024;
 const MAX_AXIS: f64 = 1_000_000.;
 
 #[derive(Clone, Copy, Debug)]

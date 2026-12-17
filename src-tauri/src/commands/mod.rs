@@ -29,6 +29,8 @@ pub async fn close_document(
 pub mod edit;
 pub mod launch;
 #[cfg(windows)]
+pub mod ocr;
+#[cfg(windows)]
 pub mod print;
 pub mod render;
 

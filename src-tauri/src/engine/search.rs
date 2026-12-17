@@ -142,6 +142,10 @@ impl Search {
             let snippet = snippet(page_text, search.text_index(start));
             hits.push(SearchHit { rects, snippet });
         }
+        #[cfg(windows)]
+        if let Some(page) = doc.recognized(self.next) {
+            self.truncated |= page.search(&self.query, &self.options, &mut hits, limit);
+        }
         Ok(hits)
     }
 }

@@ -52,6 +52,14 @@ fn main() {
             commands::search_document,
             commands::cancel_search,
             #[cfg(windows)]
+            commands::ocr::ocr_languages,
+            #[cfg(windows)]
+            commands::ocr::recognize_pages,
+            #[cfg(windows)]
+            commands::ocr::cancel_ocr,
+            #[cfg(windows)]
+            commands::ocr::page_needs_ocr,
+            #[cfg(windows)]
             commands::print::print_document,
             #[cfg(windows)]
             commands::print::cancel_print,
