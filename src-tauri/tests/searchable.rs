@@ -254,6 +254,32 @@ fn searchable_scans() {
             status => assert!(status.unwrap().success()),
         }
         let engine = Engine::start(root.join("vendor")).unwrap();
+        for (name, n) in [("geometry", 5), ("form", 2)] {
+            let input = root.join(format!("../fixtures/searchable/{name}.pdf"));
+            let id = engine
+                .open(input.to_string_lossy().into(), None)
+                .await
+                .unwrap()
+                .doc_id;
+            let before = raster(&engine, &id).await;
+            assert_eq!(
+                make(&engine, &id, &en.tag, false).await.changed_pages.len(),
+                n
+            );
+            assert!(before == raster(&engine, &id).await);
+            for i in 0..n {
+                let text = engine
+                    .page_text(id.clone(), i as u32, None)
+                    .await
+                    .unwrap()
+                    .runs
+                    .into_iter()
+                    .map(|r| r.text)
+                    .collect::<String>();
+                assert!(text.contains("ocean"), "{name} page {i}: {text}");
+            }
+            engine.close_document(id, true).await.unwrap();
+        }
         for (name, error) in [
             ("signed.pdf", ErrorCode::SignedDocument),
             ("certified.pdf", ErrorCode::Restricted),

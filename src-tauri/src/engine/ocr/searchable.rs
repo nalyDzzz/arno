@@ -89,7 +89,7 @@ impl Job {
                         skip && doc.has_non_ocr_text(index)?,
                         doc.ocr
                             .get(index, revision)
-                            .filter(|p| p.language == language)
+                            .filter(|p| p.language == language && p.quality().strong())
                             .cloned(),
                     ))
                 })
@@ -102,7 +102,7 @@ impl Job {
                     None => Arc::new(self.recognize(index, revision).await?),
                 };
                 check(&self.cancelled)?;
-                skipped = page.lines.is_empty();
+                skipped = !page.quality().plausible();
                 if !skipped {
                     storage += page.storage();
                     if storage > 64 * 1024 * 1024 {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 mod cache;
 mod layout;
+mod orientation;
 mod searchable;
 pub use searchable::{SearchableEvent, SearchableOptions};
 mod view;
@@ -321,6 +322,7 @@ impl Engine {
             doc_id,
             cancelled,
             dpi,
+            editing,
             language,
         };
         Ok((job_id, job, pages))
@@ -347,6 +349,7 @@ struct Job {
     doc_id: DocId,
     cancelled: Arc<AtomicBool>,
     dpi: Option<u32>,
+    editing: bool,
     language: String,
 }
 
@@ -382,7 +385,8 @@ impl Job {
         check(&self.cancelled)?;
         let flag = self.cancelled.clone();
         let language = self.language.clone();
-        windows_ocr::run(move || windows_ocr::recognize(frame, language, &flag)).await
+        let editing = self.editing;
+        windows_ocr::run(move || windows_ocr::recognize(frame, language, &flag, editing)).await
     }
 
     async fn page(&self, index: u32, revision: u64) -> Result<Arc<OcrPage>, AppError> {
