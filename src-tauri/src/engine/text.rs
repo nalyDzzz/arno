@@ -238,6 +238,22 @@ fn runs(
             size,
             angle,
         );
+        // Projecting axis-aligned glyph boxes twice inflates skewed text.
+        // Recto's invisible CID font has known half-em advances and 80/20
+        // metrics, so recover its cell directly from the baseline matrix.
+        if glyph.unscaled_font_size().value == 1.
+            && matches!(
+                glyph.font_name().as_str(),
+                "RectoOCR" | "RectoOCR-Identity-H"
+            )
+            && let Ok(m) = glyph.matrix()
+        {
+            let (sin, cos) = angle.to_radians().sin_cos();
+            next.left = x.unwrap() * cos + y.unwrap() * sin;
+            next.right = next.left + m.a().hypot(m.b()) * 0.5;
+            next.top = next.origin - size * 0.8;
+            next.bottom = next.origin + size * 0.2;
+        }
         let hyphen = ch == '\u{2}';
         let ch = if hyphen { '-' } else { ch };
         if let Some(mut line) = span.take() {

@@ -53,17 +53,33 @@ fn has_layer(editor: &Editor, key: ObjectId) -> Result<bool> {
         .any(|o| marker(editor, o).is_some()))
 }
 
+fn valid_cell(text: &str, quad: Quad) -> bool {
+    let [tl, tr, bl, _] = quad;
+    let det = (tr.x - tl.x) * (bl.y - tl.y) - (tr.y - tl.y) * (bl.x - tl.x);
+    !text.trim().is_empty()
+        && quad.iter().all(|p| p.x.is_finite() && p.y.is_finite())
+        && det.is_finite()
+        && det.abs() > f32::EPSILON
+}
+
 fn layer(display: Display, page: &OcrPage, font: &font::Font, name: &str) -> Vec<u8> {
     let mut ops = format!("q\nBT\n3 Tr\n/{name} 1 Tf\n");
     for line in &page.lines {
         for (i, word) in line.words.iter().enumerate() {
             // Quads already include Windows' per-tile rotation. The font's
             // advance is half an em and its baseline is 80% down the box.
-            let [tl, tr, bl, _] = word.quad.map(|p| display.user(p));
+            let quad = word.quad.map(|p| display.user(p));
+            if !valid_cell(&word.text, quad) {
+                continue;
+            }
+            let [tl, tr, bl, _] = quad;
             let scale = 2. / word.text.chars().count() as f32;
             let (a, b) = ((tr.x - tl.x) * scale, (tr.y - tl.y) * scale);
             let (c, d) = (tl.x - bl.x, tl.y - bl.y);
             let (x, y) = (bl.x + 0.2 * c, bl.y + 0.2 * d);
+            if ![a, b, c, d, x, y].iter().all(|n| n.is_finite()) {
+                continue;
+            }
             write!(ops, "{a:.6} {b:.6} {c:.6} {d:.6} {x:.5} {y:.5} Tm <").unwrap();
             for ch in word.text.chars() {
                 write!(ops, "{:04X}", font.codes[&ch]).unwrap();
@@ -223,6 +239,80 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn supplementary_text_round_trip() {
+        use crate::engine::{
+            ocr::{OcrLine, OcrWord},
+            tests::with_engine,
+        };
+        with_engine(async |engine, temp| {
+            let path = temp.join("unicode.pdf").to_string_lossy().into_owned();
+            let input =
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/scan.pdf");
+            let id = engine
+                .open(input.to_string_lossy().into(), None)
+                .await
+                .unwrap()
+                .doc_id;
+            engine
+                .document(id.clone(), |doc| {
+                    let p = |x, y| Point { x, y };
+                    let rect = Rect {
+                        x: 10.,
+                        y: 10.,
+                        width: 80.,
+                        height: 20.,
+                    };
+                    let word = OcrWord {
+                        text: "A🦀B".into(),
+                        rect,
+                        quad: [p(10., 10.), p(90., 10.), p(10., 30.), p(90., 30.)],
+                    };
+                    let page = OcrPage {
+                        page_index: 0,
+                        revision: 0,
+                        language: "en".into(),
+                        text_angle: None,
+                        lines: vec![OcrLine {
+                            text: word.text.clone(),
+                            rect,
+                            words: vec![word],
+                        }],
+                    };
+                    doc.stamp_ocr(&[Arc::new(page)], &AtomicBool::new(false))
+                })
+                .await
+                .unwrap();
+            engine
+                .save_document_as(id.clone(), path.clone(), SaveOptions::default())
+                .await
+                .unwrap();
+            engine.close(id).await.unwrap();
+            let result = std::process::Command::new("python")
+                .args(["-I", "../scripts/check-searchable.py", "unicode", &path])
+                .current_dir(env!("CARGO_MANIFEST_DIR"))
+                .status();
+            match result {
+                Ok(s) if s.code() == Some(77) => eprintln!("Install scripts/requirements.txt"),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => eprintln!("Install Python"),
+                status => assert!(status.unwrap().success()),
+            }
+        });
+    }
+
+    #[test]
+    fn rejects_invalid_words() {
+        let p = |x, y| Point { x, y };
+        let mut q = [p(0., 0.), p(1., 0.), p(0., 1.), p(1., 1.)];
+        assert!(valid_cell("ok", q));
+        assert!(!valid_cell("", q));
+        assert!(!valid_cell("bad", [q[0]; 4]));
+        q[3].x = f32::NAN;
+        assert!(!valid_cell("bad", q));
+        q[3].x = f32::INFINITY;
+        assert!(!valid_cell("bad", q));
+    }
 
     #[test]
     fn reject_concatenated_contents_even_if_marker_survives() {

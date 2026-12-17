@@ -3,6 +3,7 @@ use super::*;
 
 const PROGRAM: &[u8] = include_bytes!("../RectoOCR.ttf");
 pub(super) const NAME: &str = "RectoOCR";
+const TYPE0: &str = "RectoOCR-Identity-H";
 const FIRST: usize = 32;
 
 fn descendant(change: &mut Change) -> Result<ObjectId> {
@@ -12,7 +13,7 @@ fn descendant(change: &mut Change) -> Result<ObjectId> {
         PROGRAM.to_vec(),
     )?;
     let descriptor = change.add(dictionary! {
-        "Type"=>"FontDescriptor", "FontName"=>NAME, "Flags"=>5,
+        "Type"=>"FontDescriptor", "FontName"=>NAME, "Flags"=>4,
         "FontBBox"=>vec![0.into(),(-200).into(),500.into(),800.into()],
         "ItalicAngle"=>0, "Ascent"=>800, "Descent"=>-200, "CapHeight"=>800,
         "StemV"=>80, "FontFile2"=>file
@@ -58,6 +59,10 @@ pub(super) struct Font {
     pub codes: BTreeMap<char, u16>,
 }
 
+fn next(len: usize) -> Result<u16> {
+    u16::try_from(FIRST + len).map_err(|_| unsupported("Too many distinct characters in OCR font"))
+}
+
 pub(super) fn shared(editor: &Editor, change: &mut Change, pages: &[Arc<OcrPage>]) -> Result<Font> {
     let existing = editor.pages.iter().find_map(|&key| {
         let page = editor.dict(key).ok()?;
@@ -67,7 +72,7 @@ pub(super) fn shared(editor: &Editor, change: &mut Change, pages: &[Arc<OcrPage>
         let fonts = editor.get(&resources, b"Font")?.as_dict().ok()?;
         let id = fonts.get(name).ok()?.as_reference().ok()?;
         let font = editor.dict(id).ok()?;
-        (font.get(b"BaseFont").ok()?.as_name().ok()? == NAME.as_bytes()
+        (font.get(b"BaseFont").ok()?.as_name().ok()? == TYPE0.as_bytes()
             && font.get(b"Subtype").ok()?.as_name().ok()? == b"Type0"
             && font.has(b"RectoAlphabet"))
         .then_some((id, font))
@@ -86,10 +91,7 @@ pub(super) fn shared(editor: &Editor, change: &mut Change, pages: &[Arc<OcrPage>
     // Extend in place, never renumber CIDs on previously stamped pages.
     let before = chars.len();
     let mut codes = BTreeMap::new();
-    let next = |len| {
-        u16::try_from(FIRST + len)
-            .map_err(|_| unsupported("Too many distinct characters in OCR font"))
-    };
+
     for ch in chars.chars() {
         if codes.insert(ch, next(codes.len())?).is_some() {
             return Err(invalid("Invalid OCR font alphabet"));
@@ -115,7 +117,7 @@ pub(super) fn shared(editor: &Editor, change: &mut Change, pages: &[Arc<OcrPage>
     } else {
         let child = descendant(change)?;
         let dict = dictionary! {
-            "Type"=>"Font", "Subtype"=>"Type0", "BaseFont"=>NAME,
+            "Type"=>"Font", "Subtype"=>"Type0", "BaseFont"=>TYPE0,
             "Encoding"=>"Identity-H", "DescendantFonts"=>vec![child.into()]
         };
         (change.add(Object::Null), dict)
@@ -133,6 +135,12 @@ pub(super) fn shared(editor: &Editor, change: &mut Change, pages: &[Arc<OcrPage>
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn alphabet_limit() {
+        assert_eq!(next(65503).unwrap(), u16::MAX);
+        assert_eq!(next(65504).unwrap_err().code, ErrorCode::Unsupported);
+    }
+
     #[test]
     fn unicode_destinations() {
         let text = String::from_utf8(cmap(" é海🦀")).unwrap();
