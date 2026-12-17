@@ -12,25 +12,12 @@ pub(in crate::engine) struct Cache {
     used: usize,
 }
 
-impl Cache {
-    fn get(&self, index: u32, revision: u64) -> Option<&OcrPage> {
-        self.pages
-            .iter()
-            .find(|(_, p)| p.page_index == index && p.revision == revision)
-            .map(|(_, p)| p.as_ref())
-    }
-
-    pub(in crate::engine) fn invalidate(&mut self, index: u32) {
-        if let Some(i) = self.pages.iter().position(|(_, p)| p.page_index == index) {
-            self.used -= self.pages.remove(i).unwrap().0;
-        }
-    }
-
-    pub(super) fn insert(&mut self, page: Arc<OcrPage>) -> bool {
-        let bytes = size_of::<OcrPage>()
-            + page.language.capacity()
-            + page.lines.capacity() * size_of::<super::OcrLine>()
-            + page
+impl OcrPage {
+    pub(super) fn storage(&self) -> usize {
+        size_of::<OcrPage>()
+            + self.language.capacity()
+            + self.lines.capacity() * size_of::<super::OcrLine>()
+            + self
                 .lines
                 .iter()
                 .map(|line| {
@@ -42,7 +29,26 @@ impl Cache {
                             .map(|word| word.text.capacity())
                             .sum::<usize>()
                 })
-                .sum::<usize>();
+                .sum::<usize>()
+    }
+}
+
+impl Cache {
+    pub(super) fn get(&self, index: u32, revision: u64) -> Option<&Arc<OcrPage>> {
+        self.pages
+            .iter()
+            .find(|(_, p)| p.page_index == index && p.revision == revision)
+            .map(|(_, p)| p)
+    }
+
+    pub(in crate::engine) fn invalidate(&mut self, index: u32) {
+        if let Some(i) = self.pages.iter().position(|(_, p)| p.page_index == index) {
+            self.used -= self.pages.remove(i).unwrap().0;
+        }
+    }
+
+    pub(super) fn insert(&mut self, page: Arc<OcrPage>) -> bool {
+        let bytes = page.storage();
         if bytes > BUDGET {
             return false;
         }
@@ -58,7 +64,9 @@ impl Cache {
 
 impl Document {
     pub(in crate::engine) fn recognized(&self, index: u32) -> Option<&OcrPage> {
-        self.ocr.get(index, self.page_revision(index))
+        self.ocr
+            .get(index, self.page_revision(index))
+            .map(Arc::as_ref)
     }
 }
 
