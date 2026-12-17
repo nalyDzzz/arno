@@ -14,14 +14,14 @@ pub enum FieldKind {
     Unknown,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FormOption {
     pub value: String,
     pub label: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FormField {
     pub tab_order: u64,
@@ -713,8 +713,29 @@ impl Engine {
         id: String,
         value: String,
     ) -> Result<EditResult> {
-        self.document(doc_id, move |doc| doc.fill(Some((page, id, value))))
-            .await
+        self.set_form_value_at(doc_id, page, id, value, None).await
+    }
+    pub(crate) async fn set_form_value_at(
+        &self,
+        doc_id: DocId,
+        page: u32,
+        id: String,
+        value: String,
+        expected: Option<(u64, FormField)>,
+    ) -> Result<EditResult> {
+        self.document(doc_id, move |doc| {
+            if let Some((revision, field)) = expected {
+                doc.check_revision(Some(revision))?;
+                if field.id != id || !doc.list(page, true)?.1.contains(&field) {
+                    return Err(AppError::new(
+                        ErrorCode::DocumentChanged,
+                        "The form field changed during approval.",
+                    ));
+                }
+            }
+            doc.fill(Some((page, id, value)))
+        })
+        .await
     }
     pub async fn reset_form(&self, id: DocId) -> Result<EditResult> {
         self.document(id, |doc| doc.fill(None)).await

@@ -796,7 +796,29 @@ impl Engine {
         page: u32,
         annotation: NewAnnotation,
     ) -> Result<EditResult> {
+        self.create_annotation_at(doc_id, page, annotation, None)
+            .await
+    }
+    pub(crate) async fn create_annotation_at(
+        &self,
+        doc_id: DocId,
+        page: u32,
+        annotation: NewAnnotation,
+        expected: Option<(u64, Option<crate::engine::Anchor>)>,
+    ) -> Result<EditResult> {
         self.document(doc_id, move |doc| {
+            if let Some((revision, anchor)) = expected {
+                doc.check_revision(Some(revision))?;
+                if let Some(anchor) = anchor
+                    && !crate::engine::text::quote(doc, page, &anchor.quote, anchor.occurrence)
+                        .is_ok_and(|current| current == anchor)
+                {
+                    return Err(AppError::new(
+                        ErrorCode::DocumentChanged,
+                        "The quote changed during approval.",
+                    ));
+                }
+            }
             doc.annotation_action(page, Action::Create(annotation))
         })
         .await

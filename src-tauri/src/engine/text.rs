@@ -148,7 +148,7 @@ pub(super) fn selection(
             }
         }
     }
-    let mut result = Selection::default();
+    let result = Selection::default();
     if nearest[0].0.is_infinite() {
         #[cfg(windows)]
         if let Some(page) = doc.recognized(index) {
@@ -157,7 +157,99 @@ pub(super) fn selection(
         return Ok(result);
     }
     let [(_, a), (_, b)] = nearest;
-    for run in runs(&text, display, a.min(b)..=a.max(b), true).runs {
+    Ok(selected(runs(&text, display, a.min(b)..=a.max(b), true)))
+}
+
+#[derive(Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Anchor {
+    pub quote: String,
+    pub occurrence: usize,
+    pub context: String,
+    pub quads: Vec<Quad>,
+}
+
+pub(super) fn quote(
+    doc: &super::document::Document,
+    index: u32,
+    quote: &str,
+    occurrence: usize,
+) -> Result<Anchor, AppError> {
+    let page = doc.page(index)?;
+    let display = doc.display(index, &page)?;
+    let text = page.text().map_err(AppError::internal)?;
+    // Use exactly the runs that read_pages exposes. Only visible glyphs need
+    // indices: synthetic spaces and line endings never bound a selection.
+    let mut offsets = Vec::new();
+    let native = mapped_runs(&text, display, 0..=usize::MAX, false, Some(&mut offsets));
+    let mut raw = String::new();
+    for run in native.runs {
+        raw.push_str(&run.text);
+        if run.eol {
+            raw.push('\n');
+        }
+    }
+    let found = |quads, context| Anchor {
+        quote: quote.into(),
+        occurrence,
+        context,
+        quads,
+    };
+    if let Some((start, _)) = raw.match_indices(quote).nth(occurrence - 1) {
+        let end = start + quote.len();
+        let visible = |s: &str| s.chars().filter(|c| !c.is_whitespace()).count();
+        let a = visible(&raw[..start]);
+        let b = a + visible(quote);
+        if a < b && b <= offsets.len() {
+            let left = raw[..start]
+                .char_indices()
+                .rev()
+                .nth(59)
+                .map_or(0, |(i, _)| i);
+            let right = raw[end..]
+                .char_indices()
+                .nth(60)
+                .map_or(raw.len(), |(i, _)| end + i);
+            let quads = selected(runs(&text, display, offsets[a]..=offsets[b - 1], true)).quads;
+            return Ok(found(quads, raw[left..right].into()));
+        }
+    }
+    #[cfg(windows)]
+    if raw.is_empty()
+        && let Some(page) = doc.recognized(index)
+    {
+        let mut hits = vec![];
+        page.search(
+            quote,
+            &super::SearchOptions {
+                match_case: true,
+                whole_word: false,
+            },
+            &mut hits,
+            occurrence,
+        );
+        if let Some(hit) = hits.get(occurrence - 1)
+            && let (Some(a), Some(b)) = (hit.rects.first(), hit.rects.last())
+        {
+            let center = |r: &Rect| Point {
+                x: r.x + r.width / 2.,
+                y: r.y + r.height / 2.,
+            };
+            let selection = page.selection(center(a), center(b));
+            if selection.text == quote {
+                return Ok(found(selection.quads, hit.snippet.clone()));
+            }
+        }
+    }
+    Err(AppError::new(
+        crate::error::ErrorCode::InvalidEdit,
+        "Exact quote not found.",
+    ))
+}
+
+fn selected(page: PageText) -> Selection {
+    let mut result = Selection::default();
+    for run in page.runs {
         let (sin, cos) = run.angle.to_radians().sin_cos();
         let point = |u: f32, v: f32| Point {
             x: run.x + u * cos - v * sin,
@@ -177,7 +269,7 @@ pub(super) fn selection(
     if result.text.ends_with('\n') {
         result.text.pop();
     }
-    Ok(result)
+    result
 }
 
 fn runs(
@@ -185,6 +277,15 @@ fn runs(
     display: &Display,
     range: std::ops::RangeInclusive<usize>,
     merge_sizes: bool,
+) -> PageText {
+    mapped_runs(text, display, range, merge_sizes, None)
+}
+fn mapped_runs(
+    text: &PdfPageText<'_>,
+    display: &Display,
+    range: std::ops::RangeInclusive<usize>,
+    merge_sizes: bool,
+    mut offsets: Option<&mut Vec<usize>>,
 ) -> PageText {
     let mut runs = Vec::new();
     let mut span: Option<Span> = None;
@@ -272,6 +373,9 @@ fn runs(
             } else {
                 runs.push(line.finish(eol));
             }
+        }
+        if let Some(map) = &mut offsets {
+            map.push(index);
         }
         next.text.push(ch);
         if hyphen {

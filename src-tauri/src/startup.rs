@@ -109,6 +109,9 @@ pub fn main_webview() -> plugin::TauriPlugin<Wry> {
         .on_page_load(|webview, payload| {
             if webview.label() == "main" && payload.event() == PageLoadEvent::Started {
                 webview.state::<LaunchPaths>().rearm();
+                if let Some(ai) = webview.try_state::<recto::ai::Assistant>() {
+                    let _ = ai.reload();
+                }
                 let _ = webview.state::<Engine>().close_all();
             }
         })
