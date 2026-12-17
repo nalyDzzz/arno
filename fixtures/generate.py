@@ -294,6 +294,19 @@ for dst, meta in [
         with open(dst, "wb") as outf:
             signers.sign_pdf(w, meta, signer=signer, output=outf)
 
+# Additional page-tree, navigation, optional content and malformed fixtures.
+from runpy import run_path
+run_path(str(ROOT / "organize.py"))
+
+with open(P("text.pdf"), "rb") as inf:
+    writer = IncrementalPdfFileWriter(inf)
+    append_signature_field(writer, SigFieldSpec(sig_field_name="Sig1", on_page=0, box=(300, 50, 500, 100)))
+    with open(P("emptysig.pdf"), "wb") as outf:
+        writer.write(outf)
+with open(P("emptysig.pdf"), "rb") as inf, open(P("signed3.pdf"), "wb") as outf:
+    signers.sign_pdf(IncrementalPdfFileWriter(inf), signers.PdfSignatureMetadata(field_name="Sig1"),
+                     signer=signer, output=outf)
+
 for path in sorted(ROOT.glob("*.pdf")):
     assert path.stat().st_size < 200_000, path
     if path.name not in ("corrupt.pdf", "prefixed.pdf", "broken_xref.pdf"):

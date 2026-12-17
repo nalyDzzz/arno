@@ -1,42 +1,101 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Independent checks for Recto saves. Run with python -I."""
 import argparse
+from contextlib import closing
 import sys
+import re
 
 try:
     import pikepdf
     import pymupdf
     import pypdf
+    import pypdfium2 as pdfium
+    from PIL import Image, ImageChops, ImageStat
     from cryptography.hazmat.primitives import hashes  # pypdf AES support
 except ModuleNotFoundError as error:
     print(f"{error}. Install scripts/requirements.txt", file=sys.stderr)
     sys.exit(77)
 
 
+# Compare page identities even when the boxes are identical. PDFium has no
+# public page object number. Use the fixtures' visible markers and raster.
+MARKERS = re.compile(r"\b(?:Station \d+|[MDST]\d+|VIS|DANGLE|ORPHAN|UNBAL|EXTRAQ|ODD|R180|SH)\b")
+
+
+def markers(text):
+    return set(MARKERS.findall(text or ""))
+
+
+def inherited(node, name, fallback):
+    while name not in node and "/Parent" in node:
+        node = node.Parent
+    return node.get(name, fallback)
+
+
+def dimensions(media, crop, rotation):
+    a, b, c, d = map(float, media)
+    x, y, u, v = map(float, crop)
+    width, height = min(c, u) - max(a, x), min(d, v) - max(b, y)
+    return (height, width) if rotation % 180 else (width, height)
+
+
+def compare(index, q, mu, py, page):
+    if not (q.objgen[0] == mu.xref == py.indirect_reference.idnum):
+        raise ValueError(f"Page {index}: different leaf objects")
+    rotation = int(inherited(q.obj, "/Rotate", 0)) % 360
+    if not rotation == py.rotation % 360 == mu.rotation == page.get_rotation():
+        raise ValueError(f"Page {index}: different rotations")
+    media = inherited(q.obj, "/MediaBox", None)
+    sizes = (dimensions(media, inherited(q.obj, "/CropBox", media), rotation),
+             dimensions(py.mediabox, py.cropbox, rotation),
+             (mu.rect.width, mu.rect.height), page.get_size())
+    if any(abs(a - b) > 0.05 for size in sizes[1:] for a, b in zip(size, sizes[0])):
+        raise ValueError(f"Page {index}: different sizes {sizes}")
+    with closing(page.get_textpage()) as text:
+        tags = (markers(mu.get_text()), markers(py.extract_text()), markers(text.get_text_bounded()))
+    if not tags[0] == tags[1] == tags[2]:
+        raise ValueError(f"Page {index}: different order markers {tags}")
+    scale = min(0.5, 640 / max(sizes[0]))
+    pix = mu.get_pixmap(matrix=pymupdf.Matrix(scale, scale), annots=True, alpha=False)
+    a = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+    with closing(page.render(scale=scale, draw_annots=True, may_draw_forms=True)) as bitmap:
+        b = bitmap.to_pil().convert("RGB")
+    if a.size != b.size:
+        raise ValueError(f"Page {index}: different render sizes {a.size}, {b.size}")
+    # Allow antialiasing, font substitution and widget appearance differences.
+    diff = sum(ImageStat.Stat(ImageChops.difference(a, b)).mean) / 3
+    if diff > 12:
+        raise ValueError(f"Page {index}: mean absolute RGB difference {diff:.2f}/255")
+    return diff
+
+
 def check(path, password):
-    with pikepdf.open(path, password=password, attempt_recovery=False) as pdf:
+    with (pikepdf.open(path, password=password, attempt_recovery=False) as pdf,
+          pymupdf.open(path) as doc, open(path, "rb") as stream,
+          open(path, "rb") as source, pdfium.PdfDocument(source, password=password) as native):
         pages = len(pdf.pages)
         problems = pdf.check_pdf_syntax()
         if problems:
             raise ValueError(f"qpdf: {problems[:3]}")
-    with pymupdf.open(path) as doc:
         if doc.needs_pass and not doc.authenticate(password):
             raise ValueError("MuPDF: password rejected")
-        for page in doc:
-            for annot in page.annots() or ():
-                _ = annot.rect
-        if doc.is_repaired or doc.page_count != pages:
-            raise ValueError("MuPDF repaired the document or disagreed on page count")
-    with open(path, "rb") as stream:
         reader = pypdf.PdfReader(stream, strict=True)
         if reader.is_encrypted and not reader.decrypt(password):
             raise ValueError("pypdf: password rejected")
-        if len(reader.pages) != pages:
-            raise ValueError("pypdf disagreed on page count")
-        for page in reader.pages:
-            for ref in page.get("/Annots") or ():
+        if not doc.page_count == len(reader.pages) == len(native) == pages:
+            raise ValueError("Readers disagree on page count")
+        native.init_forms()
+        worst = 0
+        for i, (q, mu, py) in enumerate(zip(pdf.pages, doc, reader.pages, strict=True)):
+            for annot in mu.annots() or ():
+                _ = annot.rect
+            for ref in py.get("/Annots") or ():
                 ref.get_object()
-    print(f"qpdf, MuPDF and strict pypdf passed ({pages} pages)")
+            with closing(native[i]) as page:
+                worst = max(worst, compare(i, q, mu, py, page))
+        if doc.is_repaired:
+            raise ValueError("MuPDF repaired the document")
+    print(f"qpdf, MuPDF, strict pypdf and PDFium passed ({pages} pages), max mean RGB diff {worst:.2f}/255")
 
 
 def verify_signature(path):
