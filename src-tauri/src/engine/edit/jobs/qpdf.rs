@@ -12,7 +12,7 @@ use std::{
 pub(in crate::engine) struct Qpdf {
     exe: PathBuf,
     timeout: Duration,
-    verified: Arc<std::sync::OnceLock<PathBuf>>,
+    verified: Arc<Mutex<Option<PathBuf>>>,
 }
 
 fn failed(message: impl std::fmt::Display) -> AppError {
@@ -36,7 +36,8 @@ impl Qpdf {
     }
 
     fn verify(&self, exe: &Path) -> std::io::Result<()> {
-        if self.verified.get().is_some_and(|p| p == exe) {
+        let mut verified = self.verified.lock().unwrap_or_else(|e| e.into_inner());
+        if verified.as_deref() == Some(exe) {
             return Ok(());
         }
         // Pin the DLLs loaded beside the executable as well as the CLI.
@@ -62,7 +63,14 @@ impl Qpdf {
                 "7FFFD270273B0E21B3B3D503D4FCCE89D9417893FF5A21B13B99284C138B4646",
             ),
         ] {
-            let file = File::open(exe.with_file_name(name))?;
+            // Hash the exact canonical executable passed to Command, even
+            // if resolving a link changed its basename.
+            let path = if name == "qpdf.exe" {
+                exe.to_owned()
+            } else {
+                exe.with_file_name(name)
+            };
+            let file = File::open(path)?;
             let (_, hash) = save::fingerprint(&file).map_err(std::io::Error::other)?;
             if !hash
                 .iter()
@@ -72,7 +80,7 @@ impl Qpdf {
                 return Err(std::io::Error::other("Bundled qpdf integrity check failed"));
             }
         }
-        let _ = self.verified.set(exe.to_owned());
+        *verified = Some(exe.to_owned());
         Ok(())
     }
 
