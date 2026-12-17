@@ -846,6 +846,8 @@ fn unsafe_sources_and_owner_restrictions_fail_before_mutation() {
                 ErrorCode::NeedsRepair
             };
             let id = doc.doc_id;
+            assert!(annotations(&id, 0).await.is_empty());
+            assert!(fields(&id, 0).await.is_empty());
             assert_eq!(
                 e.create_annotation(id.clone(), 0, annotation("Square"))
                     .await

@@ -5,6 +5,7 @@ mod annotations;
 mod appearance;
 mod flatten;
 mod forms;
+mod listing;
 pub use forms::{FieldKind, FormField, FormOption};
 mod preview;
 mod save;
@@ -141,6 +142,7 @@ impl Change {
 
 pub(super) struct Editor {
     file: IncrementalDocument,
+    ids: BTreeMap<(u32, ObjectId), String>,
     pages: Vec<ObjectId>,
     lock: Option<File>,
     suffix: std::sync::Arc<[u8]>,
@@ -232,6 +234,7 @@ impl Editor {
         )?;
         let mut editor = Self {
             file,
+            ids: BTreeMap::new(),
             pages,
             lock: Some(lock),
             suffix: Default::default(),
@@ -243,6 +246,29 @@ impl Editor {
             next: 0,
         };
         editor.verify_pages(doc)?;
+        // Freeze the original ordinal before any insertions or removals.
+        let mut ids = BTreeMap::new();
+        for page in 0..editor.pages.len() as u32 {
+            let mut seen = BTreeSet::new();
+            for (i, obj) in editor.annots(page)?.iter().enumerate() {
+                if let Ok(key) = obj.as_reference() {
+                    let nm = editor
+                        .dict(key)
+                        .ok()
+                        .and_then(|d| editor.get(d, b"NM"))
+                        .map(string_value)
+                        .unwrap_or_default();
+                    let id = listing::slot(page, i, &nm);
+                    if !seen.insert(id.clone())
+                        || (!id.starts_with("slot:") && id != object_id(key))
+                        || ids.insert((page, key), id).is_some()
+                    {
+                        return Err(unsupported("Ambiguous annotation identity"));
+                    }
+                }
+            }
+        }
+        editor.ids = ids;
         Ok(editor)
     }
 
@@ -277,6 +303,12 @@ impl Editor {
         Ok(())
     }
 
+    fn public_id(&self, page: u32, id: ObjectId) -> String {
+        self.ids
+            .get(&(page, id))
+            .cloned()
+            .unwrap_or_else(|| object_id(id))
+    }
     fn change(&self, label: impl Into<String>) -> Change {
         Change {
             bytes: 0,

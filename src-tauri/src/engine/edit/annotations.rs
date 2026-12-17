@@ -208,10 +208,10 @@ impl Editor {
             .enumerate()
             .find_map(|(i, o)| {
                 let key = o.as_reference().ok()?;
-                (object_id(key) == id).then_some((i, key))
+                (self.public_id(page, key) == id).then_some((i, key))
             })
             .ok_or_else(|| {
-                if id.starts_with("direct:") {
+                if id.starts_with("slot:") {
                     unsupported_annotation()
                 } else {
                     invalid("Unknown annotation")
@@ -527,7 +527,7 @@ impl Document {
                 )
             }
         };
-        let mut a = editor.annotation(display, &dict, object_id(key), false);
+        let mut a = editor.annotation(display, &dict, editor.public_id(page, key), false);
         if a.read_only {
             return Err(unsupported_annotation());
         }
@@ -562,11 +562,14 @@ impl Document {
             {
                 return Err(unsupported_annotation());
             }
+            let patch_reply = patch.in_reply_to.is_some();
             let author = patch.author.is_some();
             let contents = patch.contents.is_some();
             let png = patch.image_png.take();
             a.patch(patch)?;
-            if let Some(reply) = &a.in_reply_to {
+            if let Some(reply) = &a.in_reply_to
+                && (!dict.has(b"IRT") || patch_reply)
+            {
                 let (_, parent) = editor.find(page, reply)?;
                 if parent == key {
                     return Err(invalid("An annotation cannot reply to itself"));
@@ -612,31 +615,8 @@ impl Document {
 
 impl Engine {
     pub async fn list_annotations(&self, doc_id: DocId, page: u32) -> Result<Vec<Annotation>> {
-        self.document(doc_id, move |doc| {
-            let display = doc.geometry(page)?;
-            let editor = doc.editor()?;
-            // Only indirect entries are mutable. The ordinal among direct
-            // entries therefore survives insertion and removal of other notes.
-            let mut direct = 0;
-            Ok(editor
-                .annots(page)?
-                .iter()
-                .filter_map(|o| {
-                    let key = o.as_reference().ok();
-                    let id = key.map(object_id).unwrap_or_else(|| {
-                        direct += 1;
-                        format!("direct:{page}:{direct}")
-                    });
-                    Some(editor.annotation(
-                        display,
-                        editor.resolve(o)?.as_dict().ok()?,
-                        id,
-                        key.is_none(),
-                    ))
-                })
-                .collect())
-        })
-        .await
+        self.document(doc_id, move |doc| doc.list(page, false).map(|v| v.0))
+            .await
     }
     pub async fn create_annotation(
         &self,

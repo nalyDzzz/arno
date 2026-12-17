@@ -222,7 +222,7 @@ impl Editor {
                 height: 0.,
             });
         let field = FormField {
-            id: object_id(key),
+            id: self.public_id(page, key),
             name,
             rect,
             kind,
@@ -385,7 +385,7 @@ impl Widget {
 }
 
 impl Document {
-    fn fill(&mut self, target: Option<(u32, String, String)>) -> Result<EditResult> {
+    fn fill(&mut self, mut target: Option<(u32, String, String)>) -> Result<EditResult> {
         require(self.permissions.fill_forms)?;
         if let Some((page, _, _)) = &target {
             self.page(*page)?;
@@ -397,15 +397,27 @@ impl Document {
         } else {
             "Reset form"
         });
-        let owner = if let Some((page, id, _)) = &target {
-            Some(
-                editor
-                    .widgets(*page, None)?
-                    .into_iter()
-                    .find(|w| w.field.id == *id)
-                    .ok_or_else(|| invalid("Unknown widget"))?
-                    .owner,
-            )
+        // PDFium exposes choice labels. Resolve the submitted label to
+        // the actual export value, rejecting ambiguous choices.
+        let owner = if let Some((page, id, value)) = &mut target {
+            let widget = editor
+                .widgets(*page, None)?
+                .into_iter()
+                .find(|w| w.field.id == *id)
+                .ok_or_else(|| invalid("Unknown widget"))?;
+            let mut matches = widget.field.options.iter().filter(|o| o.label == *value);
+            if let Some(choice) = matches.next() {
+                if matches.next().is_some() {
+                    return Err(invalid("Ambiguous choice label"));
+                }
+                *value = choice.value.clone();
+            }
+            if let Some(export) = widget.field.export_value
+                && value == "On"
+            {
+                *value = export;
+            }
+            Some(widget.owner)
         } else {
             None
         };
@@ -452,17 +464,8 @@ impl Document {
 
 impl Engine {
     pub async fn list_form_fields(&self, id: DocId, page: u32) -> Result<Vec<FormField>> {
-        self.document(id, move |doc| {
-            let display = doc.geometry(page)?;
-            let editor = doc.editor()?;
-            editor.form()?;
-            Ok(editor
-                .widgets(page, Some(display))?
-                .into_iter()
-                .map(|w| w.field)
-                .collect())
-        })
-        .await
+        self.document(id, move |doc| doc.list(page, true).map(|v| v.1))
+            .await
     }
     pub async fn set_form_value(
         &self,
