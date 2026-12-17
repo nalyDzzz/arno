@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+use recto::{engine::Engine, error::ErrorCode};
+use std::{path::Path, sync::OnceLock};
+use tauri::async_runtime::block_on;
+
+fn engine() -> &'static Engine {
+    static ENGINE: OnceLock<Engine> = OnceLock::new();
+    ENGINE.get_or_init(|| {
+        Engine::start(Path::new(env!("CARGO_MANIFEST_DIR")).join("vendor")).unwrap()
+    })
+}
+
+fn fixture(name: &str) -> String {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../fixtures")
+        .join(name)
+        .to_string_lossy()
+        .into_owned()
+}
+
+#[test]
+fn document_lifecycle_and_metadata() {
+    block_on(async {
+        let engine = engine();
+        let doc = engine.open(fixture("text.pdf"), None).await.unwrap();
+        assert_eq!(doc.file_name, "text.pdf");
+        assert_eq!(doc.page_count, 3);
+        assert_eq!(doc.metadata.title.as_deref(), Some("Recto field notes"));
+        assert_eq!(doc.metadata.author.as_deref(), Some("Recto"));
+        assert!(doc.file_size > 0 && doc.pdf_version.is_some());
+        assert!(!doc.is_encrypted && !doc.has_form && !doc.has_outline);
+        engine.close(doc.doc_id.clone()).await.unwrap();
+        assert_eq!(
+            engine.close(doc.doc_id).await.unwrap_err().code,
+            ErrorCode::DocNotFound
+        );
+        for name in [
+            "outline.pdf",
+            "form.pdf",
+            "annotation.pdf",
+            "links.pdf",
+            "scan.pdf",
+        ] {
+            let doc = engine.open(fixture(name), None).await.unwrap();
+            assert_eq!(doc.has_form, name == "form.pdf");
+            assert_eq!(doc.has_outline, name == "outline.pdf");
+            engine.close(doc.doc_id).await.unwrap();
+        }
+    });
+}
+
+#[test]
+fn displayed_page_geometry() {
+    block_on(async {
+        let doc = engine().open(fixture("mixed.pdf"), None).await.unwrap();
+        let sizes: Vec<_> = doc
+            .pages
+            .iter()
+            .map(|p| (p.width, p.height, p.rotation))
+            .collect();
+        assert_eq!(
+            sizes,
+            [
+                (612., 792., 0),
+                (400., 600., 90),
+                (360., 240., 180),
+                (320., 480., 270)
+            ]
+        );
+        engine().close(doc.doc_id).await.unwrap();
+    });
+}
+
+#[test]
+fn open_errors_and_encryption() {
+    block_on(async {
+        for (name, password, code) in [
+            ("absent.pdf", None, ErrorCode::FileNotFound),
+            ("corrupt.pdf", None, ErrorCode::InvalidPdf),
+            ("password.pdf", None, ErrorCode::PasswordRequired),
+            ("password.pdf", Some("wrong"), ErrorCode::InvalidPassword),
+        ] {
+            let error = engine()
+                .open(fixture(name), password.map(str::to_owned))
+                .await
+                .unwrap_err();
+            assert_eq!(error.code, code, "{name}");
+        }
+        let doc = engine()
+            .open(fixture("password.pdf"), Some("recto".into()))
+            .await
+            .unwrap();
+        assert!(doc.is_encrypted);
+        engine().close(doc.doc_id).await.unwrap();
+    });
+}
+
+use recto::engine::{Priority, RenderRequest, Tile};
+
+#[test]
+fn renders_page_and_exact_tile_within_generation() {
+    block_on(async {
+        let engine = engine();
+        let doc = engine.open(fixture("text.pdf"), None).await.unwrap();
+        let mut job = RenderRequest {
+            doc_id: doc.doc_id.clone(),
+            page_index: 0,
+            generation: 4,
+            scale: 2.,
+            tile: None,
+        };
+        let full = engine
+            .render(job.clone(), Priority::Interactive)
+            .await
+            .unwrap();
+        assert_eq!(
+            (full.width, full.height, full.rgba.len()),
+            (1224, 1584, 1224 * 1584 * 4)
+        );
+        let tile = Tile {
+            x: 80,
+            y: 140,
+            width: 160,
+            height: 50,
+        };
+        job.tile = Some(tile);
+        let pixels = engine
+            .render(job.clone(), Priority::Interactive)
+            .await
+            .unwrap();
+        assert_eq!(
+            (pixels.width, pixels.height, pixels.rgba.len()),
+            (160, 50, 160 * 50 * 4)
+        );
+        assert!(
+            pixels
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|p| p[0] > 180 && p[2] < 75 && p[3] == 255)
+        );
+        for (row, bytes) in pixels.rgba.as_chunks::<{ 160 * 4 }>().0.iter().enumerate() {
+            let start = ((row + 140) * 1224 + 80) * 4;
+            assert_eq!(bytes, &full.rgba[start..start + bytes.len()]);
+        }
+        job.generation = 3;
+        assert_eq!(
+            engine
+                .render(job, Priority::Background)
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::Cancelled
+        );
+        engine.close(doc.doc_id).await.unwrap();
+    });
+}
+
+#[test]
+fn high_zoom_allocates_only_the_tile_and_rejects_invalid_requests() {
+    block_on(async {
+        let engine = engine();
+        let doc = engine.open(fixture("mixed.pdf"), None).await.unwrap();
+        let mut job = RenderRequest {
+            doc_id: doc.doc_id.clone(),
+            page_index: 1,
+            generation: 1,
+            scale: 50.,
+            tile: Some(Tile {
+                x: 1000,
+                y: 1500,
+                width: 32,
+                height: 48,
+            }),
+        };
+        let tile = engine
+            .render(job.clone(), Priority::Interactive)
+            .await
+            .unwrap();
+        assert_eq!(tile.rgba.len(), 32 * 48 * 4);
+        job.tile = None;
+        for scale in [50., f64::NAN, 0., -1.] {
+            job.scale = scale;
+            assert_eq!(
+                engine
+                    .render(job.clone(), Priority::Interactive)
+                    .await
+                    .unwrap_err()
+                    .code,
+                ErrorCode::Unsupported
+            );
+        }
+        job.scale = 1.;
+        job.tile = Some(Tile {
+            x: 399,
+            y: 0,
+            width: 2,
+            height: 2,
+        });
+        assert_eq!(
+            engine
+                .render(job.clone(), Priority::Interactive)
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::Unsupported
+        );
+        job.tile = None;
+        job.page_index = 4;
+        assert_eq!(
+            engine
+                .render(job, Priority::Interactive)
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::PageOutOfRange
+        );
+        engine.close(doc.doc_id).await.unwrap();
+    });
+}

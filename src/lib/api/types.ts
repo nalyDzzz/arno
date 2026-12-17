@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+export type DocId = string;
+export type ErrorCode =
+  | "passwordRequired"
+  | "invalidPassword"
+  | "fileNotFound"
+  | "invalidPdf"
+  | "unsupported"
+  | "io"
+  | "docNotFound"
+  | "pageOutOfRange"
+  | "cancelled"
+  | "internal";
+export interface AppError {
+  code: ErrorCode;
+  message: string;
+}
+export interface PageInfo {
+  width: number;
+  height: number;
+  rotation: 0 | 90 | 180 | 270;
+  label?: string;
+}
+export interface DocumentInfo {
+  docId: DocId;
+  path: string;
+  fileName: string;
+  fileSize: number;
+  pdfVersion?: string;
+  pageCount: number;
+  pages: PageInfo[];
+  metadata: {
+    title?: string;
+    author?: string;
+    subject?: string;
+    keywords?: string;
+    creator?: string;
+    producer?: string;
+    creationDate?: string;
+    modDate?: string;
+  };
+  isEncrypted: boolean;
+  hasForm: boolean;
+  hasOutline: boolean;
+}
+export interface Tile {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+export interface RenderRequest {
+  docId: DocId;
+  pageIndex: number;
+  scale: number;
+  generation: number;
+  tile?: Tile;
+}

@@ -29,7 +29,9 @@ PDFium is not thread-safe, and `pdfium-render`'s `PdfDocument<'a>` borrows the `
 - Everything else talks to it with messages: a request enum plus a `oneshot` reply channel. Tauri commands are `async` and await the reply.
 - The engine runs a small scheduler: **interactive** work (render of visible pages, open, text for a visible page) always goes before **background** work (thumbnails, search, prefetch). Long jobs such as search run one page per slice, then yield, so scrolling never waits on a search.
 - Render requests carry a generation number per document view. When the UI scrolls past, stale renders are dropped instead of drawn. The engine should treat the render queue as "latest wins" (LIFO within interactive), since the newest request is the one on screen.
-- PDFium is loaded dynamically from the app's bundled resources (`pdfium.dll` on Windows), falling back to the system library in dev only.
+- PDFium is loaded dynamically from the app's bundled resources (`pdfium.dll` on Windows), falling back only in debug builds to the pinned DLL under `src-tauri/vendor/pdfium/bin`. Never search the system DLL path.
+
+Keep the `thread_safe` feature of `pdfium-render` 0.9.7 enabled even with a single worker. Without it the Windows x64 fixture tests faulted loading the first page (0xc0000005). The wrapper also uses a process-global binding, so tests share one engine.
 
 If one engine thread is ever too slow, the planned extension is N engine threads, each with its own `Pdfium` binding and its own copy of the document opened read-only for rendering. Not before measurements say so.
 
@@ -43,8 +45,22 @@ recto://localhost/render/{docId}/{pageIndex}?scale={s}&gen={g}[&x=&y=&w=&h=]
 
 - `scale` is device pixels per PDF point (so DPR is already included by the UI).
 - The optional `x,y,w,h` is a tile in device pixels of the page at that scale. The UI renders whole pages at normal zoom and switches to tiles above a size cap, so 400% zoom stays sharp without allocating a 100 MB bitmap.
-- Pixel format (raw RGBA into `ImageData`/`createImageBitmap`, or an encoded image) is chosen by the engine spike from measurements and recorded here.
-- Thumbnails are ordinary renders at a small scale, scheduled as background work.
+- Whole-page dimensions are rounded to the nearest device pixel. A tile must be entirely inside the result. The engine limits destination bitmaps to 16,777,216 pixels and virtual dimensions to 1,000,000 pixels per axis. It uses a translated page origin and a tile-sized bitmap to preserve form data.
+- Success is a lossless RGBA PNG (`image/png`, `png` crate, `Compression::Fastest`), encoded on a blocking task after PDFium returns owned pixels. The UI passes a Blob to `createImageBitmap`, draws it and closes it. Errors are JSON `AppError` objects, including 409 for superseded renders. Responses use `Cache-Control: no-store`.
+- Scales up to 0.35 are background work (thumbnail heuristic until explicit prefetch scheduling). One open document currently corresponds to one view. Share a generation across its visible pages and tiles, then increment on viewport changes. The engine checks before and after rendering. The UI also aborts old fetches and ignores late decodes.
+
+#### WebView2 transport measurement, 2026-12-17
+
+Windows 11 x64, Core i9-12900K, WebView2 159, release build with PDFium 8179. Page 0 of `fixtures/text.pdf` is US Letter with a heading and 48 text lines. Run `pwsh -File scripts/benchmark.ps1` to repeat. It enables the benchmark-only raw path, alternates order, discards three warmups per case and records 20 sequential samples per case in `src-tauri/target/transport.json`. Normal builds omit the harness and raw path.
+
+| Scale and size | Format | Bytes | Engine ms | Encode ms | Fetch + decode + draw ms | Total ms |
+|---|---|---:|---:|---:|---:|---:|
+| 2.0, 1224 × 1584 | RGBA | 7,755,264 | 7.01 | 0 | 54.25 | 61.30 |
+| 2.0, 1224 × 1584 | PNG | 1,402,768 | 7.00 | 4.20 | 20.83 | 32.05 |
+| 3.0, 1836 × 2376 | RGBA | 17,449,344 | 14.47 | 0 | 122.08 | 136.30 |
+| 3.0, 1836 × 2376 | PNG | 2,401,315 | 14.62 | 8.14 | 39.18 | 62.10 |
+
+Each column is a median. Rust measures page load, rasterization and RGBA copy together, then PNG compression separately. WebView2 measures from before fetch through `drawImage` and a one-pixel readback to flush the canvas. Both paths check dimensions and the red rule on the page. The client column subtracts the two Rust intervals per sample, so it includes scheduling, IPC, decode and draw. Raw uses `arrayBuffer` → `ImageData` → `createImageBitmap`. PNG more than repaid its encoding cost at both scales. Recheck with scans and smaller tiles before generalizing.
 
 ### Coordinates
 
@@ -122,7 +138,7 @@ Streaming results use `tauri::ipc::Channel`. Later phases extend this contract h
 
 ## Packaging
 
-- `pnpm tauri build` produces an NSIS installer (and MSI). PDFium is shipped as a Tauri resource next to the binary.
+- `pnpm tauri build` produces an NSIS installer. MSI is deferred. WebView2 must already be installed (Windows 11). PDFium is shipped as a Tauri resource next to the binary.
 - `scripts/fetch-pdfium.ps1` downloads a pinned release from bblanchon/pdfium-binaries, verifies its SHA-256, and extracts it to `src-tauri/vendor/pdfium/`. The pinned version must match the `pdfium-render` feature flag for that PDFium API version.
 - File association for `.pdf`, single-instance (a second launch opens the file as a new tab in the running window).
 
@@ -134,3 +150,4 @@ Streaming results use `tauri::ipc::Channel`. Later phases extend this contract h
 | 2026-12-17 | PDFium as the single engine | Chrome's renderer: fast, robust on broken files, BSD license, also edits and saves. PDF.js would need a second engine for writing; MuPDF is AGPL. |
 | 2026-12-17 | GPL-3.0-or-later | Forks that are distributed stay open, which matches the project's purpose. |
 | 2026-12-17 | One engine thread with priority scheduling | PDFium is single-threaded; avoids lifetime and locking problems; keeps scrolling responsive. |
+| 2026-12-17 | PNG over the async render scheme | Lower median WebView2 time at both measured sizes and lossless text edges. |

@@ -3,9 +3,9 @@
 Milestones are merged to `main` in order. Each one leaves the app usable.
 
 ## Phase 0: Foundation
-- [ ] Tauri 2 + React + TypeScript scaffold, lint/format/test tooling
-- [ ] PDFium fetched by script, loaded at runtime, bundled in the installer
-- [ ] Engine thread, open document, render one page end to end
+- [x] Tauri 2 + React + TypeScript scaffold, lint/format/test tooling
+- [x] PDFium fetched by script, loaded at runtime, bundled in the installer
+- [x] Engine thread, open document, render one page end to end
 - [ ] Design direction, tokens and reader mockup
 
 ## Phase 1: Reader
@@ -16,7 +16,7 @@ Milestones are merged to `main` in order. Each one leaves the app usable.
 - [ ] Links: internal jumps and external URLs (confirm before opening)
 - [ ] Sidebar: thumbnails, outline/bookmarks
 - [ ] Find in document with hit navigation
-- [ ] Password-protected files
+- [x] Password-protected files
 - [ ] Recent files, remember last page per file, light/dark/system theme
 - [ ] Print
 - [ ] Keyboard shortcuts that match common readers
