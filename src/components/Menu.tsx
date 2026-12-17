@@ -30,20 +30,24 @@ interface MenuProps {
   items: MenuEntry[];
   label: string;
   align?: "start" | "end";
+  /** Start on the checked item, as a dropdown of choices does (zoom). */
+  startOnChecked?: boolean;
   onClose: (reason: "select" | "dismiss") => void;
 }
 
-export function Menu({ anchor, items, label, align = "start", onClose }: MenuProps) {
+export function Menu({ anchor, items, label, align = "start", startOnChecked, onClose }: MenuProps) {
   const menu = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
   const actionable = items.filter(
     (item): item is Extract<MenuEntry, { onSelect: () => void }> =>
       item.type !== "separator" && item.type !== "header",
   );
-  const initial = Math.max(
-    0,
-    actionable.findIndex((item) => item.checked && !item.disabled),
-  );
+  const initial = startOnChecked
+    ? Math.max(
+        0,
+        actionable.findIndex((item) => item.checked && !item.disabled),
+      )
+    : 0;
   const [active, setActive] = useState(() =>
     actionable[initial]?.disabled ? actionable.findIndex((item) => !item.disabled) : initial,
   );
@@ -146,7 +150,8 @@ export function Menu({ anchor, items, label, align = "start", onClose }: MenuPro
       aria-label={label}
       tabIndex={-1}
       className={styles.menu}
-      style={position ? { left: position.left, top: position.top } : { visibility: "hidden" }}
+      // Opacity, not visibility: a visibility:hidden element cannot take focus.
+      style={position ? { left: position.left, top: position.top } : { left: 0, top: 0, opacity: 0 }}
       onKeyDown={onKeyDown}
       aria-activedescendant={active >= 0 ? `menu-item-${active}` : undefined}
     >

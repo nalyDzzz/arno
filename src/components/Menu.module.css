@@ -100,3 +100,9 @@
     outline: 1px solid Highlight;
   }
 }
+
+/* Focus sits on the menu; the active item shows where it is. */
+.menu:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-flyout);
+}

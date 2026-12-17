@@ -215,7 +215,9 @@ function ZoomControl({ tabId, view }: { tabId: string; view: ViewState }) {
         tip={"Zoom in  Ctrl+Plus"}
         onClick={() => controller()?.zoomStep(1)}
       />
-      {menu.anchor && <Menu anchor={menu.anchor} label="Zoom" items={items} onClose={menu.close} />}
+      {menu.anchor && (
+        <Menu anchor={menu.anchor} label="Zoom" items={items} startOnChecked onClose={menu.close} />
+      )}
     </>
   );
 }
