@@ -235,49 +235,106 @@ makeSearchable(docId: DocId, pages: readonly number[] | "all",
                options: { language?: string, skipPagesWithText?: boolean },
                onEvent: Channel<SearchableEvent>): Promise<OcrJobId>
 ocrLayerPages(docId: DocId): Promise<number[]>
-removeOcrLayer(docId: DocId, pages: readonly number[] | "all"): Promise<EditResult>
+removeOcrLayer(docId: DocId, pages: readonly number[] | "all"):
+  Promise<EditResult & { results: OcrPageResult[] }>
 
+type OcrSkipReason = "nativeText" | "noImage" | "noLayer" | "modifiedLayer"
+                   | "implausible" | "stale" | "failed"
+interface OcrPageResult {
+  pageIndex: number
+  cached: boolean
+  skipReason: OcrSkipReason | null
+  error: AppError | null
+}
+interface SearchableReport {
+  results: OcrPageResult[]
+  chunks: number[][]
+}
 type SearchableEvent =
   | { kind: "progress", pageIndex: number, pagesProcessed: number, pageCount: number,
-      cached: boolean, skipped: boolean }
-  | { kind: "done", edit: EditResult }
-  | { kind: "error", error: AppError }
-  | { kind: "cancelled" }
+      cached: boolean, skipped: boolean, skipReason: OcrSkipReason | null }
+  | { kind: "chunk", edit: EditResult }
+  | ({ kind: "done", edit: EditResult } & SearchableReport)
+  | ({ kind: "error", error: AppError } & SearchableReport)
+  | ({ kind: "cancelled" } & SearchableReport)
 ```
 
-Pass `searchableChannel(handle)` before awaiting the job ID. Use `cancelOcr(jobId)`.
-Recognition and Make searchable share one active job per document. Starting
-either supersedes the other. Registration rejects invalid selections or
-language packs. Editing requires the same content permissions and document
-checks as stamping, with no signature override. Listing and removal need no
-language pack. Page indices are zero-based, deduplicated and in document order.
+Pass `searchableChannel(handle)` before awaiting the job ID. Use
+`cancelOcr(jobId)`. Viewer OCR and Make searchable have separate job slots
+per document. A new job supersedes only its own kind. Close cancels both.
+They share the raster semaphore and Windows worker. Listing and removal
+need no language pack. Both editing commands deduplicate zero-based indices
+in document order, reject empty selections with `invalidEdit` and out-of-range
+indices with `pageOutOfRange`, and require the same permissions and document
+checks as stamping with no signature override.
 
-Progress counts staged and skipped pages. Only `done` confirms publication.
-Apply its normal edit result, invalidate affected UI text and restart search.
-By default skip pages with native text other than Recto's own layer. Setting
-`skipPagesWithText: false` can duplicate existing native text. Empty recognition
-leaves the page unchanged, including any previous layer. The job reuses cached
-results matching the revision and resolved language. Fresh results remain
-private. Above 64 MiB of estimated staged OCR storage the job fails with
-`tooLarge`. Cancellation, close, stale revisions or failure discard the batch.
-After the last progress event the engine rechecks all selected revisions and
-publishes one verified edit. Cancellation queued after commit cannot undo it.
-Publication retires affected cache entries. Undo and redo work across saves.
+Progress reports staging. Each `chunk` confirms an edit and one undo step
+labelled with its one-based page range. Invalidate those pages and restart
+search. Publish at 32 staged pages or before adding a result would exceed
+64 MiB of estimated OCR storage. One oversized page reports `failed` with
+`tooLarge`. Rendering, recognition and inspection failures include the
+individual error and processing continues. Terminal events list processed
+pages in `results` and published page indices grouped by undo step in
+`chunks`. A null skip reason means staged. Use `chunks` to distinguish
+published pages from pending work lost on cancellation or a job-level
+error. Earlier edits survive cancellation. The final `done.edit` summarizes
+published changes. Undo and redo work across incremental saves.
 
-Each page gets one self-contained `q BT 3 Tr … ET Q` stream before the original
-contents so even unbalanced transforms cannot affect the layer. The stream's
-`RectoOCR` key names a collision-free entry in a page-local copy of the font
-resources. Listing finds these streams and replacement and removal target them
-independently of visible stamps. Verify a SHA-256 digest of the decoded
-stream before removal in case another editor combined it with page content.
-Incremental saves preserve the original scan
-and prior revisions. Removing text is not secure erasure.
+Registration captures page identity, /Contents references (including indirect
+arrays), page boxes, /Rotate and /UserUnit. Check again before rendering and
+publication. Annotation changes alone preserve work. Changed or moved pages
+report `stale` individually. Fresh results enter a private FIFO in the OCR
+cache (up to 512 pages or 16 MiB), keyed by language, page and unstamped
+scan geometry and content. This allows reuse after undo without exposing
+cancelled work in viewer search. Strong viewer results at the current
+revision and language can also be reused on unstamped pages.
 
-One shared Type0 font uses Identity-H and a CIDFontType2 descendant. The
-embedded TrueType program has one blank glyph with a half-em advance and a
-zero-area contour for tight bounds. Regenerate it with
-`python scripts/build-ocr-font.py` using fonttools 4.69.1. All CIDs map to that
-glyph. An append-only UTF-8 alphabet in the font dictionary assigns one CID per
+A private preview omits RectoStamp streams for coverage and recognition.
+Ignore whitespace and the existing Recto OCR font when replacing. Pages
+without images report `noImage`. For nested images, estimate area from the
+containing form bounds (up to 16 levels). Sample the union of image and
+native character boxes on a 128 × 128 grid. By default, skip as `nativeText`
+when characters cover at least 5% of image cells. This admits a sparse header
+over a scan. Even with `skipPagesWithText: false`, discard words intersecting
+native characters. If none remain, report `nativeText`.
+
+Windows supplies no confidence. A useful word has at least three letters
+and at least 75% letters. Require two useful words, eight letters and more
+than 75% letters overall. A strong result has four useful words, 18 letters
+and at least 90% letters (80% with 12 useful words). Otherwise try the other
+three quarter turns. Rank plausible candidates by summing the squares of
+useful word letter counts, capped at 12 letters per word. Map winning quads
+back to display space. Report `implausible` if none qualify and preserve any
+previous layer. Short labels, numeric tables and scripts with few word breaks
+can be rejected. Fluent-looking errors can pass. Empty words and non-finite
+or degenerate geometry are discarded.
+
+Prepend a self-contained `q BT 3 Tr … ET Q` stream to isolate the layer
+from unbalanced transforms. Give each page a private font dictionary.
+Keep other resources indirect and share direct subdictionaries by owner
+within the edit. Listing consults an existing editor or scans the source
+for marker names and filters the object table to page-tree and marker data,
+including on view-only files. For replacement and removal, check SHA-256
+of decoded bytes before processing and again before deleting a stream.
+A rewritten or merged marker reports `modifiedLayer` even if only whitespace
+changed. Removal reports `noLayer` on unmarked pages. Incremental revisions
+preserve the scan and earlier layers. Removal is not secure erasure.
+
+The private keys `/RectoOCR` (font resource name), `/RectoOCRHash` (digest)
+and `/RectoAlphabet` (UTF-8 CID order) are Recto conventions retained for
+compatibility. They are not registered Annex E second-class names. **Tagged
+PDFs retain their existing structure tree, but the new text is untagged.**
+This can break PDF/UA conformance. Tagging OCR text is deferred to the
+accessibility work.
+
+One shared Type0 font uses RectoOCR-Identity-H with a RectoOCR CIDFontType2
+descendant. All CIDs map to a half-em glyph with a four-point rectangular
+contour. An empty glyph caused PDFium to lose search hits on rotated pages.
+Rendering mode 3 keeps the contour invisible. Regenerate with
+`python scripts/build-ocr-font.py` using fonttools 4.69.1. Install
+`scripts/requirements.txt` and provide `pdftotext` on PATH (or Git for
+Windows' bundled executable) for the independent checker. The append-only
+alphabet in the font dictionary assigns one CID per
 Unicode scalar starting at 32 (space), up to 65,504 distinct characters. The
 ToUnicode CMap supplies UTF-16BE destinations, including surrogate pairs.
 Every word gets its own text matrix from the OCR quad via `Display::user`.
