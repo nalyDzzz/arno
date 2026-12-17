@@ -111,9 +111,9 @@ export function installTextSelection(scroller: HTMLElement): () => void {
       layer.classList.add(SELECTING);
       return;
     }
-    // Empty page space (or the gap between pages): place the caret ourselves.
+    // Empty page space, or a link over text (a drag from it selects; a click
+    // still follows it, LinkLayer.tsx): place the caret ourselves.
     if (!(event.target as HTMLElement | null)?.closest("[data-page]")) return;
-    if ((event.target as HTMLElement).closest("[data-link]")) return;
     const caret = caretNear(scroller, event.clientX, event.clientY);
     if (!caret) return;
     event.preventDefault();

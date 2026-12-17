@@ -11,6 +11,10 @@ import { LayerContext, type LayerActions } from "./layerContext";
 import { rectStyle } from "./textLayout";
 import styles from "./PageLayers.module.css";
 
+/** Pointer travel, in CSS pixels, that makes a press on a link a drag. */
+const DRAG_DISTANCE = 4;
+let pressedAt: { x: number; y: number } | null = null;
+
 export const LinkLayer = memo(function LinkLayer({ links }: { links: PageLink[] }) {
   const actions = useContext(LayerContext);
   if (!actions) return null;
@@ -28,9 +32,19 @@ export const LinkLayer = memo(function LinkLayer({ links }: { links: PageLink[] 
             data-link={index}
             className={styles.link}
             style={style}
+            onPointerDown={(event) => {
+              pressedAt = { x: event.clientX, y: event.clientY };
+            }}
             onClick={(event) => {
               event.preventDefault();
-              actions.activateLink(link);
+              // A drag that started on the link selected text instead. Clicks
+              // from the keyboard or the hand tool (detail 0) always count.
+              const moved =
+                event.detail > 0 &&
+                pressedAt !== null &&
+                Math.hypot(event.clientX - pressedAt.x, event.clientY - pressedAt.y) > DRAG_DISTANCE;
+              pressedAt = null;
+              if (!moved) actions.activateLink(link);
             }}
             onKeyDown={(event) => {
               if (event.key === "Enter") {
