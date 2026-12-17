@@ -1,0 +1,265 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Shared controls from DESIGN.md section 6. */
+
+/* ---------------------------------------------------------- Icon button */
+.iconButton {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: var(--size-control);
+  height: var(--size-control);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-icon);
+  transition:
+    background-color var(--duration-fast) linear,
+    color var(--duration-fast) linear;
+}
+.iconButton.small {
+  width: var(--size-control-small);
+  height: var(--size-control-small);
+}
+.iconButton:hover {
+  background: var(--color-fill-hover);
+}
+.iconButton:active {
+  background: var(--color-fill-pressed);
+}
+.iconButton[aria-pressed="true"] {
+  background: var(--color-fill-selected);
+  color: var(--color-accent);
+}
+/* Accent pill under a toggled toolbar button. */
+.iconButton[aria-pressed="true"]:not(.small)::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 2px;
+  width: 12px;
+  height: 3px;
+  margin-left: -6px;
+  border-radius: var(--radius-full);
+  background: var(--color-accent);
+}
+.iconButton[aria-disabled="true"],
+.iconButton:disabled {
+  color: var(--color-text-disabled);
+  background: transparent;
+}
+.iconButton[aria-disabled="true"]::after {
+  display: none;
+}
+
+/* ---------------------------------------------------------- Text button */
+.button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  height: var(--size-control);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-control);
+  color: var(--color-text);
+  white-space: nowrap;
+  transition: background-color var(--duration-fast) linear;
+}
+.button:hover {
+  background: var(--color-control-hover);
+}
+.button:active {
+  background: var(--color-fill-pressed);
+  color: var(--color-text-secondary);
+}
+.button.primary {
+  border-color: transparent;
+  background: var(--color-accent);
+  color: var(--color-text-on-accent);
+  font-weight: var(--font-weight-semibold);
+}
+.button.primary:hover {
+  background: var(--color-accent-hover);
+}
+.button.primary:active {
+  background: var(--color-accent-pressed);
+  color: var(--color-text-on-accent);
+}
+.button.subtle {
+  border-color: transparent;
+  background: transparent;
+  color: var(--color-accent-text);
+}
+.button.subtle:hover {
+  background: var(--color-fill-hover);
+}
+.button.large {
+  height: var(--size-control-large);
+  padding: 0 var(--space-4);
+  font-size: var(--font-size-body-large);
+}
+.button:disabled,
+.button[aria-disabled="true"] {
+  border-color: transparent;
+  background: var(--color-control-disabled);
+  color: var(--color-text-disabled);
+  font-weight: var(--font-weight-regular);
+}
+
+/* ----------------------------------------------------------- Text input */
+.field {
+  display: flex;
+  align-items: center;
+  height: var(--size-control);
+  border: 1px solid var(--color-border);
+  border-bottom-color: var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-control);
+  transition: background-color var(--duration-fast) linear;
+}
+.field:hover {
+  background: var(--color-control-hover);
+}
+.field:focus-within {
+  border-bottom: 2px solid var(--color-accent);
+}
+.field[data-invalid="true"] {
+  border-color: var(--color-danger);
+  border-bottom-color: var(--color-danger);
+}
+.field input {
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0 var(--space-2);
+  border: 0;
+  background: transparent;
+  outline: none;
+  box-shadow: none;
+  user-select: text;
+}
+.field input::placeholder {
+  color: var(--color-text-secondary);
+}
+.field > svg {
+  flex: none;
+  margin-left: var(--space-2);
+  color: var(--color-icon-secondary);
+}
+
+/* ---------------------------------------------- Segmented (SelectorBar) */
+.segmented {
+  display: flex;
+  gap: 2px;
+}
+.segment {
+  position: relative;
+  height: var(--size-control);
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-secondary);
+  transition:
+    background-color var(--duration-fast) linear,
+    color var(--duration-fast) linear;
+}
+.segment:hover {
+  background: var(--color-fill-hover);
+  color: var(--color-text);
+}
+.segment:active {
+  background: var(--color-fill-pressed);
+}
+.segment[aria-checked="true"] {
+  color: var(--color-text);
+}
+.segment[aria-checked="true"]::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 2px;
+  width: 16px;
+  height: 3px;
+  margin-left: -8px;
+  border-radius: var(--radius-full);
+  background: var(--color-accent);
+}
+.segment[aria-disabled="true"] {
+  color: var(--color-text-disabled);
+  background: transparent;
+}
+/* Bold label without width jitter: reserve the semibold width. */
+.segmentLabel {
+  display: inline-grid;
+}
+.segmentLabel::after {
+  content: attr(data-text);
+  font-weight: var(--font-weight-semibold);
+  visibility: hidden;
+  height: 0;
+}
+.segmentLabel > span {
+  grid-area: 1 / 1;
+}
+.segment[aria-checked="true"] .segmentLabel > span {
+  font-weight: var(--font-weight-semibold);
+}
+.icons .segment {
+  display: grid;
+  place-items: center;
+  width: var(--size-control);
+  padding: 0;
+  color: var(--color-icon);
+}
+.icons.small .segment {
+  width: var(--size-control);
+  height: var(--size-control);
+}
+.icons .segment[aria-checked="true"] {
+  color: var(--color-accent);
+  background: var(--color-fill-selected);
+}
+.icons .segment[aria-checked="true"]::after {
+  width: 12px;
+  margin-left: -6px;
+}
+.icons .segment[aria-disabled="true"] {
+  color: var(--color-text-disabled);
+  background: transparent;
+}
+
+/* --------------------------------------------------------------- Misc */
+.divider {
+  flex: none;
+  width: 1px;
+  height: 20px;
+  margin: 0 var(--space-1);
+  background: var(--color-border);
+}
+
+.spinner {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--color-border);
+  border-top-color: var(--color-accent);
+  border-radius: var(--radius-full);
+  animation: spin 800ms linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation-duration: 2400ms;
+  }
+}

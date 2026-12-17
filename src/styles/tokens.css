@@ -1,0 +1,299 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/*
+ * Recto design tokens.
+ *
+ * Copy this file into src/styles/ unchanged. See docs/design/DESIGN.md for how each
+ * role is meant to be used.
+ *
+ * Theme: follows the OS (prefers-color-scheme) by default. Put
+ * data-theme="light" or data-theme="dark" on <html> to force one. Colors use
+ * light-dark(), so they resolve against the element's used color-scheme. WebView2
+ * is evergreen Chromium, which has supported light-dark() since version 123.
+ *
+ * Grid: every size, gap and line height is a multiple of 4px. The only exceptions
+ * are hairlines (1px), the focus ring (2px) and icon sizes.
+ */
+
+:root {
+  color-scheme: light dark;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+:root {
+  /* ------------------------------------------------------------------ */
+  /* Color: surfaces, from back to front                                */
+  /* ------------------------------------------------------------------ */
+
+  /* Title/tab bar. Shown over Mica when the window is active; this is the
+     solid fallback (inactive window, Windows 10, Mica disabled). */
+  --color-titlebar: light-dark(#e9ebee, #1f2023);
+  /* Toolbar, active tab, find bar, panels: the "layer" that sits on Mica. */
+  --color-chrome: light-dark(#f7f8fa, #2a2b2f);
+  /* Sidebar (thumbnails, outline): slightly recessed from the toolbar. */
+  --color-sidebar: light-dark(#f1f2f4, #252629);
+  /* The desk behind the pages. Cool, mid-light grey so white paper reads
+     without a hard edge; dark grey in dark mode so the page is not a lamp. */
+  --color-canvas: light-dark(#e1e4e8, #1b1c1f);
+  /* Pages themselves. Always paper white: the PDF owns its colors. */
+  --color-page: #ffffff;
+  /* Flyouts, menus, dialogs, tooltips, toasts. */
+  --color-overlay: light-dark(#fcfcfd, #2f3034);
+  /* Start screen and Organize grid background. */
+  --color-surface: light-dark(#f7f8fa, #222326);
+  /* Dimmer behind modal dialogs. */
+  --color-backdrop: light-dark(rgb(20 22 26 / 0.32), rgb(0 0 0 / 0.5));
+
+  /* Fills for interactive controls on any chrome surface (subtle, layered). */
+  --color-fill-hover: light-dark(rgb(26 27 30 / 0.06), rgb(255 255 255 / 0.07));
+  --color-fill-pressed: light-dark(rgb(26 27 30 / 0.1), rgb(255 255 255 / 0.11));
+  --color-fill-selected: light-dark(rgb(26 27 30 / 0.08), rgb(255 255 255 / 0.09));
+  /* Filled controls (text input, secondary button rest). */
+  --color-control: light-dark(#ffffff, #33343a);
+  --color-control-hover: light-dark(#f9fafb, #393a40);
+  --color-control-disabled: light-dark(#f1f2f4, #2d2e32);
+
+  /* ------------------------------------------------------------------ */
+  /* Color: text and icons                                              */
+  /* ------------------------------------------------------------------ */
+
+  --color-text: light-dark(#1a1b1e, #f2f3f5); /* 16.2:1 / 12.7:1 on chrome */
+  --color-text-secondary: light-dark(#5b6169, #b3b8bf); /* 5.9:1 / 7.1:1 */
+  --color-text-disabled: light-dark(#a0a5ac, #686d75); /* exempt from AA */
+  --color-text-on-accent: light-dark(#ffffff, #0a2a30); /* 6.3:1 / 7.4:1 */
+  --color-icon: light-dark(#3d4249, #d3d6db);
+  --color-icon-secondary: light-dark(#5b6169, #b3b8bf);
+
+  /* ------------------------------------------------------------------ */
+  /* Color: borders                                                     */
+  /* ------------------------------------------------------------------ */
+
+  /* Dividers between regions; decorative, no contrast requirement. */
+  --color-border-subtle: light-dark(rgb(26 27 30 / 0.09), rgb(255 255 255 / 0.08));
+  /* Card and control outlines. */
+  --color-border: light-dark(rgb(26 27 30 / 0.14), rgb(255 255 255 / 0.12));
+  /* Borders that alone identify a control (text input, toggle track): 3:1+. */
+  --color-border-strong: light-dark(#868c94, #7a8088);
+  /* 1px hairline drawn around overlays so they hold their edge on Mica. */
+  --color-border-overlay: light-dark(rgb(26 27 30 / 0.12), rgb(0 0 0 / 0.4));
+
+  /* ------------------------------------------------------------------ */
+  /* Color: accent ("Recto ink", a deep blue-green)                     */
+  /* ------------------------------------------------------------------ */
+
+  --color-accent: light-dark(#136a78, #5fc3d1); /* fills, active indicators */
+  --color-accent-hover: light-dark(#0f5d6a, #79cfdb);
+  --color-accent-pressed: light-dark(#0b4f5a, #4fb2c0);
+  --color-accent-text: light-dark(#136a78, #8ad4df); /* links, accent labels */
+  --color-accent-subtle: light-dark(#e2eff1, rgb(95 195 209 / 0.16)); /* selected rows */
+  --color-accent-subtle-hover: light-dark(#d5e8eb, rgb(95 195 209 / 0.22));
+
+  /* Focus ring: 2px accent outline + 1px inner halo in the surface color. */
+  --color-focus: light-dark(#136a78, #8ad4df);
+  --color-focus-inner: light-dark(#ffffff, #1b1c1f);
+
+  /* Selected text on the page. Pages are white in both themes. */
+  --color-text-selection: rgb(19 106 120 / 0.28);
+
+  /* Find hits drawn over the page. */
+  --color-find-hit: rgb(255 176 0 / 0.38);
+  --color-find-hit-current: rgb(255 128 0 / 0.5);
+  --color-find-hit-current-outline: #b45309;
+
+  /* ------------------------------------------------------------------ */
+  /* Color: status                                                      */
+  /* ------------------------------------------------------------------ */
+
+  --color-danger: light-dark(#c42b1c, #ff99a4);
+  --color-danger-subtle: light-dark(#fde7e9, rgb(255 153 164 / 0.14));
+  --color-danger-fill: #c42b1c; /* close caption button hover, destructive button */
+  --color-danger-fill-hover: #b52719;
+  --color-warning: light-dark(#9d5d00, #fce100);
+  --color-warning-subtle: light-dark(#fff4ce, rgb(252 225 0 / 0.12));
+  --color-success: light-dark(#0f7b0f, #6ccb5f);
+  --color-success-subtle: light-dark(#dff6dd, rgb(108 203 95 / 0.14));
+
+  /* ------------------------------------------------------------------ */
+  /* Color: annotation palette                                          */
+  /* ------------------------------------------------------------------ */
+  /* Highlighter colors written into the PDF as the annotation's /C value and
+     drawn with Multiply on the (white) page, so text under them stays black.
+     The same values are used for swatches in light and dark chrome; the swatch
+     border keeps pale colors visible on light chrome. */
+  --annot-yellow: #ffe14d;
+  --annot-green: #86dc6f;
+  --annot-blue: #74c2ff;
+  --annot-pink: #ff94c8;
+  --annot-orange: #ffad57;
+  --annot-purple: #bfa1ff;
+  /* Ink and shape default (pen) colors: strong, readable on white paper. */
+  --annot-ink-black: #1a1b1e;
+  --annot-ink-red: #d13438;
+  --annot-ink-blue: #0f5fc2;
+  --annot-ink-green: #107c41;
+  --swatch-border: light-dark(rgb(26 27 30 / 0.22), rgb(255 255 255 / 0.28));
+
+  /* Dark-mode page inversion (View > Dark pages). Applied to the page bitmap
+     only, never to overlays (selection, find hits, annotation handles). */
+  --page-invert-filter: invert(0.88) hue-rotate(180deg);
+
+  /* ------------------------------------------------------------------ */
+  /* Typography                                                         */
+  /* ------------------------------------------------------------------ */
+
+  --font-family:
+    "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --font-family-display:
+    "Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --font-family-mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
+
+  --font-weight-regular: 400;
+  --font-weight-semibold: 600;
+
+  /* size / line-height pairs */
+  --font-size-caption: 12px; /* tooltips, sidebar labels, shortcut hints */
+  --line-height-caption: 16px;
+  --font-size-body: 13px; /* default UI text: tabs, menus, buttons, inputs */
+  --line-height-body: 20px;
+  --font-size-body-large: 14px; /* dialog body, start screen list */
+  --line-height-body-large: 20px;
+  --font-size-subtitle: 16px; /* dialog titles, panel headers */
+  --line-height-subtitle: 24px;
+  --font-size-title: 20px; /* start screen section titles */
+  --line-height-title: 28px;
+  --font-size-display: 28px; /* start screen heading only */
+  --line-height-display: 36px;
+
+  /* ------------------------------------------------------------------ */
+  /* Spacing (4px grid)                                                 */
+  /* ------------------------------------------------------------------ */
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+
+  /* ------------------------------------------------------------------ */
+  /* Radii                                                              */
+  /* ------------------------------------------------------------------ */
+
+  --radius-none: 0; /* pages: paper has square corners */
+  --radius-xs: 2px; /* thumbnails, swatch inner, find hit */
+  --radius-sm: 4px; /* buttons, inputs, list items, tooltips */
+  --radius-md: 8px; /* menus, flyouts, find bar, dialogs, toasts, tab tops */
+  --radius-full: 9999px; /* toggles, swatches, badges */
+
+  /* ------------------------------------------------------------------ */
+  /* Elevation                                                          */
+  /* ------------------------------------------------------------------ */
+
+  --shadow-color-soft: light-dark(rgb(20 24 30 / 0.08), rgb(0 0 0 / 0.28));
+  --shadow-color-strong: light-dark(rgb(20 24 30 / 0.16), rgb(0 0 0 / 0.5));
+
+  /* Paper on the desk: tight contact shadow + soft ambient. */
+  --shadow-page:
+    0 0 0 1px light-dark(rgb(20 24 30 / 0.06), rgb(0 0 0 / 0.5)),
+    0 1px 2px var(--shadow-color-soft), 0 4px 12px var(--shadow-color-soft);
+  --shadow-tooltip: 0 2px 8px var(--shadow-color-strong);
+  --shadow-flyout: 0 8px 16px var(--shadow-color-strong); /* menus, find bar */
+  --shadow-dialog: 0 32px 64px var(--shadow-color-strong), 0 2px 8px var(--shadow-color-soft);
+  --shadow-toast: 0 8px 24px var(--shadow-color-strong);
+  --shadow-drag: 0 12px 32px var(--shadow-color-strong); /* page being dragged */
+
+  /* ------------------------------------------------------------------ */
+  /* Component sizes                                                    */
+  /* ------------------------------------------------------------------ */
+
+  --size-titlebar: 40px; /* title bar with tabs */
+  --size-caption-button-width: 46px; /* Windows caption buttons */
+  --size-tab-height: 32px; /* tab sits on the bottom edge of the title bar */
+  --size-tab-min-width: 120px;
+  --size-tab-max-width: 240px;
+  --size-toolbar: 44px;
+  --size-control: 32px; /* toolbar buttons, inputs */
+  --size-control-small: 24px; /* buttons inside inputs, find bar, tabs */
+  --size-control-large: 40px; /* start screen primary actions */
+  --size-sidebar-width: 216px; /* default; resizable */
+  --size-sidebar-min: 168px;
+  --size-sidebar-max: 400px;
+  --size-sidebar-header: 40px; /* sidebar view switcher row */
+  --size-panel-width: 360px; /* right panels: comments, AI assistant */
+  --size-thumbnail-width: 120px; /* sidebar thumbnail (page box) */
+  --size-grid-thumbnail-width: 176px; /* Organize grid default; slider 96-320 */
+  --size-menu-item: 32px;
+  --size-list-item: 28px; /* outline rows, recent files use --size-control-large */
+  --size-dialog-width: 440px;
+  --size-toast-width: 360px;
+
+  --size-icon-small: 16px; /* tabs, menus, sidebar, inputs */
+  --size-icon: 18px; /* toolbar */
+  --size-icon-large: 20px; /* start screen, empty states */
+  --icon-stroke: 1.5px; /* lucide absoluteStrokeWidth */
+
+  /* Page canvas */
+  --page-gap: 16px; /* vertical gap between pages in continuous scroll */
+  --page-gap-spread: 8px; /* gap between the two pages of a spread */
+  --canvas-padding: 24px; /* space between the canvas edge and the page */
+
+  /* ------------------------------------------------------------------ */
+  /* Z-index layers                                                     */
+  /* ------------------------------------------------------------------ */
+
+  --z-page-overlay: 10; /* text layer, find hits, annotation handles */
+  --z-sidebar: 20;
+  --z-toolbar: 30;
+  --z-findbar: 40;
+  --z-panel: 50;
+  --z-popover: 100; /* menus, flyouts, dropdowns, color picker */
+  --z-dialog-backdrop: 200;
+  --z-dialog: 210;
+  --z-toast: 300;
+  --z-tooltip: 400;
+  --z-drag: 500; /* drag preview always on top */
+
+  /* ------------------------------------------------------------------ */
+  /* Motion                                                             */
+  /* ------------------------------------------------------------------ */
+
+  --duration-instant: 0ms;
+  --duration-fast: 83ms; /* hover/press color changes */
+  --duration-normal: 167ms; /* menus, tooltips, find bar, toggles */
+  --duration-slow: 250ms; /* sidebar, panels, dialogs, toasts */
+  --duration-slower: 333ms; /* mode change cross-fade, Organize reflow */
+  --motion-distance: 8px; /* how far an entering overlay travels */
+
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1); /* position/size changes */
+  --ease-decelerate: cubic-bezier(0.1, 0.9, 0.2, 1); /* entering */
+  --ease-accelerate: cubic-bezier(0.7, 0, 1, 0.5); /* leaving */
+  --ease-linear: linear; /* opacity-only, progress */
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    /* No travel; fades stay but are near-instant. 1ms instead of 0 so that
+       transitionend/animationend still fire for code that waits on them. */
+    --duration-fast: 1ms;
+    --duration-normal: 1ms;
+    --duration-slow: 1ms;
+    --duration-slower: 1ms;
+    --motion-distance: 0px;
+  }
+}
+
+@media (forced-colors: active) {
+  :root {
+    --color-focus: Highlight;
+    --color-focus-inner: Canvas;
+    --shadow-page: 0 0 0 1px CanvasText;
+  }
+}

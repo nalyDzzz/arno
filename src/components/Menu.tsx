@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Menus and dropdowns (DESIGN.md 2.11): WAI-ARIA menu pattern with arrow keys,
+// Home/End, type-ahead, Esc, and focus returned to the button that opened it.
+import { Check, type LucideIcon } from "lucide-react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { createPortal } from "react-dom";
+import { Icon, cx } from "./controls";
+import styles from "./Menu.module.css";
+
+export type MenuEntry =
+  | {
+      type?: "item";
+      id: string;
+      label: string;
+      shortcut?: string;
+      icon?: LucideIcon;
+      disabled?: boolean;
+      /** Checkable item: shows a check when true. */
+      checked?: boolean;
+      /** Radio item: shows a dot when checked. */
+      radio?: boolean;
+      danger?: boolean;
+      onSelect: () => void;
+    }
+  | { type: "separator"; id: string }
+  | { type: "header"; id: string; label: string };
+
+interface MenuProps {
+  anchor: HTMLElement;
+  items: MenuEntry[];
+  label: string;
+  align?: "start" | "end";
+  onClose: (reason: "select" | "dismiss") => void;
+}
+
+export function Menu({ anchor, items, label, align = "start", onClose }: MenuProps) {
+  const menu = useRef<HTMLDivElement>(null);
+  const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
+  const actionable = items.filter(
+    (item): item is Extract<MenuEntry, { onSelect: () => void }> =>
+      item.type !== "separator" && item.type !== "header",
+  );
+  const initial = Math.max(
+    0,
+    actionable.findIndex((item) => item.checked && !item.disabled),
+  );
+  const [active, setActive] = useState(() =>
+    actionable[initial]?.disabled ? actionable.findIndex((item) => !item.disabled) : initial,
+  );
+
+  useLayoutEffect(() => {
+    const element = menu.current;
+    if (!element) return;
+    const anchorRect = anchor.getBoundingClientRect();
+    const { width, height } = element.getBoundingClientRect();
+    let left = align === "end" ? anchorRect.right - width : anchorRect.left;
+    left = Math.max(4, Math.min(left, window.innerWidth - width - 4));
+    let top = anchorRect.bottom + 4;
+    if (top + height > window.innerHeight - 4) top = Math.max(4, anchorRect.top - height - 4);
+    setPosition({ left, top });
+    element.focus();
+  }, [anchor, align]);
+
+  useLayoutEffect(() => {
+    const dismiss = (event: PointerEvent) => {
+      if (menu.current?.contains(event.target as Node)) return;
+      if (anchor.contains(event.target as Node)) return;
+      onClose("dismiss");
+    };
+    const blur = () => onClose("dismiss");
+    window.addEventListener("pointerdown", dismiss, true);
+    window.addEventListener("blur", blur);
+    window.addEventListener("resize", blur);
+    return () => {
+      window.removeEventListener("pointerdown", dismiss, true);
+      window.removeEventListener("blur", blur);
+      window.removeEventListener("resize", blur);
+    };
+  }, [anchor, onClose]);
+
+  const select = (index: number) => {
+    const item = actionable[index];
+    if (!item || item.disabled) return;
+    onClose("select");
+    item.onSelect();
+  };
+
+  const move = (from: number, step: number) => {
+    for (let i = 1; i <= actionable.length; i++) {
+      const next = (from + step * i + actionable.length * 4) % actionable.length;
+      if (!actionable[next]!.disabled) return next;
+    }
+    return from;
+  };
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    event.stopPropagation();
+    switch (event.key) {
+      case "ArrowDown":
+        setActive((index) => move(index, 1));
+        break;
+      case "ArrowUp":
+        setActive((index) => move(index < 0 ? 0 : index, -1));
+        break;
+      case "Home":
+        setActive(move(-1, 1));
+        break;
+      case "End":
+        setActive(move(actionable.length, -1));
+        break;
+      case "Enter":
+      case " ":
+        select(active);
+        break;
+      case "Escape":
+        onClose("dismiss");
+        break;
+      case "Tab":
+        onClose("dismiss");
+        return;
+      default:
+        if (event.key.length === 1 && !event.ctrlKey && !event.altKey) {
+          const letter = event.key.toLowerCase();
+          const start = active + 1;
+          for (let i = 0; i < actionable.length; i++) {
+            const index = (start + i) % actionable.length;
+            const item = actionable[index]!;
+            if (!item.disabled && item.label.toLowerCase().startsWith(letter)) {
+              setActive(index);
+              break;
+            }
+          }
+        }
+        return;
+    }
+    event.preventDefault();
+  };
+
+  const hasIcons = actionable.some((item) => item.icon || item.checked !== undefined);
+  let actionIndex = -1;
+
+  return createPortal(
+    <div
+      ref={menu}
+      role="menu"
+      aria-label={label}
+      tabIndex={-1}
+      className={styles.menu}
+      style={position ? { left: position.left, top: position.top } : { visibility: "hidden" }}
+      onKeyDown={onKeyDown}
+      aria-activedescendant={active >= 0 ? `menu-item-${active}` : undefined}
+    >
+      {items.map((item) => {
+        if (item.type === "separator") return <div key={item.id} className={styles.separator} role="separator" />;
+        if (item.type === "header") {
+          return (
+            <div key={item.id} className={styles.header} role="presentation">
+              {item.label}
+            </div>
+          );
+        }
+        const index = ++actionIndex;
+        const role = item.radio ? "menuitemradio" : item.checked !== undefined ? "menuitemcheckbox" : "menuitem";
+        return (
+          <div
+            key={item.id}
+            id={`menu-item-${index}`}
+            role={role}
+            aria-checked={item.checked !== undefined ? item.checked : undefined}
+            aria-disabled={item.disabled || undefined}
+            className={cx(
+              styles.item,
+              index === active && styles.active,
+              item.danger && styles.danger,
+            )}
+            onPointerMove={() => !item.disabled && setActive(index)}
+            onClick={() => select(index)}
+          >
+            {hasIcons && (
+              <span className={styles.icon}>
+                {item.radio && item.checked ? (
+                  <span className={styles.dot} />
+                ) : item.checked ? (
+                  <Icon icon={Check} />
+                ) : item.icon ? (
+                  <Icon icon={item.icon} />
+                ) : null}
+              </span>
+            )}
+            <span className={styles.label}>{item.label}</span>
+            {item.shortcut && <span className={styles.shortcut}>{item.shortcut}</span>}
+          </div>
+        );
+      })}
+    </div>,
+    document.body,
+  );
+}
+
+/** A button that opens a menu below it. */
+export function useMenu() {
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  return {
+    anchor,
+    open: (element: HTMLElement) => setAnchor(element),
+    toggle: (element: HTMLElement) => setAnchor((current) => (current ? null : element)),
+    close: (reason: "select" | "dismiss") => {
+      if (reason === "dismiss") anchor?.focus();
+      setAnchor(null);
+    },
+  };
+}
