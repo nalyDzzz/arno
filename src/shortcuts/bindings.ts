@@ -21,6 +21,9 @@ export type Command =
   | "lastTab"
   | "documentProperties"
   | "goToPage"
+  | "find"
+  | "findNext"
+  | "findPrevious"
   | "historyBack"
   | "historyForward"
   | "nextPage"
@@ -70,6 +73,9 @@ export const BINDINGS: readonly Binding<Command>[] = [
   { command: "tab8", keys: ["Ctrl+8"] },
   { command: "lastTab", keys: ["Ctrl+9"], label: "Go to last tab" },
   { command: "documentProperties", keys: ["Ctrl+D"], label: "Document properties" },
+  { command: "find", keys: ["Ctrl+F"], label: "Find" },
+  { command: "findNext", keys: ["F3"], label: "Next result" },
+  { command: "findPrevious", keys: ["Shift+F3"], label: "Previous result" },
   { command: "goToPage", keys: ["Ctrl+G", "Ctrl+Shift+N"], label: "Go to page" },
   { command: "historyBack", keys: ["Alt+Left"], label: "Back (after a jump)" },
   { command: "historyForward", keys: ["Alt+Right"], label: "Forward" },
@@ -115,12 +121,12 @@ export const BINDINGS: readonly Binding<Command>[] = [
   { command: "shortcutsSheet", keys: ["Ctrl+/"], label: "Keyboard shortcuts" },
   { command: "nextRegion", keys: ["F6"], label: "Next region" },
   { command: "previousRegion", keys: ["Shift+F6"], label: "Previous region" },
-  // WebView2 browser shortcuts that must not reach the web view: find, print,
-  // save page, reload, downloads, history, view source. Find and print get
-  // their Recto meaning in a later milestone.
+  // WebView2 browser shortcuts that must not reach the web view: print, save
+  // page, reload, downloads, history, view source. Print gets its Recto
+  // meaning in a later milestone.
   {
     command: "reserved",
-    keys: ["Ctrl+F", "Ctrl+P", "Ctrl+S", "Ctrl+Shift+S", "Ctrl+R", "Ctrl+Shift+R", "F5", "F3", "Ctrl+J", "Ctrl+H", "Ctrl+U"],
+    keys: ["Ctrl+P", "Ctrl+S", "Ctrl+Shift+S", "Ctrl+R", "Ctrl+Shift+R", "F5", "Ctrl+J", "Ctrl+H", "Ctrl+U"],
   },
 ];
 

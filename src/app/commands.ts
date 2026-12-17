@@ -3,6 +3,7 @@
 // menus all go through runCommand so behavior stays in one place.
 import { choosePdf } from "../lib/api";
 import { showInFolder } from "../lib/api/files";
+import { openFind, stepFind } from "../find/findSession";
 import { closeWindow, setWindowFullscreen } from "../lib/api/window";
 import type { Command } from "../shortcuts/bindings";
 import { activeTab, useTabs, type DocTab } from "../stores/tabs";
@@ -109,6 +110,15 @@ export function runCommand(command: AppCommand, event: CommandEvent = {}): boole
     case "reserved":
       // Keep WebView2 from printing, reloading or opening its own find bar.
       return true;
+    case "find":
+    case "findNext":
+    case "findPrevious": {
+      // Handled even without a document, so WebView2's own find never opens.
+      const ready = readyTab();
+      if (ready?.id && command === "find") openFind(ready.id);
+      else if (ready?.id) stepFind(ready.id, command === "findNext" ? 1 : -1);
+      return true;
+    }
     case "modeAnnotate":
     case "modeOrganize":
       // Not available yet; swallow the key so Alt does not open anything else.
@@ -141,6 +151,7 @@ export function runCommand(command: AppCommand, event: CommandEvent = {}): boole
     case "goToPage":
       requestPageInputFocus();
       return true;
+
     default:
       break;
   }

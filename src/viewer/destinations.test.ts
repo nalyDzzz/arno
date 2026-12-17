@@ -2,12 +2,14 @@
 import { describe, expect, test } from "vitest";
 import { computeLayout, type PageSize, type Rotation } from "./layout";
 import {
+  boundingRect,
   describeDestination,
   destinationScroll,
   destinationZoom,
   pageToBox,
   rectToBox,
   revealScroll,
+  tickPositions,
 } from "./destinations";
 
 const letter: PageSize = { width: 612, height: 792 };
@@ -116,5 +118,36 @@ describe("revealing a find hit", () => {
 
   test("horizontal scrolling follows the same rule", () => {
     expect(revealScroll(view, { x: 1200, y: 1300, width: 40, height: 12 }).left).toBe(1200 + 40 - 600);
+  });
+});
+
+describe("find hit marks", () => {
+  test("a hit spread over lines is bounded by one rectangle", () => {
+    expect(
+      boundingRect([
+        { x: 400, y: 100, width: 80, height: 12 },
+        { x: 72, y: 114, width: 40, height: 12 },
+      ]),
+    ).toEqual({ x: 72, y: 100, width: 408, height: 26 });
+  });
+
+  test("ticks sit at the hit's share of the scroll height, rotated views included", () => {
+    for (const rotation of [0, 90, 180, 270] as Rotation[]) {
+      const layout = layoutAt(rotation, 0.75);
+      const hit = { pageIndex: 1, rects: [{ x: 100, y: 200, width: 50, height: 10 }] };
+      const box = rectToBox(layout, pages[1]!, 1, hit.rects[0]!);
+      const [position] = tickPositions(layout, pages, [hit]);
+      expect(position).toBeCloseTo((layout.tops[1]! + box.y) / layout.contentHeight);
+    }
+    const layout = layoutAt();
+    const positions = tickPositions(layout, pages, [
+      { pageIndex: 0, rects: [{ x: 0, y: 0, width: 1, height: 1 }] },
+      { pageIndex: 2, rects: [{ x: 0, y: 600, width: 1, height: 1 }] },
+      { pageIndex: 9, rects: [] },
+    ]);
+    expect(positions[0]).toBeGreaterThan(0);
+    expect(positions[0]).toBeLessThan(positions[1]!);
+    expect(positions[1]).toBeLessThanOrEqual(1);
+    expect(positions[2]).toBe(0);
   });
 });

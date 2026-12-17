@@ -32,6 +32,7 @@ import {
 import { historyFor, type ViewLocation } from "./history";
 import { describeDestination } from "./destinations";
 import { LayerContext, type LayerActions } from "./layerContext";
+import { FindTicks } from "./FindTicks";
 import {
   CSS_PX_PER_POINT,
   anchoredScroll,
@@ -647,62 +648,76 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
   for (let i = first; i <= last; i++) mounted.push(i);
 
   return (
-    <div
-      ref={scroller}
-      className={cx(
-        styles.scroller,
-        darkPages && styles.darkPages,
-        (view.tool === "hand" || spaceHeld) && styles.hand,
-        dragging && styles.dragging,
-      )}
-      tabIndex={0}
-      aria-label={doc.fileName}
-      data-viewer
-      data-tool={view.tool === "hand" || spaceHeld ? "hand" : "select"}
-      data-rotation={view.rotation}
-      onScroll={() => {
-        scheduleSync();
-        if (linkTip) setLinkTip(null);
-      }}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={endDrag}
-      onPointerCancel={endDrag}
-    >
-      {linkTip && (
-        <div
-          className={cx(styles.linkTip, linkTip.above && styles.above)}
-          style={{ left: linkTip.x, top: linkTip.y }}
-          role="tooltip"
-        >
-          {linkTip.text}
-        </div>
-      )}
-      {ready && (
-        <LayerContext.Provider value={layerActions}>
+    <>
+      <div
+        ref={scroller}
+        className={cx(
+          styles.scroller,
+          darkPages && styles.darkPages,
+          (view.tool === "hand" || spaceHeld) && styles.hand,
+          dragging && styles.dragging,
+        )}
+        tabIndex={0}
+        aria-label={doc.fileName}
+        data-viewer
+        data-tool={view.tool === "hand" || spaceHeld ? "hand" : "select"}
+        data-rotation={view.rotation}
+        onScroll={() => {
+          scheduleSync();
+          if (linkTip) setLinkTip(null);
+        }}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={endDrag}
+        onPointerCancel={endDrag}
+      >
+        {linkTip && (
           <div
-            className={styles.content}
-            style={{ width: layout.contentWidth, height: layout.contentHeight }}
+            className={cx(styles.linkTip, linkTip.above && styles.above)}
+            style={{ left: linkTip.x, top: linkTip.y }}
+            role="tooltip"
           >
-            {mounted.map((index) => (
-              <PageView
-                key={index}
-                pageIndex={index}
-                label={pages[index]!.label ?? String(index + 1)}
-                top={layout.tops[index]!}
-                left={layout.lefts[index]!}
-                width={layout.widths[index]!}
-                height={layout.heights[index]!}
-                rotation={view.rotation}
-                cssScale={layout.scale / layout.dpr}
-                renderer={renderer}
-                broken={isPageBroken(doc, index, brokenFound)}
-                overlay={overlay}
-              />
-            ))}
+            {linkTip.text}
           </div>
-        </LayerContext.Provider>
+        )}
+        {ready && (
+          <LayerContext.Provider value={layerActions}>
+            <div
+              className={styles.content}
+              style={{
+                width: layout.contentWidth,
+                height: layout.contentHeight,
+              }}
+            >
+              {mounted.map((index) => (
+                <PageView
+                  key={index}
+                  pageIndex={index}
+                  label={pages[index]!.label ?? String(index + 1)}
+                  top={layout.tops[index]!}
+                  left={layout.lefts[index]!}
+                  width={layout.widths[index]!}
+                  height={layout.heights[index]!}
+                  rotation={view.rotation}
+                  cssScale={layout.scale / layout.dpr}
+                  renderer={renderer}
+                  broken={isPageBroken(doc, index, brokenFound)}
+                  overlay={overlay}
+                />
+              ))}
+            </div>
+          </LayerContext.Provider>
+        )}
+      </div>
+      {ready && (
+        <FindTicks
+          tabId={tabId}
+          layout={layout}
+          pages={pages}
+          scroller={scroller}
+          viewportHeight={size.height}
+        />
       )}
-    </div>
+    </>
   );
 }

@@ -86,9 +86,15 @@ describe("app shortcuts", () => {
 
   test("modes use Alt+digit and browser shortcuts are swallowed", () => {
     expect(keymap.resolve(key("1", "Digit1", { altKey: true }), idle)).toBe("modeRead");
-    expect(keymap.resolve(key("f", "KeyF", { ctrlKey: true }), typing)).toBe("reserved");
+    expect(keymap.resolve(key("p", "KeyP", { ctrlKey: true }), typing)).toBe("reserved");
     expect(keymap.resolve(key("F5", "F5"), idle)).toBe("reserved");
     expect(keymap.resolve(key("F4", "F4"), idle)).toBe("toggleSidebar");
+  });
+
+  test("find keys work from the find field too", () => {
+    expect(keymap.resolve(key("f", "KeyF", { ctrlKey: true }), typing)).toBe("find");
+    expect(keymap.resolve(key("F3", "F3"), typing)).toBe("findNext");
+    expect(keymap.resolve(key("F3", "F3", { shiftKey: true }), idle)).toBe("findPrevious");
   });
 
   test("unbound keys resolve to nothing", () => {

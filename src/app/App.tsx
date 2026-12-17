@@ -13,6 +13,7 @@ import { useSettings } from "../stores/settings";
 import { activeTab, useTabs, type DocTab } from "../stores/tabs";
 import { useViews } from "../stores/views";
 import { Viewer } from "../viewer/Viewer";
+import { FindBar } from "../find/FindBar";
 import { useUi } from "./ui";
 import styles from "./App.module.css";
 
@@ -46,6 +47,7 @@ function DocumentTab({ tab }: { tab: DocTab }) {
         {sidebar && <Sidebar tabId={tab.id} doc={doc} view={view} />}
         <main className={styles.stage} aria-label="Document">
           <Viewer key={doc.docId} tabId={tab.id} doc={doc} view={view} />
+          <FindBar tabId={tab.id} docId={doc.docId} />
         </main>
       </div>
     </div>

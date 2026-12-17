@@ -24,6 +24,8 @@ import { useViews, type Mode, type Tool, type ViewState } from "../stores/views"
 import { controllerFor } from "../viewer/controllers";
 import { ZOOM_PRESETS, formatZoom, parseZoomInput } from "../viewer/zoom";
 import { runCommand } from "../app/commands";
+import { dismissFind } from "../find/FindBar";
+import { openFind, useFind } from "../find/findSession";
 import { FOCUS_PAGE_INPUT } from "../app/events";
 import controls from "../components/controls.module.css";
 import styles from "./Toolbar.module.css";
@@ -299,6 +301,7 @@ export function Toolbar({ tabId, doc, view }: { tabId: string; doc?: DocumentInf
   const patch = useViews((state) => state.patch);
   const darkPages = useSettings((state) => state.darkPages);
   const enabled = Boolean(doc && view);
+  const findOpen = useFind((state) => Boolean(state.tabs[tabId]?.open));
 
   const announce = useAnnouncedPage(view?.page, doc?.pageCount);
 
@@ -356,9 +359,11 @@ export function Toolbar({ tabId, doc, view }: { tabId: string; doc?: DocumentInf
       <IconButton
         icon={Search}
         label="Find"
-        tip={"Find  Ctrl+F\nArrives with the text layer"}
+        tip={"Find  Ctrl+F"}
         tipAlign="end"
-        inert
+        pressed={findOpen}
+        inert={!enabled}
+        onClick={() => (findOpen ? dismissFind(tabId) : openFind(tabId))}
       />
       <MoreMenu hasDocument={enabled} />
       <span className="visually-hidden" aria-live="polite">

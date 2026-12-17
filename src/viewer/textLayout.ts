@@ -84,9 +84,19 @@ export function chooseFace(run: Pick<TextRun, "width" | "fontSize" | "height">, 
   return best;
 }
 
-/** CSS for a placement; `--s` on the layer is CSS pixels per point. */
+/** A length in page points as CSS; `--s` on the layer is CSS pixels per point. */
+export function pagePx(points: number) {
+  return `calc(var(--s) * ${round(points)}px)`;
+}
+
+/** Position and size of an axis-aligned rectangle in page points. */
+export function rectStyle(rect: { x: number; y: number; width: number; height: number }) {
+  return { left: pagePx(rect.x), top: pagePx(rect.y), width: pagePx(rect.width), height: pagePx(rect.height) };
+}
+
+/** CSS for a placement. */
 export function spanStyle(place: SpanPlacement) {
-  const px = (points: number) => `calc(var(--s) * ${round(points)}px)`;
+  const px = pagePx;
   const transforms: string[] = [];
   if (place.angle) transforms.push(`rotate(${round(place.angle)}deg)`);
   if (place.dx || place.dy) transforms.push(`translate(${px(place.dx)}, ${px(place.dy)})`);

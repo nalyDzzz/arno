@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Clickable link areas over a page (DESIGN.md 2.7): pointer cursor, a
 // tooltip with the target, keyboard reachable.
-import { memo, useContext, type CSSProperties } from "react";
+import { memo, useContext } from "react";
 import type { PageLink } from "../lib/api/types";
 import { LayerContext } from "./layerContext";
+import { rectStyle } from "./textLayout";
 import styles from "./PageLayers.module.css";
-
-const px = (points: number) => `calc(var(--s) * ${Math.round(points * 1000) / 1000}px)`;
 
 export const LinkLayer = memo(function LinkLayer({ links }: { links: PageLink[] }) {
   const actions = useContext(LayerContext);
@@ -15,12 +14,7 @@ export const LinkLayer = memo(function LinkLayer({ links }: { links: PageLink[] 
     <div className={styles.links}>
       {links.map((link, index) => {
         const label = actions.describeLink(link);
-        const style: CSSProperties = {
-          left: px(link.rect.x),
-          top: px(link.rect.y),
-          width: px(link.rect.width),
-          height: px(link.rect.height),
-        };
+        const style = rectStyle(link.rect);
         return (
           <div
             key={index}

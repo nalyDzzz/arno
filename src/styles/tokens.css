@@ -103,6 +103,7 @@
   --color-find-hit: rgb(255 176 0 / 0.38);
   --color-find-hit-current: rgb(255 128 0 / 0.5);
   --color-find-hit-current-outline: #b45309;
+  --color-find-tick: #e8a200; /* hit marks beside the scrollbar */
 
   /* ------------------------------------------------------------------ */
   /* Color: status                                                      */

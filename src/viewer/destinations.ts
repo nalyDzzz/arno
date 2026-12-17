@@ -124,3 +124,42 @@ export function revealScroll(
 }
 
 export type { Rotation };
+
+/** The smallest rectangle around `rects`. */
+export function boundingRect(rects: readonly Rect[]): Rect {
+  if (rects.length === 0) return { x: 0, y: 0, width: 0, height: 0 };
+  let left = Infinity;
+  let top = Infinity;
+  let right = -Infinity;
+  let bottom = -Infinity;
+  for (const rect of rects) {
+    left = Math.min(left, rect.x);
+    top = Math.min(top, rect.y);
+    right = Math.max(right, rect.x + rect.width);
+    bottom = Math.max(bottom, rect.y + rect.height);
+  }
+  return { x: left, y: top, width: right - left, height: bottom - top };
+}
+
+/** Track position (0–1) of each hit's top, in document order. */
+export function tickPositions(
+  layout: Layout,
+  pages: readonly PageSize[],
+  hits: readonly {
+    pageIndex: number;
+    rects: { x: number; y: number; width: number; height: number }[];
+  }[],
+) {
+  const positions = new Float64Array(hits.length);
+  const total = layout.contentHeight || 1;
+  hits.forEach((hit, index) => {
+    const page = pages[hit.pageIndex];
+    if (!page || hit.pageIndex >= layout.count) return;
+    const box = rectToBox(layout, page, hit.pageIndex, boundingRect(hit.rects));
+    positions[index] = Math.min(
+      1,
+      Math.max(0, (layout.tops[hit.pageIndex]! + box.y) / total),
+    );
+  });
+  return positions;
+}

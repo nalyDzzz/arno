@@ -147,3 +147,23 @@
     border-color: CanvasText;
   }
 }
+
+/* Find hit marks beside the scrollbar (FindTicks.tsx). The canvas reads its
+   two colors from color and border-color. */
+.ticks {
+  position: absolute;
+  top: 0;
+  width: 4px;
+  z-index: var(--z-page-overlay);
+  border-top: 0 solid var(--color-find-hit-current-outline);
+  color: var(--color-find-tick);
+  pointer-events: none;
+}
+
+@media (forced-colors: active) {
+  .ticks {
+    forced-color-adjust: none;
+    border-top-color: Highlight;
+    color: CanvasText;
+  }
+}
