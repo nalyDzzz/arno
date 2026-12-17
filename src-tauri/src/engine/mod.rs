@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 mod document;
+mod render;
+mod scheduler;
+pub use render::{Pixels, RenderRequest, Tile};
+pub use scheduler::Priority;
+use scheduler::{Generations, Scheduler};
+use std::sync::Arc;
 
 use crate::error::AppError;
 pub use document::{DocumentInfo, Metadata, PageInfo};
@@ -11,6 +17,11 @@ pub type DocId = String;
 type Reply<T> = oneshot::Sender<Result<T, AppError>>;
 
 enum Request {
+    Render {
+        job: RenderRequest,
+        priority: Priority,
+        reply: Reply<Pixels>,
+    },
     Open {
         path: String,
         password: Option<String>,
@@ -25,6 +36,7 @@ enum Request {
 #[derive(Clone)]
 pub struct Engine {
     sender: mpsc::Sender<Request>,
+    generations: Arc<Generations>,
 }
 
 impl Engine {
@@ -36,6 +48,8 @@ impl Engine {
         } else {
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("vendor/pdfium/bin/pdfium.dll")
         };
+        let generations = Arc::new(Generations::default());
+        let worker_generations = generations.clone();
         let (sender, receiver) = mpsc::channel();
         let (started, ready) = mpsc::sync_channel(1);
         thread::Builder::new()
@@ -54,10 +68,13 @@ impl Engine {
                 // Exactly one binding per process. Documents borrow it until closed on this thread.
                 let pdfium = Box::leak(Box::new(Pdfium::new(bindings)));
                 let _ = started.send(Ok(()));
-                run(pdfium, receiver);
+                run(pdfium, receiver, &worker_generations);
             })?;
         ready.recv().map_err(AppError::internal)??;
-        Ok(Self { sender })
+        Ok(Self {
+            sender,
+            generations,
+        })
     }
 
     async fn request<T>(&self, make: impl FnOnce(Reply<T>) -> Request) -> Result<T, AppError> {
@@ -79,16 +96,41 @@ impl Engine {
         .await
     }
 
+    pub async fn render(&self, job: RenderRequest, priority: Priority) -> Result<Pixels, AppError> {
+        self.generations.submit(&job)?;
+        self.request(|reply| Request::Render {
+            job,
+            priority,
+            reply,
+        })
+        .await
+    }
+
     pub async fn close(&self, doc_id: DocId) -> Result<(), AppError> {
         self.request(|reply| Request::Close { doc_id, reply }).await
     }
 }
 
-fn run(pdfium: &'static Pdfium, receiver: mpsc::Receiver<Request>) {
+fn run(pdfium: &'static Pdfium, receiver: mpsc::Receiver<Request>, generations: &Generations) {
     let mut documents = HashMap::new();
     let mut next_id = 0u64;
-    for request in receiver {
+    let mut scheduler = Scheduler::default();
+    while let Some(request) = scheduler.next(&receiver) {
         match request {
+            Request::Render { job, reply, .. } => {
+                if reply.is_closed() {
+                    continue;
+                }
+                let result = generations.check(&job).and_then(|()| {
+                    let doc = documents
+                        .get(&job.doc_id)
+                        .ok_or_else(AppError::missing_document)?;
+                    let pixels = render::render(doc, &job)?;
+                    generations.check(&job)?;
+                    Ok(pixels)
+                });
+                let _ = reply.send(result);
+            }
             Request::Open {
                 path,
                 password,
@@ -98,8 +140,11 @@ fn run(pdfium: &'static Pdfium, receiver: mpsc::Receiver<Request>) {
                 let id = next_id.to_string();
                 match document::open(pdfium, id.clone(), path, password.as_deref()) {
                     Ok((doc, info)) => {
+                        generations.register(id.clone());
                         if reply.send(Ok(info)).is_ok() {
                             documents.insert(id, doc);
+                        } else {
+                            generations.remove(&id);
                         }
                     }
                     Err(error) => {
@@ -108,6 +153,7 @@ fn run(pdfium: &'static Pdfium, receiver: mpsc::Receiver<Request>) {
                 }
             }
             Request::Close { doc_id, reply } => {
+                generations.remove(&doc_id);
                 let result = documents
                     .remove(&doc_id)
                     .map(drop)

@@ -94,3 +94,128 @@ fn open_errors_and_encryption() {
         engine().close(doc.doc_id).await.unwrap();
     });
 }
+
+use recto::engine::{Priority, RenderRequest, Tile};
+
+#[test]
+fn renders_page_and_exact_tile_within_generation() {
+    block_on(async {
+        let engine = engine();
+        let doc = engine.open(fixture("text.pdf"), None).await.unwrap();
+        let mut job = RenderRequest {
+            doc_id: doc.doc_id.clone(),
+            page_index: 0,
+            generation: 4,
+            scale: 2.,
+            tile: None,
+        };
+        let full = engine
+            .render(job.clone(), Priority::Interactive)
+            .await
+            .unwrap();
+        assert_eq!(
+            (full.width, full.height, full.rgba.len()),
+            (1224, 1584, 1224 * 1584 * 4)
+        );
+        let tile = Tile {
+            x: 80,
+            y: 140,
+            width: 160,
+            height: 50,
+        };
+        job.tile = Some(tile);
+        let pixels = engine
+            .render(job.clone(), Priority::Interactive)
+            .await
+            .unwrap();
+        assert_eq!(
+            (pixels.width, pixels.height, pixels.rgba.len()),
+            (160, 50, 160 * 50 * 4)
+        );
+        assert!(
+            pixels
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|p| p[0] > 180 && p[2] < 75 && p[3] == 255)
+        );
+        for (row, bytes) in pixels.rgba.as_chunks::<{ 160 * 4 }>().0.iter().enumerate() {
+            let start = ((row + 140) * 1224 + 80) * 4;
+            assert_eq!(bytes, &full.rgba[start..start + bytes.len()]);
+        }
+        job.generation = 3;
+        assert_eq!(
+            engine
+                .render(job, Priority::Background)
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::Cancelled
+        );
+        engine.close(doc.doc_id).await.unwrap();
+    });
+}
+
+#[test]
+fn high_zoom_allocates_only_the_tile_and_rejects_invalid_requests() {
+    block_on(async {
+        let engine = engine();
+        let doc = engine.open(fixture("mixed.pdf"), None).await.unwrap();
+        let mut job = RenderRequest {
+            doc_id: doc.doc_id.clone(),
+            page_index: 1,
+            generation: 1,
+            scale: 50.,
+            tile: Some(Tile {
+                x: 1000,
+                y: 1500,
+                width: 32,
+                height: 48,
+            }),
+        };
+        let tile = engine
+            .render(job.clone(), Priority::Interactive)
+            .await
+            .unwrap();
+        assert_eq!(tile.rgba.len(), 32 * 48 * 4);
+        job.tile = None;
+        for scale in [50., f64::NAN, 0., -1.] {
+            job.scale = scale;
+            assert_eq!(
+                engine
+                    .render(job.clone(), Priority::Interactive)
+                    .await
+                    .unwrap_err()
+                    .code,
+                ErrorCode::Unsupported
+            );
+        }
+        job.scale = 1.;
+        job.tile = Some(Tile {
+            x: 399,
+            y: 0,
+            width: 2,
+            height: 2,
+        });
+        assert_eq!(
+            engine
+                .render(job.clone(), Priority::Interactive)
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::Unsupported
+        );
+        job.tile = None;
+        job.page_index = 4;
+        assert_eq!(
+            engine
+                .render(job, Priority::Interactive)
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::PageOutOfRange
+        );
+        engine.close(doc.doc_id).await.unwrap();
+    });
+}
