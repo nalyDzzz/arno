@@ -2,9 +2,9 @@
 mod document;
 mod edit;
 pub use edit::{
-    Annotation, AnnotationPatch, EditResult, FieldKind, FormField, FormOption, JobProgress,
-    JobResult, NewAnnotation, OrganizeEdit, OrganizeJob, PageRevision, SaveOptions, SaveResult,
-    SplitMode,
+    Annotation, AnnotationPatch, EditResult, FieldKind, FormField, FormOption, ImageFormat,
+    ImageOrientation, ImageSize, JobProgress, JobResult, NewAnnotation, OrganizeEdit, OrganizeJob,
+    PageRevision, SaveOptions, SaveResult, SplitMode,
 };
 mod lifecycle;
 pub use lifecycle::CloseRequest;

@@ -100,6 +100,8 @@ pdf.textAnnotation("Check the water level.", Rect=(100, 700, 124, 724))
 pdf.save()
 
 pdf = document("scan.pdf")
+Image.new("CMYK", (40, 24), (0, 255, 255, 0)).save(ROOT / "cmyk.jpg")
+
 scan = Image.new("L", (612, 792), 245)
 draw = ImageDraw.Draw(scan)
 for row in range(30):

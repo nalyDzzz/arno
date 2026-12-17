@@ -2,7 +2,9 @@
 //! Jobs own their file handles, snapshots and temporary paths. Only small
 //! requests, page probes and publication need to enter the PDFium queue.
 use super::*;
+mod images;
 use crate::engine::{Request, document, navigation};
+pub use images::{Format as ImageFormat, Orientation as ImageOrientation, Size as ImageSize};
 use pdfium_render::prelude::Pdfium;
 use std::{
     path::{Path, PathBuf},
@@ -20,6 +22,21 @@ use tempfile::TempPath;
     rename_all_fields = "camelCase"
 )]
 pub enum OrganizeJob {
+    ImagesToPdf {
+        paths: Vec<String>,
+        path: String,
+        size: ImageSize,
+        margin: f32,
+        orientation: ImageOrientation,
+    },
+    ExportImages {
+        doc_id: DocId,
+        pages: Option<Vec<usize>>,
+        directory: String,
+        pattern: String,
+        format: ImageFormat,
+        dpi: u16,
+    },
     InsertFile {
         doc_id: DocId,
         path: String,
@@ -239,6 +256,32 @@ impl Engine {
         progress.report(0, 0)?;
         let mut staged = Vec::new();
         match job {
+            OrganizeJob::ImagesToPdf {
+                paths,
+                path,
+                size,
+                margin,
+                orientation,
+            } => {
+                let count = paths.len();
+                let notify = progress.clone();
+                let pdf =
+                    background(move || images::create(paths, size, margin, orientation, &notify))
+                        .await?;
+                staged.push(self.stage_pdf(pdf, path.into(), count).await?);
+            }
+            OrganizeJob::ExportImages {
+                doc_id,
+                pages,
+                directory,
+                pattern,
+                format,
+                dpi,
+            } => {
+                staged = self
+                    .export(doc_id, pages, (directory, pattern), format, dpi, &progress)
+                    .await?;
+            }
             OrganizeJob::InsertFile {
                 doc_id,
                 path,

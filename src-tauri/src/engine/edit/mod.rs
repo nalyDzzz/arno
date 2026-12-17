@@ -11,7 +11,9 @@ pub use forms::{FieldKind, FormField, FormOption};
 mod copy;
 mod jobs;
 pub(super) use jobs::Jobs;
-pub use jobs::{JobProgress, JobResult, OrganizeJob, SplitMode};
+pub use jobs::{
+    ImageFormat, ImageOrientation, ImageSize, JobProgress, JobResult, OrganizeJob, SplitMode,
+};
 mod organize;
 pub use organize::OrganizeEdit;
 mod preview;

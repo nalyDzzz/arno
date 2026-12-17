@@ -475,3 +475,85 @@ fn large_merge_serves_renders_and_split() {
         engine().close(id).await.unwrap();
     })
 }
+
+#[test]
+fn image_import_preserves_alpha_and_dct() {
+    block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let png = dir.path().join("alpha.png");
+        let jpeg = dir.path().join("rgb.jpg");
+        image::RgbaImage::from_pixel(30, 40, image::Rgba([0, 0, 255, 128]))
+            .save(&png)
+            .unwrap();
+        image::RgbImage::from_pixel(30, 40, image::Rgb([255, 0, 0]))
+            .save(&jpeg)
+            .unwrap();
+        let cmyk = fixture("cmyk.jpg");
+        let op = json!({"kind":"imagesToPdf","paths":[png,jpeg,cmyk],"path":dir.path().join("images.pdf"),"size":"fit","margin":5,"orientation":"auto"});
+        cancel_during(op.clone()).await;
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+        let file = job(op).await.unwrap().paths.remove(0);
+        check(&file, "", false);
+        let pdf = lopdf::Document::load(&file).unwrap();
+        let streams: Vec<_> = pdf
+            .objects
+            .values()
+            .filter_map(|o| o.as_stream().ok())
+            .collect();
+        assert!(streams.iter().any(|s| s.dict.has(b"SMask")));
+        for path in [jpeg.as_path(), Path::new(&cmyk)] {
+            let original = fs::read(path).unwrap();
+            assert!(streams.iter().any(|s| {
+                s.content == original
+                    && s.dict
+                        .get(b"Filter")
+                        .and_then(lopdf::Object::as_name)
+                        .unwrap()
+                        == b"DCTDecode"
+            }));
+        }
+        let info = engine().open(file, None).await.unwrap();
+        assert_eq!((info.pages[0].width, info.pages[0].height), (40., 50.));
+        for index in 0..3 {
+            let image = render(&info.doc_id, index).await;
+            let offset = ((image.height / 2 * image.width + image.width / 2) * 4) as usize;
+            let color = &image.rgba[offset..offset + 3];
+            if index == 0 {
+                assert!(
+                    color[2] > 240 && (115..140).contains(&color[0]),
+                    "{color:?}"
+                );
+            } else {
+                assert!(
+                    color[0] > 190 && color[1] < 100 && color[2] < 100,
+                    "{color:?}"
+                );
+            }
+        }
+        engine().close(info.doc_id).await.unwrap();
+    })
+}
+#[test]
+fn image_export_uses_display_size_and_dpi() {
+    block_on(async {
+        let (dir, doc) = open("mixed.pdf").await;
+        let op = json!({"kind":"exportImages","docId":doc.doc_id,"pages":[1,2],"directory":dir.path(),"format":"png","dpi":144,"pattern":"image-{n}"});
+        cancel_during(op.clone()).await;
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        for format in ["png", "jpeg"] {
+            let mut op = op.clone();
+            op["format"] = json!(format);
+            let result = job(op).await.unwrap();
+            assert_eq!(result.paths.len(), 2);
+            assert!(result.paths[0].contains("image-2."));
+            for (i, path) in result.paths.iter().enumerate() {
+                let page = &doc.pages[i + 1];
+                assert_eq!(
+                    image::image_dimensions(path).unwrap(),
+                    (page.width as u32 * 2, page.height as u32 * 2)
+                );
+            }
+        }
+        engine().close(doc.doc_id).await.unwrap();
+    })
+}

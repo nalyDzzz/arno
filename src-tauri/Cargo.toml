@@ -26,6 +26,7 @@ tokio = { version = "1", features = ["sync"] }
 tauri = { version = "2.13.1", features = [] }
 tauri-plugin-dialog = "2.9"
 tauri-plugin-single-instance = "2"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "bmp", "gif", "webp"] }
 
 [target.'cfg(windows)'.dependencies]
 memmap2 = "0.9"

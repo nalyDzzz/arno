@@ -17,7 +17,7 @@ For source builds these files are in `src-tauri/vendor/pdfium/` after `pnpm fetc
 
 ## Other components
 
-- Tauri, its API, CLI and dialog plugin, pdfium-render, png, serde, serde_json and serde_urlencoded (MIT or Apache-2.0)
+- Tauri, its API, CLI and dialog plugin, pdfium-render, image, png, serde, serde_json and serde_urlencoded (MIT or Apache-2.0)
 - React, React DOM, Scheduler, Tokio, Vite, Vitest, ESLint, typescript-eslint and Prettier (MIT)
 - TypeScript (Apache-2.0)
 - Fixture generation only uses ReportLab (BSD), Pillow (MIT-CMU) and pikepdf (MPL-2.0).
@@ -31,6 +31,7 @@ and `pnpm-lock.yaml`. Fixture tools are pinned in `fixtures/requirements.txt`.
 - Tauri and its JS API and dialog plugin. Copyright (c) 2017 - Present Tauri Apps Contributors.
 - Dialog plugin. Copyright 2019-2022, The Tauri Programme in the Commons Conservancy.
 - pdfium-render by Alastair Carey.
+- image by the image-rs developers.
 - png. Copyright (c) 2015 nwin.
 - serde, serde_json and serde_urlencoded. Copyright (c) 2016 Anthony Ramine for serde_urlencoded.
 - Tokio. Copyright (c) Tokio Contributors.
