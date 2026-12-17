@@ -330,3 +330,9 @@ Common to all controls: `--radius-sm`, height `--size-control` (32px) unless not
 | Pages stay white in dark theme; inversion is an opt-in view setting | The document's colors are the document; inverting changes meaning of images and color-coded content. |
 | Find bar floats over the canvas corner | Opening find never moves the text being read. |
 | No status bar | Page and zoom are in the toolbar; the bottom edge belongs to the page. |
+| Keep "Recto ink" as the accent; "follow Windows accent color" may come later as a setting | A fixed accent keeps the find-hit and highlight colors predictable. |
+| Snap Layouts via `tauri-plugin-decorum` (or similar) is acceptable; if no approach is reliable, use the native title bar | Native window behavior matters more than the saved row. |
+| Ctrl+1–9 switch tabs; Ctrl+G is go to page | Browser tab habits are stronger than Acrobat's zoom shortcuts; every PDF reader uses Ctrl+G for go to page. F3 / Shift+F3 and Enter in the find bar cover find next. |
+| v1 dark-page inversion also inverts images | It is opt-in; selective recoloring of text and vector content can come later from the engine. |
+| Print uses the Windows print dialog first | Cheapest path to working printing; a Recto print preview can come later. |
+| Closing the last document leaves the window open on the Start tab | A reader is often kept open between documents; Ctrl+W on Start closes the window. |
