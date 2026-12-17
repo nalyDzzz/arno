@@ -3,7 +3,7 @@
 // view, and the fetcher that turns render calls into ImageBitmaps.
 import { renderPage } from "../lib/api";
 import { BitmapCache } from "./bitmapCache";
-import { GenerationSource, type Fetcher } from "./renderQueue";
+import { GenerationSource, type Fetcher, type ViewName } from "./renderQueue";
 
 /** Page and tile bitmaps of the main views, all tabs together. */
 export const pageCache = new BitmapCache<ImageBitmap>(192 * 1024 * 1024);
@@ -11,20 +11,19 @@ export const pageCache = new BitmapCache<ImageBitmap>(192 * 1024 * 1024);
 export const thumbCache = new BitmapCache<ImageBitmap>(48 * 1024 * 1024);
 
 /**
- * The engine keeps one generation counter per document today. Thumbnails and
- * the main view therefore share it: the main view may advance it, thumbnails
- * never do and simply retry when cancelled. When the engine's `view=thumbs`
- * lands, give thumbnails their own source here and pass the view name in the
- * render request.
+ * The engine keeps one generation counter per document view: the page view
+ * (`main`) and the thumbnail strip (`thumbs`) cancel only their own work.
+ * Counters live here, outside React, for as long as the document is open, so
+ * a remounted viewer or a tab switch continues where the last one stopped.
+ * New counters start at a clock value, so even one recreated by a module
+ * reload starts above what the engine has seen.
  */
-export const SEPARATE_THUMBNAIL_VIEW = false;
-
 const generations = new Map<string, GenerationSource>();
 
-export function generationFor(docId: string, view: "main" | "thumbs") {
-  const key = SEPARATE_THUMBNAIL_VIEW ? `${docId}/${view}` : docId;
+export function generationFor(docId: string, view: ViewName) {
+  const key = `${docId}/${view}`;
   let source = generations.get(key);
-  if (!source) generations.set(key, (source = new GenerationSource()));
+  if (!source) generations.set(key, (source = GenerationSource.seeded()));
   return source;
 }
 
@@ -43,6 +42,7 @@ export const fetchBitmap: Fetcher<ImageBitmap> = (call, signal) =>
       pageIndex: call.pageIndex,
       scale: call.scale,
       generation: call.generation,
+      view: call.view,
       tile: call.tile,
     },
     signal,

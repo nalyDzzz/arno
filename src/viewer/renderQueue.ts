@@ -14,25 +14,50 @@ export interface RenderJob {
   kind: "page" | "preview" | "tile";
 }
 
+export type ViewName = "main" | "thumbs";
+
 export interface RenderCall {
   docId: string;
   pageIndex: number;
   scale: number;
   generation: number;
+  view?: ViewName;
   tile?: Rect;
 }
 
 export type Fetcher<B extends Bitmap> = (call: RenderCall, signal: AbortSignal) => Promise<B>;
 
 /**
+ * Microseconds since the epoch, never decreasing within a page load. A
+ * counter seeded from it after a remount starts above every generation an
+ * earlier counter for the same document view sent, because bumps happen far
+ * less often than once a microsecond.
+ */
+export function generationClock() {
+  return Math.floor((performance.timeOrigin + performance.now()) * 1000);
+}
+
+/**
  * Generation counter the engine compares requests against. A newer
  * generation makes the engine drop every older pending or in-flight render
- * of the same document view.
+ * of the same document view. The engine only accepts a generation at or
+ * above the highest it has seen, so a counter must never restart lower for
+ * a document that is still open (ARCHITECTURE "Rendering transport").
  */
 export class GenerationSource {
-  constructor(public current = 1) {}
+  constructor(
+    public current = 1,
+    private clock?: () => number,
+  ) {}
+
+  /** A counter that starts at the clock, for a view that may have had one before. */
+  static seeded(clock: () => number = generationClock) {
+    return new GenerationSource(Math.max(1, clock()), clock);
+  }
+
   bump() {
-    return ++this.current;
+    this.current = Math.max(this.current + 1, this.clock?.() ?? 0);
+    return this.current;
   }
 }
 
@@ -52,15 +77,16 @@ function isAbort(error: unknown) {
 
 export interface RenderQueueOptions<B extends Bitmap> {
   docId: string;
+  /** Engine view whose generation counter these renders use. */
+  view?: ViewName;
   generations: GenerationSource;
   cache: BitmapCache<B>;
   fetcher: Fetcher<B>;
   /** Requests kept outstanding at once; the engine is one thread, so few. */
   maxInFlight?: number;
   /**
-   * Whether this queue may advance the generation to drop obsolete work.
-   * Thumbnails share the main view's generation until the engine has a
-   * separate thumbnail view, so they must not cancel the main view's renders.
+   * Whether this queue may advance the generation to drop obsolete work. A
+   * queue that shares its view's generation with another owner must not.
    */
   mayCancel?: boolean;
   /** Delay before asking again for a render the engine cancelled. */
@@ -168,6 +194,7 @@ export class RenderQueue<B extends Bitmap> {
       pageIndex: job.pageIndex,
       scale: job.scale,
       generation: generations.current,
+      view: this.options.view,
       tile: job.tile,
     };
     fetcher(call, flight.controller.signal).then(
@@ -188,6 +215,11 @@ export class RenderQueue<B extends Bitmap> {
         this.flights.delete(job.key);
         if (flight.controller.signal.aborted || isAbort(error)) return;
         if (isCancelled(error)) {
+          // Nothing here advanced the generation, so the engine has seen a
+          // newer one (an earlier counter for this view). Catch up with it.
+          if (call.generation === generations.current && this.options.mayCancel !== false) {
+            generations.bump();
+          }
           this.coolDown(job.key);
         } else {
           this.failed.add(job.key);

@@ -163,6 +163,7 @@ async function captureThumbnail(doc: DocumentInfo) {
         pageIndex: 0,
         scale,
         generation: generationFor(doc.docId, "thumbs").current,
+        view: "thumbs",
       });
       const canvas = document.createElement("canvas");
       canvas.width = bitmap.width;

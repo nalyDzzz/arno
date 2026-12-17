@@ -17,7 +17,7 @@ function doc(path: string, docId = "1"): DocumentInfo {
     fileName: path.split("\\").pop()!,
     fileSize: 1,
     pageCount: 1,
-    pages: [{ width: 612, height: 792, rotation: 0 }],
+    pages: [{ width: 612, height: 792, broken: false }],
     metadata: {},
     isEncrypted: false,
     hasForm: false,

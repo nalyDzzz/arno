@@ -117,6 +117,46 @@ describe("render queue", () => {
     expect(pending[1]!.call.pageIndex).toBe(1);
   });
 
+  test("a cancel the queue did not cause catches the generation up with the engine", async () => {
+    const { pending, queue, timers, generations } = setup();
+    queue.update([job(1)]);
+    // The engine already saw a newer generation for this view (an earlier
+    // counter before a remount): the render comes back cancelled although
+    // nothing here advanced the generation.
+    pending[0]!.reject({ code: "cancelled", message: "View request superseded" });
+    await flush();
+    expect(generations.current).toBe(2);
+    timers.shift()!();
+    expect(pending[1]!.call).toMatchObject({ pageIndex: 1, generation: 2 });
+  });
+
+  test("a cancel caused by the queue's own bump does not bump again", async () => {
+    const { pending, queue, generations } = setup();
+    queue.update([job(1), job(2)]);
+    queue.update([job(2)]);
+    expect(generations.current).toBe(2);
+    // The aborted generation-1 request for page 2 settles late as cancelled.
+    pending[1]!.reject({ code: "cancelled", message: "View request superseded" });
+    await flush();
+    expect(generations.current).toBe(2);
+  });
+
+  test("renders carry the queue's engine view", () => {
+    const pending: RenderCall[] = [];
+    const queue = new RenderQueue<FakeBitmap>({
+      docId: "7",
+      view: "thumbs",
+      generations: new GenerationSource(),
+      cache: new BitmapCache<FakeBitmap>(1e9),
+      fetcher: (call) => {
+        pending.push(call);
+        return new Promise(() => {});
+      },
+    });
+    queue.update([job(1)]);
+    expect(pending[0]).toMatchObject({ view: "thumbs", generation: 1 });
+  });
+
   test("other errors are reported once and not retried", async () => {
     const { pending, queue, timers, errors } = setup();
     queue.update([job(1)]);

@@ -4,7 +4,6 @@
 // finished render never causes a React update.
 import type { CacheEntry } from "./bitmapCache";
 import {
-  SEPARATE_THUMBNAIL_VIEW,
   fetchBitmap,
   generationFor,
   mainPrefix,
@@ -88,6 +87,7 @@ export class ViewRenderer {
     this.thumbs = thumbPrefix(docId);
     this.queue = new RenderQueue({
       docId,
+      view: "main",
       generations: generationFor(docId, "main"),
       cache: pageCache,
       fetcher: fetchBitmap,
@@ -222,11 +222,11 @@ export class ThumbRenderer {
     this.main = mainPrefix(docId);
     this.queue = new RenderQueue({
       docId,
+      view: "thumbs",
       generations: generationFor(docId, "thumbs"),
       cache: thumbCache,
       fetcher: fetchBitmap,
       maxInFlight: 2,
-      mayCancel: SEPARATE_THUMBNAIL_VIEW,
       retryDelay: 150,
       onReady: (job) => this.paint(job.pageIndex),
     });
