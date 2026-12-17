@@ -59,6 +59,12 @@
   user-select: text;
 }
 
+/* An error says what to do about it and stays until dismissed: it may need
+   more room than a confirmation (DESIGN.md decisions log). */
+.error .text {
+  -webkit-line-clamp: 4;
+}
+
 .action {
   flex: none;
   height: var(--size-control-small);

@@ -11,6 +11,7 @@ import type { Annotation, AnnotationPatch, DocumentInfo } from "../lib/api/types
 import { pageEdits } from "../document/pageEdits";
 import { undoText, useEdits } from "../stores/edits";
 import { runCommand } from "../app/commands";
+import { showToast } from "../stores/toasts";
 import { usePageData } from "../viewer/documentData";
 import { signatureName, useSignatures } from "../signature/library";
 import { changeAnnotation } from "./actions";
@@ -196,6 +197,13 @@ export function AnnotateToolbar({ tabId, doc }: { tabId: string; doc: DocumentIn
       : null;
   const editable =
     !disabled && (!selection || (!selection.readOnly && !locked[`${doc.docId}|${selection.id}`]));
+  // Why the selection's style can't change, for the options' tooltips and clicks.
+  const lockReason =
+    !disabled && selection && !editable
+      ? selection.readOnly
+        ? "This annotation is locked in the file, so Recto can't change its style."
+        : "This annotation was made in another app, so Recto can't restyle it."
+      : undefined;
   const current: Partial<ToolStyle> | null = selection
     ? { color: selection.color, opacity: selection.opacity, strokeWidth: selection.strokeWidth, fontSize: selection.fontSize }
     : optionsTool
@@ -255,6 +263,7 @@ export function AnnotateToolbar({ tabId, doc }: { tabId: string; doc: DocumentIn
             tool={optionsTool}
             style={current}
             disabled={!editable}
+            lockReason={lockReason}
             onChange={applyStyle}
             forSelection={Boolean(selection)}
           />
@@ -279,16 +288,24 @@ export function AnnotateToolbar({ tabId, doc }: { tabId: string; doc: DocumentIn
   );
 }
 
+/** Says why a locked option can't change, instead of doing nothing. */
+function explainLock(reason: string | undefined) {
+  if (reason) showToast({ kind: "info", key: "style-locked", text: reason });
+}
+
 function ToolOptions({
   tool,
   style,
   disabled,
+  lockReason,
   onChange,
   forSelection,
 }: {
   tool: StyledTool;
   style: Partial<ToolStyle>;
   disabled: boolean;
+  /** Set when the selected annotation's style is locked. */
+  lockReason?: string;
   onChange: (patch: Partial<ToolStyle>) => void;
   forSelection: boolean;
 }) {
@@ -352,7 +369,11 @@ function ToolOptions({
     <div className={styles.options} role="group" aria-label={`${what} options`}>
       {info.options.includes("color") && color && (
         <>
-          <div className={styles.wideSwatches}>
+          <div
+            className={styles.wideSwatches}
+            data-tip={lockReason}
+            onClickCapture={() => disabled && explainLock(lockReason)}
+          >
             <Swatches label={`${what} color`} palette={info.palette} value={color} disabled={disabled} small onChange={(c) => onChange({ color: c })} />
           </div>
           <button
@@ -360,10 +381,11 @@ function ToolOptions({
             type="button"
             className={styles.colorButton}
             aria-label={`${what} color: ${colorName(color)}`}
-            data-tip={`Color: ${colorName(color)}`}
+            aria-description={lockReason}
+            data-tip={lockReason ?? `Color: ${colorName(color)}`}
             aria-haspopup="menu"
             aria-disabled={disabled || undefined}
-            onClick={(event) => !disabled && colorMenu.toggle(event.currentTarget)}
+            onClick={(event) => (disabled ? explainLock(lockReason) : colorMenu.toggle(event.currentTarget))}
           >
             <i style={{ background: colorCss(color) }} />
           </button>
@@ -385,7 +407,14 @@ function ToolOptions({
         </>
       )}
       {styleItems.length > 0 && (
-        <OptionButton label={`${what} style`} value={styleValue} disabled={disabled} menu={styleMenu} items={styleItems} />
+        <OptionButton
+          label={`${what} style`}
+          value={styleValue}
+          disabled={disabled}
+          lockReason={lockReason}
+          menu={styleMenu}
+          items={styleItems}
+        />
       )}
     </div>
   );
@@ -395,12 +424,14 @@ function OptionButton({
   label,
   value,
   disabled,
+  lockReason,
   menu,
   items,
 }: {
   label: string;
   value: string;
   disabled: boolean;
+  lockReason?: string;
   menu: ReturnType<typeof useMenu>;
   items: MenuEntry[];
 }) {
@@ -410,11 +441,12 @@ function OptionButton({
         type="button"
         className={styles.optionButton}
         aria-label={`${label}: ${value}`}
-        data-tip={label}
+        aria-description={lockReason}
+        data-tip={lockReason ?? label}
         aria-haspopup="menu"
         aria-expanded={Boolean(menu.anchor)}
         aria-disabled={disabled || undefined}
-        onClick={(event) => !disabled && menu.toggle(event.currentTarget)}
+        onClick={(event) => (disabled ? explainLock(lockReason) : menu.toggle(event.currentTarget))}
       >
         <span>{value}</span>
         <ChevronDown size={14} strokeWidth={1.5} absoluteStrokeWidth aria-hidden="true" />
