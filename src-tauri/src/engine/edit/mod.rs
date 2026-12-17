@@ -1,0 +1,371 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! A staged set of replacements for indirect objects is one user action.
+//! The inverse stores just the previous objects, including foreign keys and APs.
+mod annotations;
+mod appearance;
+mod flatten;
+mod save;
+pub use annotations::{Annotation, AnnotationPatch, NewAnnotation};
+pub use save::{SaveOptions, SaveResult};
+
+use super::{
+    DocId, Engine,
+    document::{Document, locked},
+    geometry::{Display, Point, Quad, Rect},
+};
+use crate::error::{AppError, ErrorCode};
+use lopdf::{Dictionary, IncrementalDocument, Object, ObjectId, Stream, dictionary, text_string};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::File,
+    io::Read,
+};
+
+type Result<T> = std::result::Result<T, AppError>;
+fn invalid(message: impl Into<String>) -> AppError {
+    AppError::new(ErrorCode::InvalidEdit, message)
+}
+fn unsupported(message: impl Into<String>) -> AppError {
+    AppError::new(ErrorCode::Unsupported, message)
+}
+fn object_id(id: ObjectId) -> String {
+    format!("{}.{}", id.0, id.1)
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageRevision {
+    pub page_index: u32,
+    pub revision: u64,
+}
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditResult {
+    pub changed_pages: Vec<PageRevision>,
+    pub dirty: bool,
+    pub can_undo: bool,
+    pub can_redo: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub undo_label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub redo_label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub annotation_id: Option<String>,
+}
+
+struct Change {
+    label: String,
+    pages: BTreeSet<u32>,
+    objects: BTreeMap<ObjectId, Option<Object>>,
+    max_id: u32,
+    state: u64,
+}
+
+impl Change {
+    fn set(&mut self, id: ObjectId, value: impl Into<Object>) {
+        self.objects.insert(id, Some(value.into()));
+    }
+    fn add(&mut self, value: impl Into<Object>) -> ObjectId {
+        self.max_id += 1;
+        let id = (self.max_id, 0);
+        self.set(id, value);
+        id
+    }
+    fn dict(&self, editor: &Editor, id: ObjectId) -> Result<Dictionary> {
+        self.objects
+            .get(&id)
+            .and_then(Option::as_ref)
+            .or_else(|| editor.object(id))
+            .and_then(|o| o.as_dict().ok())
+            .cloned()
+            .ok_or_else(|| invalid("Missing PDF dictionary"))
+    }
+    fn swap(&mut self, editor: &mut Editor) {
+        let inc = &mut editor.file;
+        for (&id, obj) in &mut self.objects {
+            let old = match obj.take() {
+                None => inc.new_document.objects.remove(&id),
+                Some(value) => inc.new_document.objects.insert(id, value),
+            };
+            *obj = old.or_else(|| inc.get_prev_documents().objects.get(&id).cloned());
+        }
+        std::mem::swap(&mut editor.state, &mut self.state);
+    }
+}
+
+pub(super) struct Editor {
+    file: IncrementalDocument,
+    pages: Vec<ObjectId>,
+    lock: Option<File>,
+    file_backed: bool,
+    undo: Vec<Change>,
+    redo: Vec<Change>,
+    revisions: BTreeMap<u32, u64>,
+    state: u64,
+    saved: u64,
+    next: u64,
+}
+
+impl Editor {
+    fn parse(
+        bytes: Vec<u8>,
+        password: Option<&str>,
+        count: usize,
+    ) -> Result<(IncrementalDocument, Vec<ObjectId>)> {
+        let pdf = lopdf::Document::load_mem_with_options(
+            &bytes,
+            lopdf::LoadOptions::with_password(password.unwrap_or_default()),
+        )
+        .map_err(|e| unsupported(format!("Cannot edit this PDF: {e}")))?;
+        let pages: Vec<_> = pdf.page_iter().take(count + 1).collect();
+        if pages.len() != count || pdf.is_encrypted() || pdf.max_id > i32::MAX as u32 {
+            return Err(unsupported("Cannot safely identify PDF objects"));
+        }
+        Ok((IncrementalDocument::create_from(bytes, pdf), pages))
+    }
+
+    fn new(doc: &Document) -> Result<Self> {
+        let mut lock = locked(&doc.path)?;
+        let mut bytes = Vec::new();
+        lock.read_to_end(&mut bytes)?;
+        let (file, pages) = Self::parse(
+            bytes,
+            doc.password.as_deref(),
+            doc.pdf.pages().len() as usize,
+        )?;
+        Ok(Self {
+            file,
+            pages,
+            lock: Some(lock),
+            file_backed: true,
+            undo: vec![],
+            redo: vec![],
+            revisions: BTreeMap::new(),
+            state: 0,
+            saved: 0,
+            next: 0,
+        })
+    }
+
+    fn change(&self, label: impl Into<String>) -> Change {
+        Change {
+            label: label.into(),
+            pages: BTreeSet::new(),
+            objects: BTreeMap::new(),
+            max_id: self.file.new_document.max_id,
+            state: self.next + 1,
+        }
+    }
+
+    fn object(&self, id: ObjectId) -> Option<&Object> {
+        self.file
+            .new_document
+            .objects
+            .get(&id)
+            .or_else(|| self.file.get_prev_documents().objects.get(&id))
+    }
+    fn resolve<'a>(&'a self, obj: &'a Object) -> Option<&'a Object> {
+        let mut current = obj;
+        for _ in 0..32 {
+            match current {
+                Object::Reference(id) => current = self.object(*id)?,
+                _ => return Some(current),
+            }
+        }
+        None
+    }
+    fn get<'a>(&'a self, d: &'a Dictionary, key: &[u8]) -> Option<&'a Object> {
+        self.resolve(d.get(key).ok()?)
+    }
+    fn dict(&self, id: ObjectId) -> Result<&Dictionary> {
+        self.object(id)
+            .and_then(|o| o.as_dict().ok())
+            .ok_or_else(|| invalid("Missing PDF dictionary"))
+    }
+    fn annots(&self, page: u32) -> Result<&[Object]> {
+        let dict = self.dict(self.pages[page as usize])?;
+        if !dict.has(b"Annots") {
+            return Ok(&[]);
+        }
+        self.get(dict, b"Annots")
+            .and_then(|o| o.as_array().ok())
+            .map(Vec::as_slice)
+            .ok_or_else(|| invalid("Invalid annotation array"))
+    }
+
+    fn status(&self, pages: impl IntoIterator<Item = u32>) -> EditResult {
+        EditResult {
+            changed_pages: pages
+                .into_iter()
+                .map(|page_index| PageRevision {
+                    page_index,
+                    revision: self.revisions[&page_index],
+                })
+                .collect(),
+            dirty: self.state != self.saved,
+            can_undo: !self.undo.is_empty(),
+            can_redo: !self.redo.is_empty(),
+            undo_label: self.undo.last().map(|c| c.label.clone()),
+            redo_label: self.redo.last().map(|c| c.label.clone()),
+            annotation_id: None,
+        }
+    }
+}
+
+impl Document {
+    fn editor(&mut self) -> Result<&Editor> {
+        if self.editor.is_none() {
+            self.editor = Some(Editor::new(self)?);
+        }
+        Ok(self.editor.as_ref().unwrap())
+    }
+    pub(super) fn dirty(&self) -> bool {
+        self.editor.as_ref().is_some_and(|e| e.saved != e.state)
+    }
+    fn geometry(&self, page: u32) -> Result<Display> {
+        Ok(*self.display(page, &self.page(page)?)?)
+    }
+
+    fn commit(&mut self, change: Change) -> Result<EditResult> {
+        self.apply(change, Step::Edit)
+    }
+    fn history(&mut self, step: Step) -> Result<EditResult> {
+        let change = self
+            .editor
+            .as_mut()
+            .and_then(|editor| match step {
+                Step::Undo => editor.undo.pop(),
+                Step::Redo => editor.redo.pop(),
+                Step::Edit => None,
+            })
+            .ok_or_else(|| invalid("No history in this direction"))?;
+        self.apply(change, step)
+    }
+    fn apply(&mut self, mut change: Change, step: Step) -> Result<EditResult> {
+        let editor = self.editor.as_mut().unwrap();
+        if change.pages.is_empty() {
+            return Ok(editor.status([]));
+        }
+        let last_id = editor.file.new_document.max_id;
+        editor.file.new_document.max_id = last_id.max(change.max_id);
+        change.swap(editor);
+        // Publish the whole action or restore the previous objects and history.
+        let preview = editor
+            .bytes(true)
+            .and_then(|bytes| {
+                self.pdfium
+                    .load_pdf_from_byte_vec(bytes, self.password.as_deref())
+                    .map_err(AppError::internal)
+            })
+            .and_then(|pdf| {
+                if pdf.pages().len() as usize != editor.pages.len()
+                    || change
+                        .pages
+                        .iter()
+                        .any(|&p| pdf.pages().get(p as i32).is_err())
+                {
+                    return Err(invalid("Could not reopen edited pages"));
+                }
+                Ok(pdf)
+            });
+        match preview {
+            Ok(pdf) => {
+                self.pdf = pdf;
+                editor.file_backed = false;
+            }
+            Err(error) => {
+                change.swap(editor);
+                editor.file.new_document.max_id = last_id;
+                match step {
+                    Step::Undo => editor.undo.push(change),
+                    Step::Redo => editor.redo.push(change),
+                    Step::Edit => {}
+                }
+                return Err(error);
+            }
+        }
+        for &p in &change.pages {
+            *editor.revisions.entry(p).or_default() += 1;
+        }
+        let pages = change.pages.clone();
+        match step {
+            Step::Edit => {
+                editor.next += 1;
+                editor.redo.clear();
+                editor.undo.push(change);
+            }
+            Step::Undo => editor.redo.push(change),
+            Step::Redo => editor.undo.push(change),
+        }
+        Ok(editor.status(pages))
+    }
+}
+
+enum Step {
+    Edit,
+    Undo,
+    Redo,
+}
+impl Engine {
+    pub async fn get_edit_state(&self, id: DocId) -> Result<EditResult> {
+        self.document(id, |doc| {
+            Ok(doc
+                .editor
+                .as_ref()
+                .map(|e| e.status(e.revisions.keys().copied()))
+                .unwrap_or_default())
+        })
+        .await
+    }
+    pub async fn undo(&self, id: DocId) -> Result<EditResult> {
+        self.document(id, |doc| doc.history(Step::Undo)).await
+    }
+    pub async fn redo(&self, id: DocId) -> Result<EditResult> {
+        self.document(id, |doc| doc.history(Step::Redo)).await
+    }
+}
+
+fn string_value(obj: &Object) -> String {
+    match obj {
+        Object::Name(v) => String::from_utf8_lossy(v).into_owned(),
+        _ => lopdf::decode_text_string(obj).unwrap_or_default(),
+    }
+}
+fn numbers(obj: Option<&Object>) -> Vec<f32> {
+    obj.and_then(|o| o.as_array().ok())
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_float().ok())
+        .collect()
+}
+fn valid_rect(r: Rect) -> bool {
+    r.x.abs() <= 1e6
+        && r.y.abs() <= 1e6
+        && (0.001..=1e6).contains(&r.width)
+        && (0.001..=1e6).contains(&r.height)
+}
+fn display_rect(display: Display, obj: Option<&Object>) -> Rect {
+    let [x, y, u, v] = numbers(obj).try_into().unwrap_or([0.; 4]);
+    let a = display.point(x, y);
+    let b = display.point(u, v);
+    Rect {
+        x: a.x.min(b.x),
+        y: a.y.min(b.y),
+        width: (a.x - b.x).abs(),
+        height: (a.y - b.y).abs(),
+    }
+}
+fn user_box(display: Display, r: Rect) -> [f32; 4] {
+    let a = display.user(Point { x: r.x, y: r.y });
+    let b = display.user(Point {
+        x: r.x + r.width,
+        y: r.y + r.height,
+    });
+    [
+        a.x.min(b.x),
+        a.y.min(b.y),
+        (a.x - b.x).abs(),
+        (a.y - b.y).abs(),
+    ]
+}

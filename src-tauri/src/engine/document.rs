@@ -8,6 +8,7 @@ use std::{cell::OnceCell, fs::File, path::Path};
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocumentInfo {
+    pub dirty: bool,
     pub doc_id: DocId,
     pub path: String,
     pub file_name: String,
@@ -89,6 +90,10 @@ fn open_error(error: PdfiumError, supplied: bool) -> AppError {
 }
 
 pub(super) struct Document {
+    pub pdfium: &'static Pdfium,
+    pub path: String,
+    pub password: Option<String>,
+    pub editor: Option<super::edit::Editor>,
     pub pdf: PdfDocument<'static>,
     pages: Vec<PageState>,
 }
@@ -154,6 +159,17 @@ fn page_label(doc: &PdfDocument<'_>, index: i32) -> Option<String> {
     (actual == bytes).then(|| String::from_utf16_lossy(&label[..label.len() - 1]))
 }
 
+pub(super) fn locked(path: &str) -> std::io::Result<File> {
+    let mut options = File::options();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.share_mode(1);
+    }
+    options.open(path)
+}
+
 pub(super) fn open(
     pdfium: &'static Pdfium,
     doc_id: DocId,
@@ -161,14 +177,7 @@ pub(super) fn open(
     password: Option<&str>,
 ) -> Result<(Document, DocumentInfo), AppError> {
     use PdfDocumentMetadataTagType as Tag;
-    let mut options = File::options();
-    options.read(true);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        options.share_mode(1); // FILE_SHARE_READ only, for the native reader's lifetime.
-    }
-    let file = options.open(&path)?;
+    let file = locked(&path)?;
     let file_size = file.metadata()?.len();
     if password.is_some_and(|value| value.contains('\0')) {
         return Err(AppError::new(
@@ -205,6 +214,7 @@ pub(super) fn open(
             .map(|value| value.value().to_owned())
     };
     let info = DocumentInfo {
+        dirty: false,
         doc_id,
         file_name: Path::new(&path)
             .file_name()
@@ -242,5 +252,15 @@ pub(super) fn open(
             geometry: OnceCell::new(),
         })
         .collect();
-    Ok((Document { pdf: doc, pages }, info))
+    Ok((
+        Document {
+            pdfium,
+            path: info.path.clone(),
+            password: password.map(str::to_owned),
+            editor: None,
+            pdf: doc,
+            pages,
+        },
+        info,
+    ))
 }

@@ -145,6 +145,7 @@ mod tests {
         }
         sender
             .send(Request::Close {
+                force: false,
                 doc_id: "1".into(),
                 reply: oneshot::channel().0,
             })

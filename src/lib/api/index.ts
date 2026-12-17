@@ -8,6 +8,12 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { errorCodes } from "./types";
 import type {
   AppError,
+  Annotation,
+  AnnotationPatch,
+  NewAnnotation,
+  EditResult,
+  SaveResult,
+  SaveOptions,
   DocId,
   DocumentInfo,
   OutlineItem,
@@ -63,8 +69,8 @@ export function openDocument(path: string, password?: string) {
   return invoke<DocumentInfo>("openDocument", { path, password });
 }
 
-export function closeDocument(docId: DocId) {
-  return invoke<void>("closeDocument", { docId });
+export function closeDocument(docId: DocId, force = false) {
+  return invoke<void>("closeDocument", { docId, force });
 }
 
 export function renderUrl({
@@ -180,4 +186,66 @@ export function getSelection(
   to: Point,
 ) {
   return invoke<Selection>("getSelection", { docId, pageIndex, from, to });
+}
+
+export function getEditState(docId: DocId) {
+  return invoke<EditResult>("getEditState", { docId });
+}
+
+export function undo(docId: DocId) {
+  return invoke<EditResult>("undo", { docId });
+}
+
+export function redo(docId: DocId) {
+  return invoke<EditResult>("redo", { docId });
+}
+
+export function saveDocument(docId: DocId) {
+  return invoke<SaveResult>("saveDocument", { docId });
+}
+
+export function saveDocumentAs(
+  docId: DocId,
+  path: string,
+  options?: SaveOptions,
+) {
+  return invoke<SaveResult>("saveDocumentAs", { docId, path, options });
+}
+
+export function listAnnotations(docId: DocId, pageIndex: number) {
+  return invoke<Annotation[]>("listAnnotations", { docId, pageIndex });
+}
+
+export function createAnnotation(
+  docId: DocId,
+  pageIndex: number,
+  annotation: NewAnnotation,
+) {
+  return invoke<EditResult>("createAnnotation", {
+    docId,
+    pageIndex,
+    annotation,
+  });
+}
+
+export function updateAnnotation(
+  docId: DocId,
+  pageIndex: number,
+  id: string,
+  patch: AnnotationPatch,
+) {
+  return invoke<EditResult>("updateAnnotation", {
+    docId,
+    pageIndex,
+    id,
+    patch,
+  });
+}
+
+export function deleteAnnotation(docId: DocId, pageIndex: number, id: string) {
+  return invoke<EditResult>("deleteAnnotation", { docId, pageIndex, id });
+}
+
+export function flattenAnnotation(docId: DocId, pageIndex: number, id: string) {
+  return invoke<EditResult>("flattenAnnotation", { docId, pageIndex, id });
 }

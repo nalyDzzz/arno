@@ -18,10 +18,15 @@ pub async fn open_document(
 }
 
 #[tauri::command(rename = "closeDocument")]
-pub async fn close_document(engine: State<'_, Engine>, doc_id: DocId) -> Result<(), AppError> {
-    engine.close(doc_id).await
+pub async fn close_document(
+    engine: State<'_, Engine>,
+    doc_id: DocId,
+    force: Option<bool>,
+) -> Result<(), AppError> {
+    engine.close_document(doc_id, force.unwrap_or(false)).await
 }
 
+pub mod edit;
 pub mod launch;
 pub mod render;
 

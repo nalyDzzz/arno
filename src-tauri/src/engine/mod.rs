@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 mod document;
+mod edit;
+pub use edit::{
+    Annotation, AnnotationPatch, EditResult, NewAnnotation, PageRevision, SaveOptions, SaveResult,
+};
 mod geometry;
 mod navigation;
 mod render;
@@ -76,6 +80,7 @@ enum Request {
         reply: Reply<DocumentInfo>,
     },
     Close {
+        force: bool,
         doc_id: DocId,
         reply: Reply<()>,
     },
@@ -263,7 +268,16 @@ impl Engine {
     }
 
     pub async fn close(&self, doc_id: DocId) -> Result<(), AppError> {
-        self.request(|reply| Request::Close { doc_id, reply }).await
+        self.close_document(doc_id, false).await
+    }
+
+    pub async fn close_document(&self, doc_id: DocId, force: bool) -> Result<(), AppError> {
+        self.request(|reply| Request::Close {
+            doc_id,
+            force,
+            reply,
+        })
+        .await
     }
 }
 
@@ -365,8 +379,20 @@ impl Worker<'_> {
                     let _ = self.guarded(Some(&id), |worker| worker.close(&id));
                 }
             }
-            Request::Close { doc_id, reply } => {
-                let _ = reply.send(self.guarded(Some(&doc_id), |worker| worker.close(&doc_id)));
+            Request::Close {
+                doc_id,
+                force,
+                reply,
+            } => {
+                let _ = reply.send(self.guarded(Some(&doc_id), |worker| {
+                    if !force && worker.documents.get(&doc_id).is_some_and(|doc| doc.dirty()) {
+                        return Err(AppError::new(
+                            crate::error::ErrorCode::UnsavedChanges,
+                            "Save or discard changes before closing",
+                        ));
+                    }
+                    worker.close(&doc_id)
+                }));
             }
             Request::CloseAll => {
                 for id in self.documents.keys().cloned().collect::<Vec<_>>() {

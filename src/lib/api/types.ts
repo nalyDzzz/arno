@@ -6,6 +6,12 @@ export const errorCodes = [
   "fileNotFound",
   "invalidPdf",
   "unsupported",
+  "unsupportedAnnotation",
+  "unsupportedXfa",
+  "readOnlyFile",
+  "saveFailed",
+  "unsavedChanges",
+  "invalidEdit",
   "io",
   "docNotFound",
   "pageOutOfRange",
@@ -26,6 +32,7 @@ export interface PageInfo {
   label?: string;
 }
 export interface DocumentInfo {
+  dirty: boolean;
   docId: DocId;
   path: string;
   fileName: string;
@@ -126,4 +133,72 @@ export type Quad = [Point, Point, Point, Point];
 export interface Selection {
   text: string;
   quads: Quad[];
+}
+
+export interface PageRevision {
+  pageIndex: number;
+  revision: number;
+}
+export interface EditResult {
+  changedPages: PageRevision[];
+  dirty: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
+  undoLabel?: string;
+  redoLabel?: string;
+  annotationId?: string;
+}
+export interface SaveOptions {
+  incremental: boolean;
+}
+export interface SaveResult extends EditResult {
+  path: string;
+  fileName: string;
+  fileSize: number;
+}
+
+export type AnnotationSubtype =
+  | "Highlight"
+  | "Underline"
+  | "StrikeOut"
+  | "Squiggly"
+  | "Text"
+  | "Ink"
+  | "Square"
+  | "Circle"
+  | "Line"
+  | "FreeText"
+  | "Stamp";
+export type Color = [number, number, number];
+export interface AnnotationPatch {
+  rect?: Rect;
+  color?: Color;
+  opacity?: number;
+  strokeWidth?: number;
+  contents?: string;
+  author?: string;
+  fontSize?: number;
+  quads?: Quad[];
+  inkPaths?: Point[][];
+  line?: [Point, Point];
+  lineEndings?: [string, string];
+  icon?: string;
+  inReplyTo?: string;
+  /** Input only. Use Array.from(bytes) for a Uint8Array. */
+  imagePng?: number[];
+}
+export interface NewAnnotation extends AnnotationPatch {
+  subtype: AnnotationSubtype;
+  rect: Rect;
+}
+export interface Annotation extends AnnotationPatch {
+  id: string;
+  subtype: string;
+  readOnly: boolean;
+  rect: Rect;
+  color: Color;
+  opacity: number;
+  contents: string;
+  author: string;
+  modified: string;
 }

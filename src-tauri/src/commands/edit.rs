@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+use recto::{engine::*, error::AppError};
+use tauri::State;
+
+#[tauri::command(rename = "getEditState")]
+pub async fn get_edit_state(
+    engine: State<'_, Engine>,
+    doc_id: DocId,
+) -> Result<EditResult, AppError> {
+    engine.get_edit_state(doc_id).await
+}
+
+#[tauri::command(rename = "undo")]
+pub async fn undo(engine: State<'_, Engine>, doc_id: DocId) -> Result<EditResult, AppError> {
+    engine.undo(doc_id).await
+}
+
+#[tauri::command(rename = "redo")]
+pub async fn redo(engine: State<'_, Engine>, doc_id: DocId) -> Result<EditResult, AppError> {
+    engine.redo(doc_id).await
+}
+
+#[tauri::command(rename = "saveDocument")]
+pub async fn save_document(
+    engine: State<'_, Engine>,
+    doc_id: DocId,
+) -> Result<SaveResult, AppError> {
+    engine.save_document(doc_id).await
+}
+
+#[tauri::command(rename = "saveDocumentAs")]
+pub async fn save_document_as(
+    engine: State<'_, Engine>,
+    doc_id: DocId,
+    path: String,
+    options: Option<SaveOptions>,
+) -> Result<SaveResult, AppError> {
+    engine
+        .save_document_as(doc_id, path, options.unwrap_or_default())
+        .await
+}
+
+#[tauri::command(rename = "listAnnotations")]
+pub async fn list_annotations(
+    engine: State<'_, Engine>,
+    doc_id: DocId,
+    page_index: u32,
+) -> Result<Vec<Annotation>, AppError> {
+    engine.list_annotations(doc_id, page_index).await
+}
+
+#[tauri::command(rename = "createAnnotation")]
+pub async fn create_annotation(
+    engine: State<'_, Engine>,
+    doc_id: DocId,
+    page_index: u32,
+    annotation: NewAnnotation,
+) -> Result<EditResult, AppError> {
+    engine
+        .create_annotation(doc_id, page_index, annotation)
+        .await
+}
+
+#[tauri::command(rename = "updateAnnotation")]
+pub async fn update_annotation(
+    engine: State<'_, Engine>,
+    doc_id: DocId,
+    page_index: u32,
+    id: String,
+    patch: AnnotationPatch,
+) -> Result<EditResult, AppError> {
+    engine
+        .update_annotation(doc_id, page_index, id, patch)
+        .await
+}
+
+#[tauri::command(rename = "deleteAnnotation")]
+pub async fn delete_annotation(
+    engine: State<'_, Engine>,
+    doc_id: DocId,
+    page_index: u32,
+    id: String,
+) -> Result<EditResult, AppError> {
+    engine.delete_annotation(doc_id, page_index, id).await
+}
+
+#[tauri::command(rename = "flattenAnnotation")]
+pub async fn flatten_annotation(
+    engine: State<'_, Engine>,
+    doc_id: DocId,
+    page_index: u32,
+    id: String,
+) -> Result<EditResult, AppError> {
+    engine.flatten_annotation(doc_id, page_index, id).await
+}
