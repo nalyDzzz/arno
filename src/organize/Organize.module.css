@@ -1,0 +1,207 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Organize grid (DESIGN.md 2.12, 6: thumbnail item, 5: motion). */
+.grid {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--color-surface);
+  scrollbar-width: thin;
+  user-select: none;
+  animation: fade var(--duration-slower) linear;
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+
+.grid:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+}
+
+.spacer {
+  position: relative;
+}
+
+.row {
+  position: absolute;
+  right: 0;
+  left: 0;
+}
+
+.tile {
+  position: absolute;
+  top: 0;
+  border-radius: var(--radius-md);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-caption);
+  cursor: default;
+  contain: layout style;
+  transition: background var(--duration-fast) linear;
+}
+
+.tile:hover {
+  background: var(--color-fill-hover);
+}
+
+.tile:active {
+  background: var(--color-fill-pressed);
+}
+
+.tile:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
+  box-shadow: 0 0 0 1px var(--color-focus-inner);
+}
+
+.selected,
+.selected:hover {
+  background: var(--color-accent-subtle);
+}
+
+.dragging {
+  opacity: 0.4;
+}
+
+.box {
+  position: absolute;
+  overflow: hidden;
+  background: var(--color-page);
+  box-shadow: var(--shadow-page);
+}
+
+.selected .box {
+  overflow: visible;
+  outline: 2px solid var(--color-accent);
+  outline-offset: 4px;
+}
+
+.canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+}
+
+:global(.dark-pages) .canvas {
+  filter: var(--page-invert-filter);
+}
+
+.broken {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color-scheme: light;
+  color: var(--color-text-secondary);
+}
+
+.caption {
+  position: absolute;
+  right: var(--space-2);
+  left: var(--space-2);
+  overflow: hidden;
+  text-align: center;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.selected .caption {
+  color: var(--color-accent-text);
+  font-weight: var(--font-weight-semibold);
+}
+
+.badge {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-full);
+  background: var(--color-accent);
+  color: var(--color-text-on-accent);
+  box-shadow: 0 0 0 2px var(--color-surface);
+  pointer-events: none;
+}
+
+.pill {
+  position: absolute;
+  left: 50%;
+  display: none;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--color-border-overlay);
+  border-radius: var(--radius-md);
+  background: var(--color-overlay);
+  box-shadow: var(--shadow-tooltip);
+  transform: translateX(-50%);
+}
+
+.tile:hover .pill {
+  display: flex;
+}
+
+/* While a drag runs, nothing else hovers. */
+.grid:has(.dragging) .tile:not(.dragging):hover {
+  background: transparent;
+}
+
+.grid:has(.dragging) .pill {
+  display: none;
+}
+
+.insertBar {
+  position: absolute;
+  width: 2px;
+  border-radius: var(--radius-full);
+  background: var(--color-accent);
+  pointer-events: none;
+}
+
+.ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: var(--z-drag);
+  pointer-events: none;
+}
+
+.ghostCanvas {
+  display: block;
+  background: var(--color-page);
+  box-shadow: var(--shadow-drag);
+}
+
+.ghostCount {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-full);
+  background: var(--color-accent);
+  color: var(--color-text-on-accent);
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-semibold);
+  line-height: 20px;
+  text-align: center;
+}
+
+@media (forced-colors: active) {
+  .selected .box {
+    outline-color: Highlight;
+  }
+
+  .insertBar,
+  .badge {
+    background: Highlight;
+  }
+}
