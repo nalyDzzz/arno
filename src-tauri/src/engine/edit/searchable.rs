@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+mod coverage;
 mod font;
 mod listing;
 
 use super::*;
-use crate::engine::ocr::{OcrPage, Pages};
+use crate::engine::ocr::{OcrPage, PageResult, Pages, RemovalResult, SkipReason};
 use sha2::{Digest, Sha256};
 use std::{
     fmt::Write,
@@ -46,6 +47,14 @@ fn verify_stream(stream: &Stream) -> Result<()> {
         return Err(changed());
     }
     Ok(())
+}
+
+fn is_stamp(editor: &Editor, item: &Object) -> bool {
+    editor
+        .resolve(item)
+        .and_then(|o| o.as_stream().ok())
+        .and_then(|s| s.dict.get(b"RectoStamp").ok()?.as_name().ok())
+        .is_some_and(|n| n.starts_with(b"RectoStamp"))
 }
 
 fn has_layer(editor: &Editor, key: ObjectId) -> Result<bool> {
@@ -204,16 +213,138 @@ impl Document {
         self.allow_organize(false, true)
     }
 
-    pub(in crate::engine) fn has_non_ocr_text(&self, index: u32) -> Result<bool> {
+    pub(in crate::engine) fn ocr_status(&self, pages: Vec<u32>) -> Result<EditResult> {
+        Ok(self.editor.as_ref().unwrap().status(pages))
+    }
+
+    pub(in crate::engine) fn ocr_fingerprint(&self, index: u32) -> Result<[u8; 32]> {
+        self.fingerprint(index, false)
+    }
+
+    // Stamps and invisible layers change publication safety but do not
+    // affect the unstamped pixels sent to Windows. Reuse those pixels' OCR.
+    pub(in crate::engine) fn recognition_key(&self, index: u32) -> Result<[u8; 32]> {
+        self.fingerprint(index, true)
+    }
+
+    fn fingerprint(&self, index: u32, recognition: bool) -> Result<[u8; 32]> {
         let editor = self.editor.as_ref().unwrap();
-        let page = self.page(index)?;
-        let text = page.text().map_err(AppError::internal)?;
-        if !has_layer(editor, editor.pages[index as usize])? {
-            return Ok(!text.is_empty());
+        let Some(&key) = editor.pages.get(index as usize) else {
+            return Ok([0; 32]);
+        };
+        let page = editor.dict(key)?;
+        let mut hash = Sha256::new();
+        hash.update(key.0.to_le_bytes());
+        hash.update(key.1.to_le_bytes());
+        if recognition {
+            for item in stamps::contents(editor, page)? {
+                if !is_stamp(editor, &item) && marker(editor, &item).is_none() {
+                    hash.update(format!("{item:?}"));
+                }
+            }
+        } else {
+            hash.update(format!("{:?}", page.get(b"Contents").ok()));
+            if let Some(Object::Array(items)) = editor.get(page, b"Contents") {
+                hash.update(format!("{items:?}"));
+            }
         }
-        Ok(text.chars().iter().any(|ch| {
-            ch.unicode_char().is_some_and(|c| !c.is_whitespace()) && ch.font_name() != font::NAME
-        }))
+        for name in [
+            b"MediaBox".as_slice(),
+            b"CropBox",
+            b"BleedBox",
+            b"TrimBox",
+            b"ArtBox",
+            b"Rotate",
+            b"UserUnit",
+        ] {
+            let mut current = page;
+            for _ in 0..64 {
+                if let Some(value) = editor.get(current, name) {
+                    hash.update(name);
+                    if let Object::Array(values) = value {
+                        for item in values {
+                            hash.update(format!("{:?}", editor.resolve(item)));
+                        }
+                    } else {
+                        hash.update(format!("{value:?}"));
+                    }
+                    break;
+                }
+                let Some(parent) = editor
+                    .get(current, b"Parent")
+                    .and_then(|o| o.as_dict().ok())
+                else {
+                    break;
+                };
+                current = parent;
+            }
+        }
+        Ok(hash.finalize().into())
+    }
+
+    // None means at least one marker is unsafe. Never partially remove a page.
+    pub(in crate::engine) fn ocr_markers(&self, index: u32) -> Result<Option<(bool, bool)>> {
+        let editor = self.editor.as_ref().unwrap();
+        let page = editor.dict(editor.pages[index as usize])?;
+        let mut layer = false;
+        let mut stamp = false;
+        let resources = flatten::resources(editor, page)?;
+        let fonts = editor
+            .get(&resources, b"Font")
+            .and_then(|o| o.as_dict().ok());
+        if resources.has(b"Font") && fonts.is_none() {
+            return Err(invalid("Invalid font resources"));
+        }
+        for item in stamps::contents(editor, page)? {
+            if let Some((name, stream)) = marker(editor, &item) {
+                if verify_stream(stream).is_err()
+                    || fonts
+                        .and_then(|fonts| editor.get(fonts, name))
+                        .and_then(|o| o.as_dict().ok())
+                        .is_none_or(|font| !font.has(b"RectoAlphabet"))
+                {
+                    return Ok(None);
+                }
+                layer = true;
+            }
+            stamp |= is_stamp(editor, &item);
+        }
+        Ok(Some((layer, stamp)))
+    }
+
+    // Inspect and recognize unstamped content. Restore the object immediately
+    // after creating a private PDFium preview. History and suffix stay intact.
+    pub(in crate::engine) fn without_stamps<T>(
+        &mut self,
+        index: u32,
+        read: impl FnOnce(&Document) -> Result<T>,
+    ) -> Result<T> {
+        let editor = self.editor.as_mut().unwrap();
+        let key = editor.pages[index as usize];
+        let page = editor.dict(key)?;
+        let mut items = stamps::contents(editor, page)?;
+        let count = items.len();
+        items.retain(|o| !is_stamp(editor, o));
+        if items.len() == count {
+            return read(self);
+        }
+        let mut page = page.clone();
+        page.set("Contents", items);
+        let old = editor
+            .file
+            .new_document
+            .objects
+            .insert(key, Object::Dictionary(page));
+        let preview = editor.preview(self.pdfium, self.password.as_deref());
+        if let Some(obj) = old {
+            editor.file.new_document.objects.insert(key, obj);
+        } else {
+            editor.file.new_document.objects.remove(&key);
+        }
+        let original = std::mem::replace(&mut self.pdf, preview?.0);
+        let result = read(self);
+        self.pdf = original;
+        result
     }
 
     pub(in crate::engine) fn stamp_ocr(
@@ -224,6 +355,13 @@ impl Document {
         self.allow_ocr_edit()?;
         let editor = self.editor.as_ref().unwrap();
         let mut change = editor.change("Make searchable");
+        if let (Some(first), Some(last)) = (pages.first(), pages.last()) {
+            change.label = format!(
+                "Make searchable (pages {}–{})",
+                first.page_index + 1,
+                last.page_index + 1
+            );
+        }
         if !pages.is_empty() {
             let font = font::shared(editor, &mut change, pages)?;
             let mut shared = SharedResources::new();
@@ -259,21 +397,32 @@ impl Engine {
         .await
     }
 
-    pub async fn remove_ocr_layer(&self, id: DocId, pages: Pages) -> Result<EditResult> {
+    pub async fn remove_ocr_layer(&self, id: DocId, pages: Pages) -> Result<RemovalResult> {
         self.document(id, move |doc| {
+            let indices = pages.edit_indices(doc.pdf.pages().len() as u32)?;
             doc.allow_ocr_edit()?;
             let editor = doc.editor.as_ref().unwrap();
-            let indices = match pages {
-                Pages::Range(all) if all == "all" => None,
-                Pages::Indices(list) => Some(list.into_iter().map(|i| i as usize).collect()),
-                _ => return Err(invalid("Specify page indices or all")),
-            };
             let mut change = editor.change("Remove OCR layer");
             let mut shared = SharedResources::new();
-            for i in organize::selection(editor.pages.len(), indices)? {
-                replace(editor, &mut change, &mut shared, i as u32, None)?;
+            let mut results = vec![];
+            for i in indices {
+                let mut result = PageResult::new(i);
+                match doc.ocr_markers(i) {
+                    Ok(None) => result.skip_reason = Some(SkipReason::ModifiedLayer),
+                    Ok(Some((false, _))) => result.skip_reason = Some(SkipReason::NoLayer),
+                    Ok(Some((true, _))) => {
+                        if let Err(error) = replace(editor, &mut change, &mut shared, i, None) {
+                            result.fail(error);
+                        }
+                    }
+                    Err(error) => result.fail(error),
+                }
+                results.push(result);
             }
-            doc.commit(change)
+            Ok(RemovalResult {
+                edit: doc.commit(change)?,
+                results,
+            })
         })
         .await
     }

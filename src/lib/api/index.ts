@@ -28,6 +28,7 @@ import type {
   OcrLanguages,
   OcrOptions,
   SearchableEvent,
+  RemovalResult,
   SearchableOptions,
   OutlineItem,
   PageLink,
@@ -211,7 +212,7 @@ export function ocrLayerPages(docId: DocId) {
 }
 
 export function removeOcrLayer(docId: DocId, pages: readonly number[] | "all") {
-  return invoke<EditResult>("removeOcrLayer", { docId, pages });
+  return invoke<RemovalResult>("removeOcrLayer", { docId, pages });
 }
 
 export function cancelOcr(jobId: OcrJobId) {

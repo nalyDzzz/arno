@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use recto::{
     engine::{
-        DocId, EditResult, Engine,
+        DocId, Engine,
         ocr::{
-            self, OcrEvent, OcrLanguages, OcrOptions, Pages, SearchableEvent, SearchableOptions,
+            self, OcrEvent, OcrLanguages, OcrOptions, Pages, RemovalResult, SearchableEvent,
+            SearchableOptions,
         },
     },
     error::AppError,
@@ -68,6 +69,6 @@ pub async fn remove_ocr_layer(
     engine: State<'_, Engine>,
     doc_id: DocId,
     pages: Pages,
-) -> Result<EditResult, AppError> {
+) -> Result<RemovalResult, AppError> {
     engine.remove_ocr_layer(doc_id, pages).await
 }

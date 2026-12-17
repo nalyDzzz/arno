@@ -3,7 +3,7 @@ mod cache;
 mod layout;
 mod orientation;
 mod searchable;
-pub use searchable::{SearchableEvent, SearchableOptions};
+pub use searchable::{PageResult, RemovalResult, SearchableEvent, SearchableOptions, SkipReason};
 mod view;
 mod windows_ocr;
 pub(super) use cache::Cache;
@@ -49,21 +49,21 @@ pub enum Pages {
     Indices(Vec<u32>),
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OcrWord {
     pub text: String,
     pub rect: Rect,
     pub quad: Quad,
 }
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OcrLine {
     pub text: String,
     pub rect: Rect,
     pub words: Vec<OcrWord>,
 }
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OcrPage {
     pub page_index: u32,
@@ -277,7 +277,7 @@ impl Engine {
         let cancelled = Arc::new(AtomicBool::new(false));
         let flag = cancelled.clone();
         let id = doc_id.clone();
-        let (job_id, pages) = self
+        let (job_id, pages, fingerprints) = self
             .request(|reply| {
                 Request::Document(Box::new(move |worker| {
                     let result = worker.guarded(Some(&id), |worker| {
@@ -287,20 +287,21 @@ impl Engine {
                             .get_mut(&id)
                             .ok_or_else(AppError::missing_document)?;
                         let count = doc.pdf.pages().len() as u32;
-                        let mut indices = match pages {
-                            Pages::Range(all) if all == "all" => (0..count).collect(),
-                            Pages::Indices(indices) if !indices.is_empty() => indices,
-                            _ => return Err(unsupported("Specify page indices or all")),
-                        };
-                        if editing {
+                        let indices = if editing {
+                            let indices = pages.edit_indices(count)?;
                             doc.allow_ocr_edit()?;
-                            indices.sort_unstable();
-                            indices.dedup();
-                            if indices.last().is_none_or(|&i| i >= count) {
-                                return Err(AppError::new(
-                                    ErrorCode::PageOutOfRange,
-                                    "Invalid OCR page",
-                                ));
+                            indices
+                        } else {
+                            match pages {
+                                Pages::Range(all) if all == "all" => (0..count).collect(),
+                                Pages::Indices(indices) if !indices.is_empty() => indices,
+                                _ => return Err(unsupported("Specify page indices or all")),
+                            }
+                        };
+                        let mut fingerprints = std::collections::BTreeMap::new();
+                        if editing {
+                            for &index in &indices {
+                                fingerprints.insert(index, doc.ocr_fingerprint(index)?);
                             }
                         }
                         let pages = indices
@@ -316,7 +317,7 @@ impl Engine {
                             id: job_id.clone(),
                             cancelled: flag,
                         });
-                        Ok((job_id, pages))
+                        Ok((job_id, pages, fingerprints))
                     });
                     let _ = reply.send(result);
                 }))
@@ -328,6 +329,7 @@ impl Engine {
             cancelled,
             dpi,
             editing,
+            fingerprints,
             language,
         };
         Ok((job_id, job, pages))
@@ -363,6 +365,7 @@ struct Job {
     cancelled: Arc<AtomicBool>,
     dpi: Option<u32>,
     editing: bool,
+    fingerprints: std::collections::BTreeMap<u32, [u8; 32]>,
     language: String,
 }
 
@@ -382,17 +385,23 @@ impl Job {
         let _slot = SLOT.acquire().await.map_err(AppError::internal)?;
         check(&self.cancelled)?;
         let flag = self.cancelled.clone();
-        let id = self.doc_id.clone();
         let dpi = self.dpi;
+        let key = self.fingerprints.get(&index).copied();
         let frame = self
             .engine
-            .request(|reply| {
-                Request::OcrRender(Box::new(move |worker| {
-                    worker.read(&id, None, reply, |doc| {
-                        check(&flag)?;
-                        doc.frame(index, revision, dpi)
-                    });
-                }))
+            .queued_document(self.doc_id.clone(), Request::OcrRender, move |doc| {
+                check(&flag)?;
+                if let Some(key) = key {
+                    if doc.ocr_fingerprint(index)? != key {
+                        return Err(AppError::new(
+                            ErrorCode::DocumentChanged,
+                            "OCR source changed",
+                        ));
+                    }
+                    doc.without_stamps(index, |doc| doc.frame(index, doc.page_revision(index), dpi))
+                } else {
+                    doc.frame(index, revision, dpi)
+                }
             })
             .await?;
         check(&self.cancelled)?;

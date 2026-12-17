@@ -164,8 +164,7 @@ impl Document {
         {
             // Queued OCR jobs use page indices from the previous tree.
             self.active_ocr = None;
-            self.active_searchable = None;
-            self.ocr = Default::default();
+            self.ocr.clear_viewer();
         }
         self.pages = pages
             .iter()

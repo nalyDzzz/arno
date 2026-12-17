@@ -85,7 +85,8 @@ async fn make(engine: &Engine, id: &str, lang: &str, cached: bool) -> EditResult
                 assert!(!skipped);
                 assert_eq!(hit, cached);
             }
-            SearchableEvent::Done { edit } => return edit,
+            SearchableEvent::Chunk { .. } => continue,
+            SearchableEvent::Done { edit, .. } => return edit,
             e => panic!("{e:?}"),
         }
     }
@@ -111,10 +112,10 @@ async fn interrupted(engine: &Engine, id: &str, cancel: bool) {
         Ok(SearchableEvent::Progress {
             pages_processed: 1,
             page_count: 1,
-            cached: false,
             skipped: false,
+            cached,
             ..
-        })
+        }) if cached != cancel
     ));
     if cancel {
         engine.cancel_ocr(job).await.unwrap();
@@ -131,12 +132,12 @@ async fn interrupted(engine: &Engine, id: &str, cancel: bool) {
     resume.send(()).unwrap();
     let event = rx.recv_timeout(TIMEOUT).unwrap();
     if cancel {
-        assert!(matches!(event, SearchableEvent::Cancelled));
+        assert!(matches!(event, SearchableEvent::Cancelled { .. }));
         let state = engine.get_edit_state(id.into()).await.unwrap();
         assert!(!state.dirty && !state.can_undo);
     } else {
         assert!(
-            matches!(event,SearchableEvent::Error {error} if error.code == ErrorCode::InvalidEdit)
+            matches!(event,SearchableEvent::Done {results,..} if results[0].skip_reason==Some(SkipReason::Stale))
         );
         assert!(!engine.undo(id.into()).await.unwrap().dirty);
     }
@@ -330,10 +331,14 @@ fn searchable_scans() {
             .unwrap();
         assert!(matches!(
             rx.recv_timeout(TIMEOUT),
-            Ok(SearchableEvent::Progress { skipped: true, .. })
+            Ok(SearchableEvent::Progress {
+                skipped: true,
+                skip_reason: Some(SkipReason::NoImage),
+                ..
+            })
         ));
         assert!(
-            matches!(rx.recv_timeout(TIMEOUT),Ok(SearchableEvent::Done{edit}) if !edit.dirty && edit.changed_pages.is_empty())
+            matches!(rx.recv_timeout(TIMEOUT),Ok(SearchableEvent::Done{edit,..}) if !edit.dirty && edit.changed_pages.is_empty())
         );
         engine.close(text).await.unwrap();
         for (input, name) in [
@@ -422,7 +427,7 @@ fn searchable_scans() {
             engine.save_document(id.clone()).await.unwrap();
             verify(&out, &expected);
             let removed = engine.remove_ocr_layer(id.clone(), all()).await.unwrap();
-            assert!(removed.removed_content_recoverable);
+            assert!(removed.edit.removed_content_recoverable);
             assert!(engine.ocr_layer_pages(id.clone()).await.unwrap().is_empty());
             engine.save_document(id.clone()).await.unwrap();
             verify(&out, &vec![None; n]);
