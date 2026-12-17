@@ -18,8 +18,37 @@ import { saveTab } from "../document/save";
 import { printDocumentFlow } from "../print/print";
 import { focusRegion } from "./regions";
 import { useUi } from "./ui";
+import { cancelActiveGesture } from "../annotate/hit";
+import { chooseTool, setMode } from "../annotate/mode";
+import { annotateFor, useAnnotate } from "../annotate/store";
+import type { AnnotTool } from "../annotate/tools";
 
 export type AppCommand = Command | "showInFolder" | "about";
+
+const ANNOTATE_TOOLS: Record<
+  | "toolUnderline"
+  | "toolStrikeout"
+  | "toolNote"
+  | "toolPen"
+  | "toolRectangle"
+  | "toolEllipse"
+  | "toolLine"
+  | "toolArrow"
+  | "toolTextBox"
+  | "toolSignature",
+  AnnotTool
+> = {
+  toolUnderline: "underline",
+  toolStrikeout: "strikeout",
+  toolNote: "note",
+  toolPen: "pen",
+  toolRectangle: "rectangle",
+  toolEllipse: "ellipse",
+  toolLine: "line",
+  toolArrow: "arrow",
+  toolTextBox: "textbox",
+  toolSignature: "signature",
+};
 
 export interface CommandEvent {
   /** Key auto-repeat: commands that arm state ignore repeats. */
@@ -110,10 +139,25 @@ export function runCommand(command: AppCommand, event: CommandEvent = {}): boole
       void toggleFullscreen();
       return true;
     case "escape": {
-      // Innermost first: an open find bar, then full screen.
+      // Innermost first: a drag in progress, text being edited, the selected
+      // annotation, an open find bar, the Annotate tool, then full screen.
       const ready = readyTab();
+      if (cancelActiveGesture()) return true;
+      const annotate = ready ? annotateFor(ready.id) : undefined;
+      if (ready && annotate?.editing) {
+        useAnnotate.getState().setEditing(ready.id, null);
+        return true;
+      }
+      if (ready && annotate?.selected) {
+        useAnnotate.getState().select(ready.id, null);
+        return true;
+      }
       if (ready && findFor(ready.id).open) {
         dismissFind(ready.id);
+        return true;
+      }
+      if (ready && annotate && annotate.tool !== "select" && views.views[ready.id]?.mode === "annotate") {
+        useAnnotate.getState().setTool(ready.id, "select");
         return true;
       }
       if (!ui.fullscreen) return false;
@@ -139,7 +183,6 @@ export function runCommand(command: AppCommand, event: CommandEvent = {}): boole
       else if (ready?.id) stepFind(ready.id, command === "findNext" ? 1 : -1);
       return true;
     }
-    case "modeAnnotate":
     case "modeOrganize":
       // Not available yet; swallow the key so Alt does not open anything else.
       return true;
@@ -160,17 +203,39 @@ export function runCommand(command: AppCommand, event: CommandEvent = {}): boole
       views.patch(tab.id, { sidebarOpen: !view.sidebarOpen });
       return true;
     case "modeRead":
-      views.patch(tab.id, { mode: "read" });
+      setMode(tab.id, "read");
+      return true;
+    case "modeAnnotate":
+      setMode(tab.id, "annotate");
       return true;
     case "toolSelect":
-      views.patch(tab.id, { tool: "select" });
+      if (view.mode === "annotate" && tab.doc) void chooseTool(tab.id, tab.doc.docId, "select");
+      else views.patch(tab.id, { tool: "select" });
       return true;
     case "toolHand":
-      views.patch(tab.id, { tool: "hand" });
+      // H: the hand while reading, the highlighter while annotating.
+      if (view.mode === "annotate" && tab.doc) void chooseTool(tab.id, tab.doc.docId, "highlight");
+      else views.patch(tab.id, { tool: "hand" });
       return true;
     case "goToPage":
       requestPageInputFocus();
       return true;
+    case "toolUnderline":
+    case "toolStrikeout":
+    case "toolNote":
+    case "toolPen":
+    case "toolRectangle":
+    case "toolEllipse":
+    case "toolLine":
+    case "toolArrow":
+    case "toolTextBox":
+    case "toolSignature": {
+      // Annotate tools only answer in Annotate mode; the letters stay free
+      // while reading.
+      if (view.mode !== "annotate" || !tab.doc) return false;
+      void chooseTool(tab.id, tab.doc.docId, ANNOTATE_TOOLS[command]);
+      return true;
+    }
     case "undo":
       if (tab.doc) void undoEdit(tab.doc.docId);
       return true;

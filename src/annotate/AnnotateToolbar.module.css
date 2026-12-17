@@ -1,0 +1,132 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Annotate tools in the toolbar (DESIGN.md 2.3, 6: split buttons, swatches). */
+.tools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  animation: fade var(--duration-normal) linear;
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+
+.toolButton {
+  position: relative;
+  display: inline-flex;
+}
+
+/* The tool's current color, 4px under the icon. */
+.colorBar {
+  position: absolute;
+  right: 9px;
+  bottom: 4px;
+  left: 9px;
+  height: 4px;
+  border-radius: 1px;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 1px var(--swatch-border);
+  forced-color-adjust: none;
+}
+
+.split {
+  display: inline-flex;
+  border-radius: var(--radius-sm);
+}
+
+.split .toolButton button {
+  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+}
+
+/* The pill under a pressed split's action half is replaced by the color bar
+   or kept for plain tools. */
+.split .toolButton:has(.colorBar) button[aria-pressed="true"]::after {
+  display: none;
+}
+
+.chevron {
+  width: 16px !important;
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0 !important;
+  color: var(--color-icon-secondary);
+}
+
+.split:hover .chevron {
+  box-shadow: inset 1px 0 0 var(--color-border);
+}
+
+.options {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.colorButton,
+.optionButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  height: var(--size-control);
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  white-space: nowrap;
+  transition: background var(--duration-fast) linear;
+  font-variant-numeric: tabular-nums;
+}
+
+.colorButton {
+  width: var(--size-control);
+}
+
+.colorButton:hover,
+.optionButton:hover {
+  background: var(--color-fill-hover);
+}
+
+.colorButton:active,
+.optionButton:active {
+  background: var(--color-fill-pressed);
+}
+
+.colorButton[aria-disabled="true"],
+.optionButton[aria-disabled="true"] {
+  color: var(--color-text-disabled);
+  background: transparent;
+}
+
+.colorButton i {
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-full);
+  box-shadow: inset 0 0 0 1px var(--swatch-border);
+  forced-color-adjust: none;
+}
+
+.colorButton[aria-disabled="true"] i {
+  opacity: 0.4;
+}
+
+.optionButton svg {
+  color: var(--color-icon-secondary);
+}
+
+/* Wide windows show every swatch; narrower ones a color button and menu. */
+.wideSwatches {
+  display: none;
+}
+
+@media (min-width: 1440px) {
+  .wideSwatches {
+    display: block;
+  }
+  .colorButton {
+    display: none;
+  }
+}

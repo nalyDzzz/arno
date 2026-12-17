@@ -31,6 +31,8 @@ import { startRecovery } from "../document/recovery";
 import { reportEngineDown } from "./documentErrors";
 import { describeFocus, dispatchKey } from "./keyboard";
 import { useUi } from "./ui";
+import { annotateSnapshot, useAnnotate } from "../annotate/store";
+import { useSignatures } from "../signature/library";
 
 type Cleanup = () => void;
 
@@ -97,12 +99,16 @@ function keyboard(): Cleanup {
 }
 
 async function persistence(): Promise<Cleanup> {
-  const [settings, recents] = await Promise.all([
+  const [settings, recents, annotate, signatures] = await Promise.all([
     readValue<unknown>("settings").catch(() => undefined),
     readValue<unknown>("recents").catch(() => undefined),
+    readValue<unknown>("annotate").catch(() => undefined),
+    readValue<unknown>("signatures").catch(() => undefined),
   ]);
   if (settings !== undefined) useSettings.getState().hydrate(settings);
   if (recents !== undefined) useRecents.getState().hydrate(recents);
+  if (annotate !== undefined) useAnnotate.getState().hydrate(annotate);
+  if (signatures !== undefined) useSignatures.getState().hydrate(signatures);
 
   // Subscribe only after hydrating, so defaults never overwrite saved values.
   const saveSettings = debounce(
@@ -113,18 +119,37 @@ async function persistence(): Promise<Cleanup> {
     () => void writeValue("recents", useRecents.getState().files).catch(() => {}),
     500,
   );
+  // Tool styles (the highlighter's last color) and saved signatures.
+  const saveAnnotate = debounce(
+    () => void writeValue("annotate", annotateSnapshot(useAnnotate.getState())).catch(() => {}),
+    500,
+  );
+  const saveSignatures = debounce(
+    () => void writeValue("signatures", useSignatures.getState().items).catch(() => {}),
+    300,
+  );
   const stopSettings = useSettings.subscribe(saveSettings);
   const stopRecents = useRecents.subscribe((state, previous) => {
     if (state.files !== previous.files) saveRecents();
   });
+  const stopAnnotate = useAnnotate.subscribe((state, previous) => {
+    if (state.styles !== previous.styles || state.signatureId !== previous.signatureId) saveAnnotate();
+  });
+  const stopSignatures = useSignatures.subscribe((state, previous) => {
+    if (state.items !== previous.items) saveSignatures();
+  });
   const flush = () => {
     saveSettings.flush();
     saveRecents.flush();
+    saveAnnotate.flush();
+    saveSignatures.flush();
   };
   window.addEventListener("beforeunload", flush);
   return () => {
     stopSettings();
     stopRecents();
+    stopAnnotate();
+    stopSignatures();
     window.removeEventListener("beforeunload", flush);
   };
 }
@@ -335,6 +360,7 @@ function documents(): Cleanup {
   });
   const stopClosed = onTabClosed((tab) => {
     useViews.getState().remove(tab.id);
+    useAnnotate.getState().forgetTab(tab.id);
     forgetHistory(tab.id);
     forgetFind(tab.id);
     forgetOutline(tab.id);

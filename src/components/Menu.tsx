@@ -20,6 +20,8 @@ export type MenuEntry =
       /** Radio item: shows a dot when checked. */
       radio?: boolean;
       danger?: boolean;
+      /** A color swatch in the icon column (annotation colors). */
+      swatch?: string;
       onSelect: () => void;
     }
   | { type: "separator"; id: string }
@@ -156,7 +158,7 @@ export function Menu({ anchor, items, label, align = "start", startOnChecked, on
     event.preventDefault();
   };
 
-  const hasIcons = actionable.some((item) => item.icon || item.checked !== undefined);
+  const hasIcons = actionable.some((item) => item.icon || item.swatch || item.checked !== undefined);
   let actionIndex = -1;
 
   return createPortal(
@@ -199,7 +201,12 @@ export function Menu({ anchor, items, label, align = "start", startOnChecked, on
           >
             {hasIcons && (
               <span className={styles.icon}>
-                {item.radio && item.checked ? (
+                {item.swatch ? (
+                  <span
+                    className={cx(styles.swatch, item.checked && styles.swatchChecked)}
+                    style={{ background: item.swatch }}
+                  />
+                ) : item.radio && item.checked ? (
                   <span className={styles.dot} />
                 ) : item.checked ? (
                   <Icon icon={Check} />

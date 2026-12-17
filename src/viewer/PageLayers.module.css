@@ -95,6 +95,11 @@
   box-shadow: 0 0 0 1px var(--color-focus-inner);
 }
 
+/* Annotate mode: page content is for marking up, not following links. */
+[data-mode="annotate"] .link {
+  pointer-events: none;
+}
+
 /* The hand tool pans everywhere; a click without a drag still follows. */
 [data-tool="hand"] .link {
   cursor: inherit;

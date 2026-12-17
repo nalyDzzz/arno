@@ -28,6 +28,8 @@ import { runCommand } from "../app/commands";
 import { dismissFind } from "../find/FindBar";
 import { openFind, useFind } from "../find/findSession";
 import { FOCUS_PAGE_INPUT } from "../app/events";
+import { AnnotateToolbar } from "../annotate/AnnotateToolbar";
+import { setMode } from "../annotate/mode";
 import controls from "../components/controls.module.css";
 import styles from "./Toolbar.module.css";
 
@@ -332,7 +334,7 @@ function MoreMenu({ hasDocument, docId }: { hasDocument: boolean; docId?: string
 
 const MODES: { value: Mode; label: string; tip: string; disabled?: boolean }[] = [
   { value: "read", label: "Read", tip: "Read  Alt+1" },
-  { value: "annotate", label: "Annotate", tip: "Annotate  Alt+2\nComing in a later version", disabled: true },
+  { value: "annotate", label: "Annotate", tip: "Annotate  Alt+2" },
   { value: "organize", label: "Organize", tip: "Organize  Alt+3\nComing in a later version", disabled: true },
 ];
 
@@ -358,34 +360,38 @@ export function Toolbar({ tabId, doc, view }: { tabId: string; doc?: DocumentInf
         label="Mode"
         items={MODES}
         value={view?.mode ?? "read"}
-        onChange={(mode) => patch(tabId, { mode })}
+        onChange={(mode) => setMode(tabId, mode)}
       />
       <Divider />
-      <div className={styles.group}>
-        <Segmented<Tool>
-          label="Pointer"
-          variant="icons"
-          items={[
-            { value: "select", label: "Select text", icon: TextCursor, tip: "Select text  V" },
-            { value: "hand", label: "Hand", icon: Hand, tip: "Hand  H" },
-          ]}
-          value={view?.tool ?? "select"}
-          onChange={(tool) => patch(tabId, { tool })}
-        />
-        <IconButton
-          icon={RotateCw}
-          label="Rotate view"
-          tip={"Rotate view  Ctrl+Shift+Plus"}
-          inert={!enabled}
-          onClick={() => controllerFor(tabId)?.rotate(1)}
-        />
-        <IconButton
-          icon={Moon}
-          label="Dark pages"
-          pressed={darkPages}
-          onClick={() => useSettings.getState().setDarkPages(!darkPages)}
-        />
-      </div>
+      {view?.mode === "annotate" && doc ? (
+        <AnnotateToolbar tabId={tabId} doc={doc} />
+      ) : (
+        <div className={styles.group}>
+          <Segmented<Tool>
+            label="Pointer"
+            variant="icons"
+            items={[
+              { value: "select", label: "Select text", icon: TextCursor, tip: "Select text  V" },
+              { value: "hand", label: "Hand", icon: Hand, tip: "Hand  H" },
+            ]}
+            value={view?.tool ?? "select"}
+            onChange={(tool) => patch(tabId, { tool })}
+          />
+          <IconButton
+            icon={RotateCw}
+            label="Rotate view"
+            tip={"Rotate view  Ctrl+Shift+Plus"}
+            inert={!enabled}
+            onClick={() => controllerFor(tabId)?.rotate(1)}
+          />
+          <IconButton
+            icon={Moon}
+            label="Dark pages"
+            pressed={darkPages}
+            onClick={() => useSettings.getState().setDarkPages(!darkPages)}
+          />
+        </div>
+      )}
       <div className={styles.spacer} />
       {doc && <SaveButton docId={doc.docId} />}
       {doc && view && (

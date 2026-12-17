@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Everything drawn over one page's bitmap, inside its rotated surface and
-// outside the Dark pages filter: find hits, the text layer and links.
+// outside the Dark pages filter: find hits, the text layer, links and
+// annotations (targets, handles, previews, editors).
 import type { CSSProperties } from "react";
+import { AnnotationLayer } from "../annotate/AnnotationLayer";
+import type { DocumentInfo } from "../lib/api/types";
+import type { Rotation } from "./layout";
 import { documentData, usePageData } from "./documentData";
 import { FindHits } from "./FindHits";
 import { LinkLayer } from "./LinkLayer";
@@ -20,11 +24,12 @@ function textKey(text: object) {
 
 interface PageLayersProps extends PageOverlayProps {
   tabId: string;
-  docId: string;
+  doc: DocumentInfo;
+  rotation: Rotation;
 }
 
-export function PageLayers({ tabId, docId, pageIndex, scale }: PageLayersProps) {
-  const data = documentData(docId);
+export function PageLayers({ tabId, doc, rotation, pageIndex, scale, width, height }: PageLayersProps) {
+  const data = documentData(doc.docId);
   const text = usePageData(data.text, pageIndex);
   const links = usePageData(data.links, pageIndex);
   return (
@@ -36,6 +41,15 @@ export function PageLayers({ tabId, docId, pageIndex, scale }: PageLayersProps) 
       {/* Keyed by the data, so a refetched page gets fresh spans. */}
       {text && <TextLayer key={textKey(text)} text={text} />}
       {links && links.length > 0 && <LinkLayer links={links} />}
+      <AnnotationLayer
+        tabId={tabId}
+        doc={doc}
+        pageIndex={pageIndex}
+        width={width}
+        height={height}
+        scale={scale}
+        rotation={rotation}
+      />
     </div>
   );
 }

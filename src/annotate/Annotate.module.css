@@ -1,0 +1,302 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Annotate mode (DESIGN.md 2.3, 2.7, 6). Page lengths are points times --s;
+   handles and outlines keep their screen size at any zoom. */
+
+/* ------------------------------------------------------------ Page layer */
+.layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.target {
+  position: absolute;
+  border-radius: var(--radius-xs);
+  outline: none;
+}
+
+.interactive .target {
+  pointer-events: auto;
+  cursor: move;
+}
+
+.interactive .target:hover {
+  box-shadow: 0 0 0 1px var(--color-accent);
+}
+
+.target:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
+}
+
+.target.selected:focus-visible {
+  outline: none;
+}
+
+/* Read mode: notes stay clickable. */
+.note {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.frame {
+  position: absolute;
+  border: 1px solid var(--color-accent);
+  pointer-events: none;
+}
+
+.frameLocked {
+  border-style: dashed;
+  border-color: var(--color-text-secondary);
+}
+
+.handle {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  margin: -4.5px 0 0 -4.5px;
+  border: 1px solid var(--color-accent);
+  border-radius: 1px;
+  background: var(--color-page);
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.handle::before {
+  /* A larger touch and pen target than the visible square. */
+  position: absolute;
+  inset: -6px;
+  content: "";
+}
+
+.endpoint {
+  border-radius: var(--radius-full);
+  cursor: crosshair;
+}
+
+.preview {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+/* Covers the page while a creating tool is active. */
+.surface {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.crosshair {
+  cursor: crosshair;
+}
+
+.textCursor {
+  cursor: text;
+}
+
+/* Space held: the hand pans through everything. */
+:global([data-tool="hand"]) .surface,
+:global([data-tool="hand"]) .target,
+:global([data-tool="hand"]) .handle {
+  pointer-events: none;
+}
+
+.textBox {
+  position: absolute;
+  z-index: 1;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px dashed var(--color-accent);
+  border-radius: 0;
+  background: var(--color-page);
+  font-family: Arial, "Liberation Sans", Helvetica, sans-serif;
+  white-space: pre;
+  resize: none;
+  pointer-events: auto;
+  outline: none;
+  box-sizing: border-box;
+}
+
+.noteAnchor {
+  position: absolute;
+  pointer-events: none;
+}
+
+/* -------------------------------------------------------------- Swatches */
+.swatches {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.swatch {
+  display: grid;
+  place-items: center;
+  width: var(--size-control);
+  height: var(--size-control);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  transition: background var(--duration-fast) linear;
+}
+
+.swatch:hover {
+  background: var(--color-fill-hover);
+}
+
+.swatch:active {
+  background: var(--color-fill-pressed);
+}
+
+.swatch i {
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-full);
+  box-shadow: inset 0 0 0 1px var(--swatch-border);
+  forced-color-adjust: none;
+}
+
+.swatch[aria-checked="true"] i {
+  box-shadow:
+    inset 0 0 0 1px var(--swatch-border),
+    0 0 0 2px var(--swatch-gap, var(--color-chrome)),
+    0 0 0 4px var(--color-text);
+}
+
+.swatch[aria-disabled="true"] {
+  opacity: 0.4;
+  background: transparent;
+}
+
+.smallSwatches .swatch {
+  width: 28px;
+  height: 28px;
+}
+
+.smallSwatches .swatch i {
+  width: 16px;
+  height: 16px;
+}
+
+/* ------------------------------------------------------------- Popovers */
+.noteEditor,
+.properties {
+  --swatch-gap: var(--color-overlay);
+  width: 320px;
+  padding: var(--space-3);
+}
+
+.popoverHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.popoverTitle {
+  font-weight: 600;
+}
+
+.meta {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-caption);
+}
+
+.lock {
+  margin: 0 0 var(--space-2);
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--color-fill-subtle, var(--color-fill-hover));
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-caption);
+}
+
+.noteText,
+.commentField {
+  width: 100%;
+  min-height: 72px;
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-bottom-color: var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-control);
+  color: var(--color-text);
+  font: inherit;
+  resize: vertical;
+  box-sizing: border-box;
+}
+
+.noteText:focus,
+.commentField:focus {
+  border-bottom: 2px solid var(--color-accent);
+  outline: none;
+}
+
+.commentField {
+  min-height: 56px;
+}
+
+.popoverFooter {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+.footerSpacer {
+  flex: 1;
+}
+
+.danger {
+  color: var(--color-danger);
+}
+
+.propertyGrid {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.propertyLabel {
+  color: var(--color-text-secondary);
+}
+
+.propertyGrid > textarea,
+.propertyGrid > .swatches {
+  min-width: 0;
+}
+
+.compactSegmented {
+  justify-self: start;
+}
+
+.select {
+  justify-self: start;
+  height: var(--size-control);
+  min-width: 96px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-border);
+  border-bottom-color: var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-control);
+  color: var(--color-text);
+  font: inherit;
+}
+
+@media (forced-colors: active) {
+  .frame,
+  .handle {
+    border-color: Highlight;
+  }
+  .interactive .target:hover {
+    outline: 1px solid Highlight;
+  }
+}

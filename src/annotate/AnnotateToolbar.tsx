@@ -1,0 +1,410 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Annotate mode tools (DESIGN.md 2.3): Highlight (split, with colors),
+// Underline (split, with squiggly), Strikeout, Note, Pen, Shapes (split),
+// Text box, Signature (split, with saved signatures), then the options of the
+// active tool or the selected annotation, then Undo and Redo.
+import { ChevronDown, Redo2, Undo2 } from "lucide-react";
+import { useRef, useState } from "react";
+import { Divider, IconButton, cx } from "../components/controls";
+import { Menu, useMenu, type MenuEntry } from "../components/Menu";
+import type { Annotation, AnnotationPatch, DocumentInfo } from "../lib/api/types";
+import { pageEdits } from "../document/pageEdits";
+import { undoText, useEdits } from "../stores/edits";
+import { runCommand } from "../app/commands";
+import { usePageData } from "../viewer/documentData";
+import { useSignatures } from "../signature/library";
+import { changeAnnotation } from "./actions";
+import { chooseTool } from "./mode";
+import { formatPoints } from "./PropertiesPopover";
+import { useAnnotate, useTabAnnotate } from "./store";
+import { Swatches } from "./Swatches";
+import {
+  FONT_SIZES,
+  OPACITIES,
+  STROKE_WIDTHS,
+  TOOLS,
+  colorCss,
+  colorName,
+  hexToColor,
+  sameColor,
+  toolForAnnotation,
+  type AnnotTool,
+  type ShapeTool,
+  type StyledTool,
+  type ToolStyle,
+} from "./tools";
+import styles from "./AnnotateToolbar.module.css";
+
+function tip(tool: AnnotTool) {
+  const info = TOOLS[tool];
+  return info.key ? `${info.label}  ${info.key}` : info.label;
+}
+
+/** The selected annotation of a tab, kept current as its page reloads. */
+function useSelectedAnnotation(tabId: string, doc: DocumentInfo): Annotation | undefined {
+  const selected = useTabAnnotate(tabId).selected;
+  const list = usePageData(pageEdits(doc).annotations, selected?.page ?? 0);
+  return selected ? list?.find((annotation) => annotation.id === selected.id) : undefined;
+}
+
+function ToolButton({
+  tool,
+  active,
+  disabled,
+  onChoose,
+  colorBar,
+}: {
+  tool: AnnotTool;
+  active: AnnotTool;
+  disabled: boolean;
+  onChoose: (tool: AnnotTool) => void;
+  colorBar?: string;
+}) {
+  const info = TOOLS[tool];
+  return (
+    <span className={styles.toolButton}>
+      <IconButton
+        icon={info.icon}
+        label={info.label}
+        tip={tip(tool)}
+        pressed={active === tool}
+        inert={disabled}
+        onClick={() => onChoose(tool)}
+      />
+      {colorBar && <span className={styles.colorBar} style={{ background: colorBar }} aria-hidden="true" />}
+    </span>
+  );
+}
+
+/** A tool with a chevron for its variants (DESIGN.md 6: split button). */
+function SplitTool({
+  tool,
+  active,
+  disabled,
+  onChoose,
+  colorBar,
+  menuLabel,
+  items,
+}: {
+  tool: AnnotTool;
+  active: AnnotTool;
+  disabled: boolean;
+  onChoose: (tool: AnnotTool) => void;
+  colorBar?: string;
+  menuLabel: string;
+  items: MenuEntry[];
+}) {
+  const menu = useMenu();
+  return (
+    <span className={cx(styles.split, active === tool && styles.splitOn)}>
+      <ToolButton tool={tool} active={active} disabled={disabled} onChoose={onChoose} colorBar={colorBar} />
+      <IconButton
+        icon={ChevronDown}
+        iconSize={14}
+        label={menuLabel}
+        tip={menuLabel}
+        className={styles.chevron}
+        aria-haspopup="menu"
+        aria-expanded={Boolean(menu.anchor)}
+        inert={disabled}
+        onClick={(event) => menu.toggle(event.currentTarget)}
+      />
+      {menu.anchor && <Menu anchor={menu.anchor} label={menuLabel} items={items} onClose={menu.close} />}
+    </span>
+  );
+}
+
+export function AnnotateToolbar({ tabId, doc }: { tabId: string; doc: DocumentInfo }) {
+  const tab = useTabAnnotate(tabId);
+  const styleMap = useAnnotate((state) => state.styles);
+  const locked = useAnnotate((state) => state.locked);
+  const signatures = useSignatures((state) => state.items);
+  const signatureId = useAnnotate((state) => state.signatureId);
+  const edit = useEdits((state) => state.docs[doc.docId]);
+  const [shape, setShape] = useState<ShapeTool>("rectangle");
+  const [underline, setUnderline] = useState<"underline" | "squiggly">("underline");
+  const selection = useSelectedAnnotation(tabId, doc);
+  const disabled = !doc.permissions.annotate || doc.needsRepair;
+  const choose = (tool: AnnotTool) => void chooseTool(tabId, doc.docId, tool);
+  const shownShape: ShapeTool = (["rectangle", "ellipse", "line", "arrow"] as const).includes(tab.tool as ShapeTool)
+    ? (tab.tool as ShapeTool)
+    : shape;
+  const shownUnderline = tab.tool === "squiggly" || tab.tool === "underline" ? tab.tool : underline;
+
+  const highlightColor = styleMap.highlight.color;
+  const highlightItems: MenuEntry[] = TOOLS.highlight.palette.map((swatch) => ({
+    id: swatch.hex,
+    label: swatch.name,
+    swatch: swatch.hex,
+    radio: true,
+    checked: sameColor(hexToColor(swatch.hex), highlightColor),
+    onSelect: () => {
+      useAnnotate.getState().setStyle("highlight", { color: hexToColor(swatch.hex) });
+      if (tab.tool !== "highlight") choose("highlight");
+    },
+  }));
+  const variant = (tool: AnnotTool, set: () => void): MenuEntry => ({
+    id: tool,
+    label: TOOLS[tool].label,
+    icon: TOOLS[tool].icon,
+    shortcut: TOOLS[tool].key,
+    checked: tab.tool === tool,
+    onSelect: () => {
+      set();
+      if (tab.tool !== tool) choose(tool);
+    },
+  });
+  const signatureItems: MenuEntry[] = [
+    ...signatures.map(
+      (signature, index): MenuEntry => ({
+        id: signature.id,
+        label: `${signature.kind === "initials" ? "Initials" : "Signature"} ${index + 1}`,
+        radio: true,
+        checked: signature.id === (signatureId ?? signatures[0]?.id),
+        onSelect: () => {
+          useAnnotate.getState().setSignature(signature.id);
+          if (tab.tool !== "signature") choose("signature");
+        },
+      }),
+    ),
+    ...(signatures.length ? [{ type: "separator", id: "s" } as MenuEntry] : []),
+    { id: "new", label: "Create signature…", onSelect: () => useSignatures.getState().openDialog("signature") },
+    { id: "initials", label: "Create initials…", onSelect: () => useSignatures.getState().openDialog("initials") },
+    {
+      id: "manage",
+      label: "Manage saved signatures…",
+      disabled: signatures.length === 0,
+      onSelect: () => useSignatures.getState().openDialog("signature"),
+    },
+  ];
+
+  // Options: the selected annotation's when there is one, else the tool's.
+  const selectedTool = selection ? toolForAnnotation(selection) : null;
+  const optionsTool: StyledTool | null = selection
+    ? selectedTool
+    : tab.tool !== "select" && tab.tool !== "signature"
+      ? tab.tool
+      : null;
+  const editable =
+    !disabled && (!selection || (!selection.readOnly && !locked[`${doc.docId}|${selection.id}`]));
+  const current: Partial<ToolStyle> | null = selection
+    ? { color: selection.color, opacity: selection.opacity, strokeWidth: selection.strokeWidth, fontSize: selection.fontSize }
+    : optionsTool
+      ? styleMap[optionsTool]
+      : null;
+  const applyStyle = (patch: Partial<ToolStyle>) => {
+    if (!optionsTool) return;
+    useAnnotate.getState().setStyle(optionsTool, patch);
+    if (selection && tab.selected) {
+      void changeAnnotation(doc.docId, tab.selected.page, selection.id, patch as AnnotationPatch);
+    }
+  };
+
+  return (
+    <div className={styles.tools} role="group" aria-label="Annotate tools">
+      <SplitTool
+        tool="highlight"
+        active={tab.tool}
+        disabled={disabled}
+        onChoose={choose}
+        colorBar={colorCss(highlightColor)}
+        menuLabel="Highlight color"
+        items={highlightItems}
+      />
+      <SplitTool
+        tool={shownUnderline}
+        active={tab.tool}
+        disabled={disabled}
+        onChoose={choose}
+        menuLabel="Underline styles"
+        items={[variant("underline", () => setUnderline("underline")), variant("squiggly", () => setUnderline("squiggly"))]}
+      />
+      <ToolButton tool="strikeout" active={tab.tool} disabled={disabled} onChoose={choose} />
+      <ToolButton tool="note" active={tab.tool} disabled={disabled} onChoose={choose} />
+      <ToolButton tool="pen" active={tab.tool} disabled={disabled} onChoose={choose} />
+      <SplitTool
+        tool={shownShape}
+        active={tab.tool}
+        disabled={disabled}
+        onChoose={choose}
+        menuLabel="More shapes"
+        items={(["rectangle", "ellipse", "line", "arrow"] as const).map((tool) => variant(tool, () => setShape(tool)))}
+      />
+      <ToolButton tool="textbox" active={tab.tool} disabled={disabled} onChoose={choose} />
+      <SplitTool
+        tool="signature"
+        active={tab.tool}
+        disabled={disabled}
+        onChoose={choose}
+        menuLabel="Signatures"
+        items={signatureItems}
+      />
+      {optionsTool && current && (
+        <>
+          <Divider />
+          <ToolOptions
+            tool={optionsTool}
+            style={current}
+            disabled={!editable}
+            onChange={applyStyle}
+            forSelection={Boolean(selection)}
+          />
+        </>
+      )}
+      <Divider />
+      <IconButton
+        icon={Undo2}
+        label={undoText(edit, "undo")}
+        tip={`${undoText(edit, "undo")}  Ctrl+Z`}
+        inert={!edit?.canUndo}
+        onClick={() => runCommand("undo")}
+      />
+      <IconButton
+        icon={Redo2}
+        label={undoText(edit, "redo")}
+        tip={`${undoText(edit, "redo")}  Ctrl+Y`}
+        inert={!edit?.canRedo}
+        onClick={() => runCommand("redo")}
+      />
+    </div>
+  );
+}
+
+function ToolOptions({
+  tool,
+  style,
+  disabled,
+  onChange,
+  forSelection,
+}: {
+  tool: StyledTool;
+  style: Partial<ToolStyle>;
+  disabled: boolean;
+  onChange: (patch: Partial<ToolStyle>) => void;
+  forSelection: boolean;
+}) {
+  const info = TOOLS[tool];
+  const colorMenu = useMenu();
+  const widthMenu = useMenu();
+  const opacityMenu = useMenu();
+  const sizeMenu = useMenu();
+  const colorButton = useRef<HTMLButtonElement>(null);
+  const what = forSelection ? "Selected annotation" : info.label;
+  const color = style.color;
+  return (
+    <div className={styles.options} role="group" aria-label={`${what} options`}>
+      {info.options.includes("color") && color && (
+        <>
+          <div className={styles.wideSwatches}>
+            <Swatches label={`${what} color`} palette={info.palette} value={color} disabled={disabled} small onChange={(c) => onChange({ color: c })} />
+          </div>
+          <button
+            ref={colorButton}
+            type="button"
+            className={styles.colorButton}
+            aria-label={`${what} color: ${colorName(color)}`}
+            data-tip={`Color: ${colorName(color)}`}
+            aria-haspopup="menu"
+            aria-disabled={disabled || undefined}
+            onClick={(event) => !disabled && colorMenu.toggle(event.currentTarget)}
+          >
+            <i style={{ background: colorCss(color) }} />
+          </button>
+          {colorMenu.anchor && (
+            <Menu
+              anchor={colorMenu.anchor}
+              label="Color"
+              onClose={colorMenu.close}
+              items={info.palette.map((swatch) => ({
+                id: swatch.hex,
+                label: swatch.name,
+                swatch: swatch.hex,
+                radio: true,
+                checked: sameColor(hexToColor(swatch.hex), color),
+                onSelect: () => onChange({ color: hexToColor(swatch.hex) }),
+              }))}
+            />
+          )}
+        </>
+      )}
+      {info.options.includes("strokeWidth") && (
+        <OptionButton
+          label="Line width"
+          value={formatPoints(style.strokeWidth ?? 1)}
+          disabled={disabled}
+          menu={widthMenu}
+          items={STROKE_WIDTHS.map((width) => ({
+            id: String(width),
+            label: formatPoints(width),
+            radio: true,
+            checked: Math.abs(width - (style.strokeWidth ?? 1)) < 0.01,
+            onSelect: () => onChange({ strokeWidth: width }),
+          }))}
+        />
+      )}
+      {info.options.includes("opacity") && (
+        <OptionButton
+          label="Opacity"
+          value={`${Math.round((style.opacity ?? 1) * 100)}%`}
+          disabled={disabled}
+          menu={opacityMenu}
+          items={OPACITIES.map((opacity) => ({
+            id: String(opacity),
+            label: `${Math.round(opacity * 100)}%`,
+            radio: true,
+            checked: Math.abs(opacity - (style.opacity ?? 1)) < 0.01,
+            onSelect: () => onChange({ opacity }),
+          }))}
+        />
+      )}
+      {info.options.includes("fontSize") && (
+        <OptionButton
+          label="Font size"
+          value={formatPoints(style.fontSize ?? 12)}
+          disabled={disabled}
+          menu={sizeMenu}
+          items={FONT_SIZES.map((size) => ({
+            id: String(size),
+            label: formatPoints(size),
+            radio: true,
+            checked: size === style.fontSize,
+            onSelect: () => onChange({ fontSize: size }),
+          }))}
+        />
+      )}
+    </div>
+  );
+}
+
+function OptionButton({
+  label,
+  value,
+  disabled,
+  menu,
+  items,
+}: {
+  label: string;
+  value: string;
+  disabled: boolean;
+  menu: ReturnType<typeof useMenu>;
+  items: MenuEntry[];
+}) {
+  return (
+    <>
+      <button
+        type="button"
+        className={styles.optionButton}
+        aria-label={`${label}: ${value}`}
+        data-tip={label}
+        aria-haspopup="menu"
+        aria-expanded={Boolean(menu.anchor)}
+        aria-disabled={disabled || undefined}
+        onClick={(event) => !disabled && menu.toggle(event.currentTarget)}
+      >
+        <span>{value}</span>
+        <ChevronDown size={14} strokeWidth={1.5} absoluteStrokeWidth aria-hidden="true" />
+      </button>
+      {menu.anchor && <Menu anchor={menu.anchor} label={label} items={items} startOnChecked onClose={menu.close} />}
+    </>
+  );
+}

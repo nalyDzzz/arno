@@ -143,8 +143,8 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
   useEffect(() => () => window.clearTimeout(tipTimer.current), []);
 
   const overlay = useCallback<PageOverlay>(
-    (props) => <PageLayers tabId={tabId} docId={doc.docId} {...props} />,
-    [tabId, doc.docId],
+    (props) => <PageLayers tabId={tabId} doc={doc} rotation={view.rotation} {...props} />,
+    [tabId, doc, view.rotation],
   );
   // A layout effect, so the renderer is live again before the relayout effect
   // below asks it for renders after a (StrictMode) remount.
@@ -439,7 +439,8 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
   };
 
   const onPointerDown = (event: ReactPointerEvent) => {
-    const hand = live.current.view.tool === "hand" || space.current.held;
+    const { view } = live.current;
+    const hand = (view.mode === "read" && view.tool === "hand") || space.current.held;
     if (!hand || event.button !== 0) return;
     event.preventDefault();
     scroller.current!.setPointerCapture(event.pointerId);
@@ -661,6 +662,7 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
     return registerController(tabId, controller);
   }, [patch, tabId, pages]);
 
+  const handTool = (view.mode === "read" && view.tool === "hand") || spaceHeld;
   const first = range[0];
   const last = Math.min(range[1], layout.count - 1);
   const mounted: number[] = [];
@@ -673,20 +675,21 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
         className={cx(
           styles.scroller,
           darkPages && styles.darkPages,
-          (view.tool === "hand" || spaceHeld) && styles.hand,
+          handTool && styles.hand,
           dragging && styles.dragging,
         )}
         tabIndex={0}
         aria-label={doc.fileName}
         data-viewer
-        data-tool={view.tool === "hand" || spaceHeld ? "hand" : "select"}
+        data-tool={handTool ? "hand" : "select"}
+        data-mode={view.mode}
         data-rotation={view.rotation}
         onScroll={() => {
           scheduleSync();
           if (linkTip) setLinkTip(null);
         }}
         onContextMenu={onContextMenu}
-      onPointerDown={onPointerDown}
+        onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={endDrag}
         onPointerCancel={endDrag}
