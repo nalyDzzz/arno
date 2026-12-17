@@ -3,7 +3,7 @@
 // the app data folder and lists them; the UI opens or saves them. The UI has
 // no file system access to delete one: the dialog plugin widens the fs scope
 // with every path the user picks, so a remove permission would reach those
-// files too. Deleting a copy waits for an engine command.
+// files too. Only deleteRecoveryFile can discard a recovery copy.
 
 const PREFIX = "Recto-recovery-";
 

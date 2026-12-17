@@ -65,6 +65,7 @@ export type Command =
   | "redo"
   | "save"
   | "saveAs"
+  | "saveFlattenedCopy"
   | "print"
   | "settings"
   | "shortcutsSheet"

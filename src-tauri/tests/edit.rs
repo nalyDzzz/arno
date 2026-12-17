@@ -86,6 +86,7 @@ fn annotation(subtype: &str) -> NewAnnotation {
         _ => {}
     }
     NewAnnotation {
+        role: None,
         subtype: subtype.into(),
         props,
     }
@@ -108,6 +109,34 @@ fn assert_visual(a: &[u8], b: &[u8], label: &str) {
         "{label}: {} differing channels",
         a.iter().zip(b).filter(|(x, y)| x != y).count()
     );
+}
+
+#[test]
+fn saved_text_box_wraps_words_keeps_blank_lines_and_clips() {
+    block_on(async {
+        let (_dir, path) = copy("text.pdf");
+        let id = open(&path).await;
+        let mut box_text = annotation("FreeText");
+        box_text.props.contents = Some("iii WWW\r\n\nabc".into());
+        box_text.props.font_size = Some(10.);
+        box_text.props.rect.as_mut().unwrap().width = 34.;
+        engine()
+            .create_annotation(id.clone(), 0, box_text)
+            .await
+            .unwrap();
+        save(engine(), &id, "").await;
+        let pdf = lopdf::Document::load(&path).unwrap();
+        let stream = widget_ap(&pdf, 0).as_stream().unwrap();
+        let ops = String::from_utf8(stream.get_plain_content().unwrap()).unwrap();
+        assert!(ops.contains("0 0 34 30 re W n"), "{ops}");
+        let lines: Vec<_> = ops
+            .split(" Tm <")
+            .skip(1)
+            .map(|s| s.split('>').next().unwrap())
+            .collect();
+        assert_eq!(lines, ["69696920", "575757", "", "616263"]);
+        engine().close(id).await.unwrap();
+    })
 }
 
 #[test]
@@ -166,7 +195,7 @@ fn every_subtype_crud_history_appearance_and_persistence() {
             e.undo(id.clone()).await.unwrap();
             assert_eq!(
                 annotations(&id, page).await.last().unwrap().color,
-                [50, 80, 240]
+                Some([50, 80, 240])
             );
             e.redo(id.clone()).await.unwrap();
             e.delete_annotation(id.clone(), page, key.clone())
@@ -219,7 +248,7 @@ fn every_subtype_crud_history_appearance_and_persistence() {
             assert_eq!(a.id, key);
             assert_eq!(a.subtype, *kind);
             assert_eq!(a.rect, rect());
-            assert_eq!(a.color, [80, 150, 30]);
+            assert_eq!(a.color, Some([80, 150, 30]));
             assert_eq!(a.opacity, 0.65);
             assert_eq!(a.author, "Recto");
             assert_eq!(a.contents, "Updated");
@@ -240,6 +269,46 @@ fn every_subtype_crud_history_appearance_and_persistence() {
     });
 }
 
+#[test]
+fn stamp_subject_controls_history_even_after_reopen() {
+    block_on(async {
+        let e = engine();
+        for role in ["signature", "initials"] {
+            let (_dir, path) = copy("mixed.pdf");
+            let id = open(&path).await;
+            let mut stamp = annotation("Stamp");
+            stamp.role = Some(serde_json::from_str(&format!("\"{role}\"")).unwrap());
+            let created = e.create_annotation(id.clone(), 1, stamp).await.unwrap();
+            assert_eq!(created.undo_label.unwrap(), format!("Add {role}"));
+            e.save_document(id.clone()).await.unwrap();
+            e.close(id).await.unwrap();
+            let id = open(&path).await;
+            let key = annotations(&id, 1).await.pop().unwrap().id;
+            let moved = e
+                .update_annotation(
+                    id.clone(),
+                    1,
+                    key.clone(),
+                    AnnotationPatch {
+                        rect: Some(rect()),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+            assert_eq!(moved.undo_label.unwrap(), format!("Move {role}"));
+            assert_eq!(
+                e.flatten_annotation(id.clone(), 1, key)
+                    .await
+                    .unwrap()
+                    .undo_label
+                    .unwrap(),
+                format!("Flatten {role}")
+            );
+            e.close_document(id, true).await.unwrap();
+        }
+    })
+}
 #[test]
 fn read_only_error_save_as_and_signature_flatten() {
     block_on(async {
@@ -290,6 +359,27 @@ fn read_only_error_save_as_and_signature_flatten() {
 }
 
 #[test]
+fn omitted_note_color_is_distinct_from_black() {
+    block_on(async {
+        let (_dir, path) = copy("annotation.pdf");
+        let mut pdf = lopdf::Document::load(&path).unwrap();
+        let key = pdf
+            .get_dictionary(pdf.get_pages()[&1])
+            .unwrap()
+            .get(b"Annots")
+            .unwrap()
+            .as_array()
+            .unwrap()[0]
+            .as_reference()
+            .unwrap();
+        pdf.get_dictionary_mut(key).unwrap().remove(b"C");
+        pdf.save(&path).unwrap();
+        let id = open(&path).await;
+        assert_eq!(annotations(&id, 0).await[0].color, None);
+        engine().close(id).await.unwrap();
+    })
+}
+#[test]
 fn foreign_annotations_replies_and_repeated_incremental_save() {
     block_on(async {
         let e = engine();
@@ -298,6 +388,8 @@ fn foreign_annotations_replies_and_repeated_incremental_save() {
         let note = annotations(&id, 0).await.pop().unwrap();
         assert_eq!(note.contents, "Check the water level.");
         assert_eq!(note.subtype, "Text");
+        assert!(note.editable.movable && note.editable.contents && !note.editable.restyle);
+        assert!(note.locked_reason.is_some());
         let mut reply = annotation("Text");
         reply.props.in_reply_to = Some(note.id.clone());
         let key = e
@@ -331,6 +423,7 @@ fn foreign_annotations_replies_and_repeated_incremental_save() {
         let id = open(&path).await;
         let link = annotations(&id, 0).await.pop().unwrap();
         assert!(link.read_only);
+        assert!(!link.editable.movable && !link.editable.contents && !link.editable.restyle);
         assert_eq!(
             e.delete_annotation(id.clone(), 0, link.id)
                 .await
@@ -433,7 +526,7 @@ fn group_form(xfa: bool) -> (tempfile::TempDir, String) {
         let radio=pdf.add_object(dictionary!{"Subtype"=>"Widget","Parent"=>group,"AP"=>dictionary!{"N"=>on},"AS"=>if i==0{"First"}else{"Off"},"Rect"=>vec![20.into(),20.into(),40.into(),40.into()]});
         kids.push(O::Reference(radio));
         let choice=pdf.add_object(dictionary!{"Subtype"=>"Widget","FT"=>"Ch","T"=>text_string(&format!("city{i}")),"Ff"=>if i==0{1<<17}else{0},
-            "Opt"=>vec![O::Array(vec![text_string("DEN"),text_string("Denver")]),text_string("Dallas")],
+            "Opt"=>vec![O::Array(vec![text_string("DEN"),text_string("Denver")]),text_string("Dallas"),text_string("Aspen")], "DA"=>text_string("/Helv 0 Tf 0 g"),
             "Rect"=>vec![50.into(),30.into(),130.into(),60.into()]});
         fields.push(O::Reference(choice));
         let key=pdf.add_object(dictionary!{"Type"=>"Page","Resources"=>dictionary!{},"Parent"=>pages,"MediaBox"=>vec![0.into(),0.into(),200.into(),200.into()],"Annots"=>vec![radio.into(),choice.into()]});
@@ -456,6 +549,87 @@ fn group_form(xfa: bool) -> (tempfile::TempDir, String) {
     (dir, path.to_string_lossy().into_owned())
 }
 #[test]
+fn tab_order_uses_page_tabs_and_structure_references() {
+    block_on(async {
+        use lopdf::dictionary;
+        for (mode, reverse) in [("A", false), ("R", true), ("C", false), ("S", true)] {
+            let (_dir, path) = group_form(false);
+            let mut pdf = lopdf::Document::load(&path).unwrap();
+            let page = pdf.get_pages()[&1];
+            let d = pdf.get_dictionary_mut(page).unwrap();
+            d.set("Tabs", mode);
+            let refs = d.get(b"Annots").unwrap().as_array().unwrap().clone();
+            let kids = refs
+                .into_iter()
+                .rev()
+                .map(|r| lopdf::Object::Dictionary(dictionary! {"Type"=>"OBJR","Obj"=>r}))
+                .collect::<Vec<_>>();
+            pdf.catalog_mut()
+                .unwrap()
+                .set("StructTreeRoot", dictionary! {"K"=>kids});
+            pdf.save(&path).unwrap();
+            let id = open(&path).await;
+            let a = fields(&id, 0).await;
+            assert_eq!(a[0].tab_order > a[1].tab_order, reverse, "{mode}");
+            assert!(fields(&id, 1).await[0].tab_order > a[0].tab_order);
+            engine().close(id).await.unwrap();
+        }
+    })
+}
+#[test]
+fn list_box_scrolls_and_paints_visible_rows() {
+    block_on(async {
+        let (_dir, path) = group_form(false);
+        let mut pdf = lopdf::Document::load(&path).unwrap();
+        let page = pdf.get_dictionary(pdf.get_pages()[&2]).unwrap();
+        let choice = page.get(b"Annots").unwrap().as_array().unwrap()[1]
+            .as_reference()
+            .unwrap();
+        pdf.get_dictionary_mut(choice)
+            .unwrap()
+            .set("Rect", vec![50.into(), 30.into(), 130.into(), 70.into()]);
+        pdf.save(&path).unwrap();
+        let id = open(&path).await;
+        engine()
+            .set_form_value(
+                id.clone(),
+                1,
+                fields(&id, 1).await[1].id.clone(),
+                "Aspen".into(),
+            )
+            .await
+            .unwrap();
+        save(engine(), &id, "").await;
+        let pdf = lopdf::Document::load(&path).unwrap();
+        let page = pdf.get_dictionary(pdf.get_pages()[&2]).unwrap();
+        let widget = pdf
+            .get_dictionary(
+                page.get(b"Annots").unwrap().as_array().unwrap()[1]
+                    .as_reference()
+                    .unwrap(),
+            )
+            .unwrap();
+        assert_eq!(widget.get(b"TI").unwrap().as_i64().unwrap(), 1);
+        let ap = widget
+            .get_deref(b"AP", &pdf)
+            .unwrap()
+            .as_dict()
+            .unwrap()
+            .get_deref(b"N", &pdf)
+            .unwrap()
+            .as_stream()
+            .unwrap();
+        let ops = String::from_utf8(ap.get_plain_content().unwrap()).unwrap();
+        let dallas = ops.find("<44616C6C6173>").unwrap();
+        let highlight = ops.find("0.6 0.75 0.86 rg").unwrap();
+        let aspen = ops.find("<417370656E>").unwrap();
+        assert!(dallas < highlight && highlight < aspen);
+        assert!(!ops.contains("<44656E766572>"));
+        assert_eq!(ops.matches("/Helv 12 Tf").count(), 2);
+        engine().close(id).await.unwrap();
+    })
+}
+#[test]
 fn cross_page_radio_choice_values_page_flatten_and_xfa() {
     block_on(async {
         let e = engine();
@@ -465,6 +639,8 @@ fn cross_page_radio_choice_values_page_flatten_and_xfa() {
         let b = fields(&id, 1).await;
         assert_eq!(a[0].group_id, b[0].group_id);
         assert_eq!(b[0].kind, FieldKind::Radio);
+        assert_eq!(b[0].checked, Some(false));
+        assert_eq!(b[0].value, "Off");
         assert_eq!(a[1].kind, FieldKind::Combo);
         assert_eq!(b[1].kind, FieldKind::List);
         assert_eq!(a[1].options[0].label, "Denver");
@@ -931,9 +1107,9 @@ fn imported_styles_appearances_and_thread_removal() {
         let before = lopdf::Document::load(&path).unwrap();
         let id = open(&path).await;
         let list = annotations(&id, 0).await;
-        assert_eq!(list[0].color, [255, 0, 0]);
+        assert_eq!(list[0].color, Some([255, 0, 0]));
         assert_eq!(list[0].font_size, 24.);
-        assert_eq!(list[1].color, [0, 0, 255]);
+        assert_eq!(list[1].color, Some([0, 0, 255]));
         assert_eq!(list[1].stroke_width, 3.);
         for a in list
             .iter()
@@ -1165,6 +1341,9 @@ fn signature_widget_survives_flatten_and_checkbox_keeps_original_on_state() {
                 .unwrap();
             save(e, &id, "").await;
             let pdf = lopdf::Document::load(&path).unwrap();
+            let button = &fields(&id, 0).await[0];
+            assert_eq!(button.checked, Some(value != "Off"));
+            assert_eq!(button.value, value);
             let states = widget_ap(&pdf, 0).as_dict().unwrap();
             assert!(states.has(b"Off"));
             assert_eq!(
@@ -1220,6 +1399,57 @@ fn undo_restores_discarded_objects_after_save_and_rebase() {
 }
 
 #[test]
+fn flattened_copy_preserves_live_edits_history_and_signature_fields() {
+    block_on(async {
+        let e = engine();
+        for name in ["form.pdf", "signed.pdf", "annotation.pdf"] {
+            let (dir, path) = copy(name);
+            let original = fs::read(&path).unwrap();
+            let id = open(&path).await;
+            e.create_annotation(id.clone(), 0, annotation("Square"))
+                .await
+                .unwrap();
+            let before = e.get_edit_state(id.clone()).await.unwrap();
+            let target = dir.path().join("flat.pdf").to_string_lossy().into_owned();
+            e.save_flattened_copy(id.clone(), target.clone())
+                .await
+                .unwrap();
+            assert_eq!(
+                e.save_flattened_copy(id.clone(), target.clone())
+                    .await
+                    .unwrap_err()
+                    .code,
+                ErrorCode::PathExists
+            );
+            check(&target, "", name == "signed.pdf");
+            let out = open(&target).await;
+            assert!(
+                annotations(&out, 0)
+                    .await
+                    .iter()
+                    .all(|a| a.subtype == "Widget")
+            );
+            let remaining = fields(&out, 0).await;
+            assert_eq!(remaining.len(), usize::from(name == "signed.pdf"));
+            assert!(remaining.iter().all(|f| f.kind == FieldKind::Signature));
+            assert_eq!(
+                e.get_edit_state(id.clone()).await.unwrap().undo_label,
+                before.undo_label
+            );
+            assert!(
+                annotations(&id, 0)
+                    .await
+                    .iter()
+                    .any(|a| a.subtype == "Square")
+            );
+            assert!(!e.undo(id.clone()).await.unwrap().dirty);
+            assert_eq!(fs::read(&path).unwrap(), original);
+            e.close(id).await.unwrap();
+            e.close(out).await.unwrap();
+        }
+    })
+}
+#[test]
 fn certification_limits_changes_even_when_signed_bytes_are_preserved() {
     block_on(async {
         let e = engine();
@@ -1229,6 +1459,13 @@ fn certification_limits_changes_even_when_signed_bytes_are_preserved() {
             !info.permissions.modify && !info.permissions.annotate && info.permissions.fill_forms
         );
         let id = info.doc_id;
+        assert_eq!(
+            e.save_flattened_copy(id.clone(), format!("{path}.flat.pdf"))
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::Restricted
+        );
         assert_eq!(
             e.create_annotation(id.clone(), 0, annotation("Square"))
                 .await

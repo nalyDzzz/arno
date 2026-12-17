@@ -288,7 +288,7 @@ impl Editor {
         self.file.new_document.max_id = reserved;
         result
     }
-    fn write_candidate(&self, out: &mut File) -> Result<()> {
+    pub(super) fn write_candidate(&self, out: &mut File) -> Result<()> {
         use std::io::Seek;
         let base = self.file.get_prev_documents_bytes();
         if let Some(mut lock) = self.lock.as_ref().filter(|_| self.repaired.is_none()) {
@@ -307,7 +307,7 @@ impl Editor {
 }
 
 impl Document {
-    fn verify_candidate(&self, path: &Path) -> Result<IncrementalDocument> {
+    pub(super) fn verify_candidate(&self, path: &Path) -> Result<IncrementalDocument> {
         let editor = self
             .editor
             .as_ref()
@@ -340,9 +340,9 @@ impl Document {
 
     // Use the last published suffix, even during unwinding of a later edit.
     // Never serialize a half-swapped object graph or use a failed page handle.
-    pub(in crate::engine) fn recover(&self, dir: &Path) -> Result<()> {
+    pub(in crate::engine) fn recover(&self, dir: &Path) -> Result<Option<std::path::PathBuf>> {
         let Some(editor) = self.editor.as_ref().filter(|_| self.dirty()) else {
-            return Ok(());
+            return Ok(None);
         };
         std::fs::create_dir_all(dir).map_err(io_error)?;
         let name = Path::new(&self.path)
@@ -361,9 +361,9 @@ impl Document {
         editor.write_candidate(tmp.as_file_mut())?;
         self.verify_candidate(tmp.path())?;
         let destination = tmp.path().with_extension("pdf");
-        tmp.persist_noclobber(destination)
+        tmp.persist_noclobber(&destination)
             .map_err(|e| failed(e.error))?;
-        Ok(())
+        Ok(Some(destination))
     }
 
     pub(super) fn publish_verified(

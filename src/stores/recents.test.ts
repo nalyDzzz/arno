@@ -101,6 +101,8 @@ describe("settings and view helpers", () => {
       darkPages: false,
       highlightFields: false,
     });
+    expect(sanitizeSettings({ commentAuthor: "" }).commentAuthor).toBe("");
+    expect(sanitizeSettings(null).commentAuthor).toBeUndefined();
     expect(clampSidebarWidth(100)).toBe(168);
   });
 

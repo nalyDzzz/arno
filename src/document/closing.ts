@@ -2,7 +2,7 @@
 // Closing tabs and the window with unsaved work: the prompt's state, and the
 // real dependencies for closeFlow.ts.
 import { create } from "zustand";
-import { asAppError, confirmWindowClose, onCloseRequested } from "../lib/api";
+import { asAppError, confirmWindowClose, deleteRecoveryFile, onCloseRequested } from "../lib/api";
 import { closeWindow } from "../lib/api/window";
 import { useEdits } from "../stores/edits";
 import { useTabs, type DocTab } from "../stores/tabs";
@@ -71,7 +71,10 @@ const deps: WindowCloseDeps = {
   async closeTab(tabId, discard) {
     const tab = docTabs().find((item) => item.id === tabId);
     await useTabs.getState().closeTab(tabId, discard);
-    if (discard && tab?.recovered) dismissRecovery(tab.recovered.recoveryPath);
+    if (discard && tab?.recovered) {
+      await deleteRecoveryFile(tab.recovered.recoveryPath);
+      dismissRecovery(tab.recovered.recoveryPath);
+    }
   },
   confirm: (requestId) => confirmWindowClose(requestId),
   requestClose: () => closeWindow(),

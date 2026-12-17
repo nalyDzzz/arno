@@ -23,7 +23,7 @@ mod preview;
 mod save;
 mod stamps;
 mod tags;
-pub use annotations::{Annotation, AnnotationPatch, NewAnnotation};
+pub use annotations::{Annotation, AnnotationPatch, NewAnnotation, StampRole};
 pub use save::{SaveOptions, SaveResult};
 
 use super::{

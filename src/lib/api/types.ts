@@ -277,15 +277,18 @@ export interface AnnotationPatch {
   imagePng?: number[];
 }
 export interface NewAnnotation extends AnnotationPatch {
+  role?: "signature" | "initials";
   subtype: AnnotationSubtype;
   rect: Rect;
 }
-export interface Annotation extends AnnotationPatch {
+export interface Annotation extends Omit<AnnotationPatch, "color"> {
+  editable: { move: boolean; restyle: boolean; contents: boolean };
+  lockedReason?: string;
   id: string;
   subtype: string;
   readOnly: boolean;
   rect: Rect;
-  color: Color;
+  color: Color | null;
   opacity: number;
   contents: string;
   author: string;
@@ -306,6 +309,7 @@ export interface FormOption {
   label: string;
 }
 export interface FormField {
+  tabOrder: number;
   id: string;
   name: string;
   rect: Rect;
@@ -441,4 +445,12 @@ export interface JobResult {
   rewrite?: RewriteResult;
   paths: string[];
   edit?: EditResult;
+}
+
+export interface RecoveryFile {
+  path: string;
+  originalPath?: string;
+  fileName: string;
+  modified: string;
+  size: number;
 }

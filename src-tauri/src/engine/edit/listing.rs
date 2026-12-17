@@ -97,7 +97,20 @@ impl Handle<'_> {
                     }
                 })
                 .collect();
+            let checked = button.then(|| {
+                if state.is_empty() {
+                    api.FPDFAnnot_IsChecked(form, a) != 0
+                } else {
+                    state != "Off"
+                }
+            });
+            let value = if checked == Some(false) {
+                "Off".into()
+            } else {
+                value
+            };
             FormField {
+                tab_order: 0,
                 id,
                 rect: self.rect(d, 0),
                 kind,
@@ -114,13 +127,7 @@ impl Handle<'_> {
                         "On".into()
                     }
                 }),
-                checked: button.then(|| {
-                    if state.is_empty() {
-                        api.FPDFAnnot_IsChecked(form, a) != 0
-                    } else {
-                        state != "Off"
-                    }
-                }),
+                checked,
                 read_only: flags & 1 != 0
                     || matches!(kind, Button | Signature | Unknown)
                     || (kind == List && flags & (1 << 21) != 0),
@@ -214,13 +221,16 @@ impl Handle<'_> {
             Ok(Annotation {
                 id,
                 rect,
-                color: rgb.unwrap_or(color),
+                color: (subtype != "Text" || api.FPDFAnnot_HasKey(a, "C") != 0)
+                    .then_some(rgb.unwrap_or(color)),
                 stroke_width,
                 line_endings,
                 line,
                 quads,
                 ink_paths,
                 in_reply_to,
+                editable: Default::default(),
+                locked_reason: Some("This annotation is locked or unsupported."),
                 read_only: !annotations::SUPPORTED.contains(&subtype.as_str())
                     || flags & (64 | 128 | 512) != 0,
                 subtype,

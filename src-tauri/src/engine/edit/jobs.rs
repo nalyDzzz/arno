@@ -325,6 +325,71 @@ impl Engine {
         .await
     }
 
+    pub async fn save_flattened_copy(&self, id: DocId, path: String) -> Result<()> {
+        let path = PathBuf::from(path);
+        preflight(std::iter::once(Ok(path.clone())))?;
+        // Pin exactly the published bytes (including unsaved edits). Neither
+        // flatten operation is allowed to touch the source editor or history.
+        let (input, password) = self
+            .document(id, move |doc| {
+                require(doc.permissions.modify)?;
+                if doc.needs_repair {
+                    return Err(repair());
+                }
+                let mut temp = tempfile::NamedTempFile::new()?;
+                if let Some(editor) = &doc.editor {
+                    editor.write_candidate(temp.as_file_mut())?;
+                } else {
+                    std::io::copy(&mut locked(&doc.path)?, temp.as_file_mut())?;
+                }
+                Ok((temp.into_temp_path(), doc.password.clone()))
+            })
+            .await?;
+        let staged = self
+            .pdfium_op(move |pdfium| {
+                let (mut copy, _) = document::open(
+                    pdfium,
+                    String::new(),
+                    input.to_string_lossy().into_owned(),
+                    password.as_deref(),
+                )?;
+                let editor = copy.editor()?;
+                if editor
+                    .get(editor.dict(editor.catalog_id()?)?, b"Perms")
+                    .and_then(|v| v.as_dict().ok())
+                    .is_some_and(|p| p.has(b"DocMDP"))
+                {
+                    return Err(AppError::new(
+                        ErrorCode::Restricted,
+                        "Cannot flatten a certified document",
+                    ));
+                }
+                if editor.form()?.is_some() {
+                    copy.flatten_form(None)?;
+                }
+                copy.flatten_comments()?;
+                let mut temp = temporary(&path)?;
+                copy.editor()?.write_candidate(temp.as_file_mut())?;
+                copy.verify_candidate(temp.path())?;
+                Ok(Staged {
+                    temp: temp.into_temp_path(),
+                    path,
+                })
+            })
+            .await?;
+        background(move || {
+            publish(
+                vec![staged],
+                &Progress {
+                    cancelled: Arc::default(),
+                    send: Arc::new(|_| true),
+                },
+            )
+            .map(|_| ())
+        })
+        .await
+    }
+
     pub fn cancel_organize_job(&self, id: &str) {
         if let Some(flag) = self.jobs.0.lock().unwrap().get(id) {
             flag.store(true, Ordering::Release);

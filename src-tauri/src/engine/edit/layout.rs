@@ -35,7 +35,13 @@ fn lines(value: &[u8], size: f32, width: f32, wrap: bool) -> Vec<&[u8]> {
             for (i, c) in line.iter().enumerate() {
                 used += advance(std::slice::from_ref(c), size);
                 if used > width {
-                    end = if space > 0 { space } else { i.max(1) };
+                    end = if *c == b' ' {
+                        i + 1
+                    } else if space > 0 {
+                        space
+                    } else {
+                        i.max(1)
+                    };
                     break;
                 }
                 if *c == b' ' {
@@ -136,6 +142,18 @@ impl Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn text_box_breaks_use_helvetica_widths_and_hard_lines() {
+        assert_eq!(
+            lines(b"iii WWW\n\nabc", 10., 30., true),
+            [b"iii ".as_slice(), b"WWW", b"", b"abc"]
+        );
+        assert_eq!(lines(b"WWWW", 10., 20., true), [b"WW", b"WW"]);
+        assert_eq!(
+            lines(b"iii iii", 10., 14., true),
+            [b"iii ".as_slice(), b"iii"]
+        );
+    }
     #[test]
     fn wrap_auto_size_alignment_and_comb() {
         let mut layout = Layout {

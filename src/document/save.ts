@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Save and Save as (ARCHITECTURE "IPC contract (phase 2)"). Both append an
 // incremental update; Save as also moves the open document to the new path.
-import { asAppError, saveDocument, saveDocumentAs } from "../lib/api";
+import { asAppError, saveDocument, saveDocumentAs, saveFlattenedCopy } from "../lib/api";
 import { chooseSavePath } from "../lib/api/dialogs";
 import { showInFolder } from "../lib/api/files";
 import type { AppError, SaveResult } from "../lib/api/types";
@@ -138,4 +138,23 @@ async function releaseOtherTab(tab: DocTab, target: string): Promise<boolean> {
 /** The folder shown under a recovered document's name. */
 export function recoveredFrom(tab: DocTab) {
   return tab.recovered?.originalPath ? folderOf(tab.recovered.originalPath) : undefined;
+}
+
+export async function exportFlattened(tabId: string) {
+  const tab = findTab(tabId);
+  if (!tab?.doc) return;
+  const { docId } = tab.doc;
+  try {
+    const path = await chooseSavePath(suggestedSavePath(tab)?.replace(/\.pdf$/i, " - flattened.pdf"));
+    if (!path) return;
+    await saveFlattenedCopy(docId, path);
+    showToast({ kind: "success", text: `Saved flattened copy as ${fileName(path)}` });
+  } catch (cause) {
+    const error = asAppError(cause);
+    if (error.code !== "cancelled") {
+      showToast({ kind: "error", text: error.code === "pathExists"
+        ? "Choose a new filename for the flattened copy."
+        : editErrorText(error, "flatten") });
+    }
+  }
 }

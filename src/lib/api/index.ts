@@ -23,6 +23,7 @@ import type {
   SaveOptions,
   DocId,
   CloseRequest,
+  RecoveryFile,
   OpenedDocument,
   OcrEvent,
   OcrJobId,
@@ -96,9 +97,17 @@ export function confirmWindowClose(requestId: string) {
   return invoke<void>("confirmWindowClose", { requestId });
 }
 
+export function defaultCommentAuthor() {
+  return invoke<string>("defaultCommentAuthor", {});
+}
+
 /** Open a selected recovery copy via openDocument, then Save As. */
 export function listRecoveryFiles() {
-  return invoke<string[]>("listRecoveryFiles", {});
+  return invoke<RecoveryFile[]>("listRecoveryFiles", {});
+}
+
+export function deleteRecoveryFile(path: string) {
+  return invoke<void>("deleteRecoveryFile", { path });
 }
 
 export function closeDocument(docId: DocId, force = false) {
@@ -271,6 +280,10 @@ export function undo(docId: DocId) {
 
 export function redo(docId: DocId) {
   return invoke<EditResult>("redo", { docId });
+}
+
+export function saveFlattenedCopy(docId: DocId, path: string) {
+  return invoke<void>("saveFlattenedCopy", { docId, path });
 }
 
 export function saveDocument(docId: DocId) {

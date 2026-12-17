@@ -247,27 +247,15 @@ command since events may arrive before the promise resolves.
 - `scaling` is `"fit"` (default), `"actualSize"` (can clip), or `"shrink"`
   (never enlarge). `autoRotate`, `center` and `includeAnnotations` default to
   true. The last includes printable annotations and form values together.
-  `printAsImage` defaults to false.
+  `printAsImage` is accepted for compatibility.
 - Cancellation in the dialog resolves to `{kind:"cancelled"}` and sends
   `{kind:"cancelled"}`. Setup failures reject with AppError. Success resolves
   to `{kind:"started", jobId}`. The engine sends
   `{kind:"progress", pagesPrinted, pageCount}` after each page, then one
   terminal event with kind `done`, `cancelled` or `error` (with `error: AppError`).
   Done means the spooler accepted the job. `cancelPrint(jobId)` is idempotent.
-- The dialog and StartDoc (which can prompt for an output file) run outside
-  the engine. One background slice prints one page. Cancellation and close
-  abort the spool job between pages. A change to the published revision
-  aborts with `invalidEdit`. A driver call can delay the next slice.
-- Effective PDF permissions are checked before the dialog. Printing disabled
-  gives `restricted`. Low-quality-only forces a bitmap capped at 150 dpi.
-  Image mode, pages requiring form widget painting and destinations above
-  128 Mi pixels use up to 300 dpi with a 16 Mi pixel budget. This bounds
-  the intermediate bitmap even on very large sheets. Other pages use
-  PDFium's GDI print renderer. PDFium 8179 sent glyph outlines to Microsoft
-  Print to PDF. The resulting text was sharp but could not be extracted.
-  Run `cargo test --manifest-path src-tauri/Cargo.toml --lib engine::print -- --nocapture`
-  to repeat the extraction and vector checks. The spool tests use temporary
-  files and skip when that virtual printer is absent.
+- PrintDlgEx runs on the main STA. A dedicated thread owns the printer DC, StartDoc, driver prompts, StartPage, StretchDIBits, EndPage and EndDoc or AbortDoc. Driver prompts are owned by the main window. For Microsoft Print to PDF a Windows Save dialog collects the output path before StartDoc, preventing the driver from choosing another foreground application as owner. The engine renders at most two outstanding page bitmaps in background slices. It never waits on a driver. Cancel and document close signal the thread and dismiss its prompts. A revision check before each render and before committing aborts a changed document with invalidEdit.
+- Permissions are checked before the dialog. Disabled printing gives restricted. Low-quality printing is capped at 150 dpi, otherwise 300 dpi. Each BGRA page is limited to 16 Mi pixels. All jobs use the bitmap path, including requests with the legacy printAsImage option set to false. Run the engine::print tests for simulated blocked drivers and Microsoft Print to PDF output checks.
 
 ## Editing and saving (phases 2 to 4)
 
@@ -294,6 +282,7 @@ interface EditResult {
   dirty: boolean; canUndo: boolean; canRedo: boolean
   undoLabel?: string; redoLabel?: string; annotationId?: string
 }
+defaultCommentAuthor(): string // Windows display name or user name, used until changed or cleared in Settings
 getEditState(docId): EditResult
 undo(docId): EditResult
 redo(docId): EditResult
@@ -301,7 +290,10 @@ closeDocument(docId, force?: boolean): void
 event "close-requested": { docIds: DocId[], requestId: string }
 onCloseRequested(handler): Promise<UnlistenFn>
 confirmWindowClose(requestId: string): Promise<void>
-listRecoveryFiles(): Promise<string[]>
+interface RecoveryFile { path: string; originalPath?: string; fileName: string; modified: string; size: number }
+listRecoveryFiles(): Promise<RecoveryFile[]>
+deleteRecoveryFile(path: string): Promise<void>
+saveFlattenedCopy(docId, path: string): void
 saveDocument(docId): SaveResult
 saveDocumentAs(docId, path: string, options?: { incremental: boolean }): SaveResult
 interface SaveResult extends EditResult { path: string; fileName: string; fileSize: number }
@@ -316,9 +308,11 @@ interface AnnotationPatch {
   lineEndings?: [string, string]; icon?: string; inReplyTo?: string
   imagePng?: number[] // input only, transparent PNG bytes
 }
-interface NewAnnotation extends AnnotationPatch { subtype: AnnotationSubtype; rect: Rect }
-interface Annotation extends AnnotationPatch {
-  id: string; subtype: string; readOnly: boolean; rect: Rect; color: Color
+interface NewAnnotation extends AnnotationPatch { role?: "signature" | "initials"; subtype: AnnotationSubtype; rect: Rect }
+interface Annotation extends Omit<AnnotationPatch, "color"> {
+  editable: { move: boolean; restyle: boolean; contents: boolean };
+  lockedReason?: string;
+  id: string; subtype: string; readOnly: boolean; rect: Rect; color: Color | null
   opacity: number; contents: string; author: string; modified: string
 }
 listAnnotations(docId, pageIndex): Annotation[]
@@ -328,6 +322,7 @@ deleteAnnotation(docId, pageIndex, id: string): EditResult
 flattenAnnotation(docId, pageIndex, id: string): EditResult
 
 interface FormField {
+  tabOrder: number // document-wide, sparse
   id: string; name: string; rect: Rect
   kind: "text" | "checkbox" | "radio" | "combo" | "list" | "button" | "signature" | "unknown"
   value: string; options: { value: string; label: string }[]
@@ -342,8 +337,9 @@ flattenForm(docId, pageIndex?: number): EditResult
 
 - Selection is inclusive, in extraction order in either drag direction. Empty pages return empty text and quads.
 - New markup accepts selection quads. Ink needs paths, a Line accepts endpoints and None/OpenArrow/ClosedArrow endings, a Stamp needs an image. Opacity is 0–1. A rect-only patch transforms existing points with the rect. Imported annotations retain their appearance. Unsupported style or rich-content changes return unsupportedAnnotation. Deleting or flattening the parent removes its popups and reply tree. Create returns the new annotationId. Use flattenAnnotation on a signature Stamp to paint it permanently into page content. This does not sign with a certificate.
-- Set button states by exportValue or "Off", choices by option value. A group update, reset or flatten is one undo step even across pages. Flatten only the requested widgets, keeping other annotations interactive.
+- Unchecked checkboxes and radio buttons report checked=false and value="Off". Set button states by exportValue or "Off", choices by option value. A group update, reset or flatten is one undo step even across pages. Flatten only the requested widgets, keeping other annotations interactive.
 - DocumentInfo gains dirty, needsRepair and permissions { annotate, fillForms, modify } for the effective password and PDFium-reported DocMDP certification permissions. Repaired tables and files with bytes before the PDF header are view-only (needsRepair). Disallowed edits return restricted. Flatten also requires modify. Query getEditState for current status and revisions. For edits, invalidate changedPages only. RenderRequest accepts revision (cache key) and hideAnnotations (default false, widgets stay visible). Ignore late bitmaps for obsolete revisions. Close refuses dirty documents unless forced.
+- Save flattened copy snapshots the published revision including unsaved edits. It flattens annotations and non-signature widgets on that copy, verifies the incremental output and publishes to a new name only. The current path, dirty state and history are unchanged. Certified files are refused. Earlier revisions remain recoverable, so flattening is unsuitable for redaction.
 - Save appends an incremental revision. Save As also appends incrementally and switches the open path. Explicit incremental=false returns unsupported. Clean in-place Save writes nothing. Both retain docId. The save point determines dirty, including after undo and redo. Preserving signed bytes does not imply that a certification policy permits the change.
 - Additional AppError codes are needsRepair, restricted, unsupportedCharacters, readOnlyFile, unsupportedAnnotation, unsupportedXfa, saveFailed, unsavedChanges and invalidEdit. Unknown or locked annotations are listed read-only.
 
@@ -358,13 +354,13 @@ incremental revisions. This keeps the reader open path lazy. Record inverse
 object changes per action and open the proposed revision with PDFium before
 publishing it. No PDFium handles leave the engine thread. No PDF objects or file handles cross IPC.
 
-- Both listing commands use PDFium, including on view-only files. IDs are opaque and stable for the open document. The first edit loads the source bytes and object table, freezing ordinal IDs before insertions or removals. PDFium exposes choice labels and sometimes omits an unchecked export state. Accept the returned label or On token and resolve it to the stored value at edit time. An edit preview serves reads from the locked file plus an incremental suffix streamed to an anonymous temporary file. Only changed objects are serialized for the preview. Geometry stays valid because these edits preserve page boxes and rotation.
+- Both listing commands use PDFium, including on view-only files. IDs are opaque and stable for the open document. Listing supported annotations or form widgets also consults the object table for editability and focus order. The first such access or edit loads the source bytes and object table, freezing ordinal IDs before insertions or removals. PDFium exposes choice labels and sometimes omits an unchecked export state. Accept the returned label or On token and resolve it to the stored value at edit time. An edit preview serves reads from the locked file plus an incremental suffix streamed to an anonymous temporary file. Only changed objects are serialized for the preview. Geometry stays valid because these edits preserve page boxes and rotation.
 - Each document keeps at most 100 undo and redo actions combined, with a 32 MiB budget for estimated object storage. Always keep the newest entry, even if a single undo or redo exceeds that budget. Private appearance streams are reused and Flate-compressed when beneficial. Unreachable new objects are omitted. History entries swap previous indirect objects with replacements, preserving foreign dictionary entries and appearance references. Undo and redo each advance page revisions. Branching after undo gets a fresh state ID, so returning to the same stack depth cannot incorrectly mark a document clean.
 - Save writes and syncs a temporary file in the destination directory, checks the page tree and opens the candidate with PDFium. Windows uses a hidden .recto-save- temporary file, removes stale files older than a day, and uses ReplaceFileW for existing destinations or a non-overwriting move for new ones. Keep the preview on a delete-sharing source reader while releasing the locks. Retry transient sharing failures briefly. After replacement, reacquire the read lock and verify the length and SHA-256 before marking clean. A failed verification keeps the dirty preview for Save As. A failed replacement leaves the original path and save point unchanged. Incremental saves preserve history. Stream the locked prefix and reuse the exact preview suffix. Re-read the candidate with lopdf and PDFium before replacement. Reject xref recovery by either parser. On first edit a private throwaway revision assigns distinct page sizes to prove PDFium and lopdf agree on every page object, including untyped leaves.
 - Annotations have a normal Form XObject with local resources. Keep strokes and arrowheads inside the supplied rect. Text notes explicitly use NoRotate and NoZoom with a top-left anchor. PNG stamps use an RGB image and an optional grayscale soft mask. Inputs are limited to 8 MiB and 4,194,304 pixels.
-- FreeText and text/choice widget appearances use Helvetica with WinAnsi encoding. Unsupported glyphs return unsupportedCharacters with the offending code points. Form appearances use Helvetica advances, inherited DA and Q, rotation, auto size, wrapping and comb spacing. Refresh all affected widgets before clearing NeedAppearances. Flatten refuses clipped or unrepresentable values and skips signature fields. Comment strings can carry Unicode. Radio and checkbox widgets select existing named appearances or receive a fallback. Multi-select lists, pushbuttons and certificate fields are read-only. Form JavaScript is not run. Flattening paints normal appearances into page resources and removes the affected fields from the form hierarchy. Missing appearances that cannot be regenerated fail the operation.
+- FreeText wraps words at Helvetica advances, preserves explicit line breaks and clips to its bounds. FreeText and text/choice widget appearances use Helvetica with WinAnsi encoding. Unsupported glyphs return unsupportedCharacters with the offending code points. Form appearances use Helvetica advances, inherited DA and Q, rotation, auto size, wrapping and comb spacing. Refresh all affected widgets before clearing NeedAppearances. Flatten refuses clipped or unrepresentable values and skips signature fields. Comment strings can carry Unicode. Radio and checkbox widgets select existing named appearances or receive a fallback. Multi-select lists, pushbuttons and certificate fields are read-only. Form JavaScript is not run. Flattening paints normal appearances into page resources and removes the affected fields from the form hierarchy. Missing appearances that cannot be regenerated fail the operation.
 - Use closeDocument for tabs. Main-window close is intercepted on the engine queue. Clean windows close directly. For dirty documents the shell receives close-requested, can cancel by ignoring it, save and close, or explicitly discard via confirmWindowClose. A requestId is valid only for that prompt and the dirty revisions shown. Stale requests return unsavedChanges. Browser accelerators are disabled on release WebView2 windows.
-- On main-webview reload or a caught document panic, sync and verify the last published incremental revision under the app data recovery directory before discarding any dirty document. Failed copies stay in memory for retry via listRecoveryFiles. Open any returned absolute path with openDocument and restore with Save As. Encrypted copies require the original password. Recovery does not cover native crashes or power loss.
+- On main-webview reload or a caught document panic, sync and verify the last published incremental revision under the app data recovery directory before discarding any dirty document. Failed copies stay in memory for retry via listRecoveryFiles. Recovery metadata includes ISO 8601 UTC time and byte size. The original path is available within the recovering session. Discard confirms before deleting a regular recovery PDF inside the canonical recovery directory. Open any returned absolute path with openDocument and restore with Save As. Encrypted copies require the original password. Recovery does not cover native crashes or power loss.
 
 ## IPC contract (phase 3: organize)
 
@@ -671,9 +667,9 @@ interface RepairReport {
 - **Page data** (`src/document/pageEdits.ts`): annotations and form fields per page, through the same `PageDataSource` as text runs and links: loaded for mounted pages, refreshed after an edit (a mounted page keeps its old list until the new one arrives), dropped for unmounted pages. Facts found along the way (an XFA form, signature fields) go to `useDocFacts`.
 - **Annotate** (`src/annotate/`): per-tab tool, selection, editor and properties state, plus each tool's last style (persisted), in `store.ts`. Gestures, hit tests and geometry are pure functions with tests (`gesture.ts`, `geometry.ts`, `hit.ts`, `build.ts`). `AnnotationLayer` draws one focusable target per annotation on each page in Annotate mode, with handles for the selection and a ghost of a change until the page's list refreshes; a new annotation is selected once its page lists it (`whenListed`). Annotations the file locks, or whose style the engine refuses, explain why in their popover, tooltips and a toast. In Read mode, a text selection gets the quick-annotate bar (`QuickAnnotateBar.tsx`).
 - **Comments panel** (`src/sidebar/Comments.tsx`, `commentList.ts`): reads every page's annotations through the shared source, one page at a time, and follows edits. Grouping, ordering and the filter are pure and tested. Choosing a comment switches to Annotate mode and selects it there.
-- **Forms** (`src/forms/`): in Read mode, `FormLayer` puts a native control over each fillable field. Text fields are see-through: the page draws the value until the field is edited, then the control draws on white. List boxes always draw their own options. Values commit through `runEdit` with the "fill" action. FormField has no tab order, so Tab follows reading order by geometry, across pages (`fields.ts`). The form bar offers field highlights, Reset and Flatten, or says why the form can't be filled (XFA, permissions).
+- **Forms** (`src/forms/`): in Read mode, `FormLayer` puts a native control over each fillable field. Text fields are see-through: the page draws the value until the field is edited, then the control draws on white. List boxes use the PDF appearance until focused. Regeneration scrolls /TI to the selection, highlights it and paints visible rows from the top left using the DA size (12 for auto). Values commit through `runEdit` with the "fill" action. Tab and Shift+Tab follow tabOrder across pages. /Tabs R and C group rows and columns, S follows structure-tree object references, and the default is annotation array order (`fields.ts`). The form bar offers field highlights, Reset and Flatten, or says why the form can't be filled (XFA, permissions).
 - **Signatures** (`src/signature/`): made in the web view on a canvas (drawn strokes, a typed name in an installed handwriting font, or a photo with its paper removed against the local paper brightness) and exported as a trimmed transparent PNG within the engine's stamp limits. Saved ones live in the settings store; session-only ones are never written. Placing one adds a Stamp with `imagePng`; Flatten into page makes it page content.
-- **Print** (`src/print/`): `printDocument` shows the Windows print dialog over the main window, then the engine prints the chosen pages; progress and Cancel show in one toast. On current Windows 11 the dialog itself is the system's modern print dialog, hosted by the shell.
+- **Print** (`src/print/`): `printDocument` shows the Windows print dialog over the main window, then the print thread spools the chosen pages; progress and Cancel show in one toast. On current Windows 11 the dialog itself is the system's modern print dialog, hosted by the shell.
 - Window chrome: frameless window with Mica. The title bar uses `app-region: drag`, and `tauri-plugin-frame` answers `HTMAXBUTTON` over the maximize button for Snap Layouts (DESIGN 2.1).
 - System font stack (`"Segoe UI Variable", "Segoe UI", system-ui, sans-serif` on Windows). No web font downloads.
 

@@ -103,7 +103,7 @@ describe("new annotations", () => {
     expect(rect.width / rect.height).toBeCloseTo(4);
     expect(rect.x + rect.width / 2).toBeCloseTo(300);
     const stamp = signatureAnnotation(rect, new Uint8Array([137, 80, 78, 71]));
-    expect(stamp).toMatchObject({ subtype: "Stamp", imagePng: [137, 80, 78, 71] });
+    expect(stamp).toMatchObject({ subtype: "Stamp", role: "signature", imagePng: [137, 80, 78, 71] });
   });
 });
 

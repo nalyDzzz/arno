@@ -292,6 +292,12 @@ function MoreMenu({ hasDocument, doc }: { hasDocument: boolean; doc?: DocumentIn
       onSelect: () => runCommand("saveAs"),
     },
     {
+      id: "save-flattened",
+      label: "Save flattened copy…",
+      disabled: !doc?.permissions.modify || doc.needsRepair || edit?.saving,
+      onSelect: () => runCommand("saveFlattenedCopy"),
+    },
+    {
       id: "print",
       label: "Print…",
       shortcut: "Ctrl+P",

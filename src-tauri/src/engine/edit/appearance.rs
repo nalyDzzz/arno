@@ -108,6 +108,10 @@ pub(super) fn encode(value: &str) -> Result<Vec<u8>> {
 
 pub(super) fn text(resources: &mut Dictionary, value: &str, size: f32, y: f32) -> Result<String> {
     font(resources);
+    text_ops(value, size, y)
+}
+
+pub(super) fn text_ops(value: &str, size: f32, y: f32) -> Result<String> {
     let mut out = format!("BT /Helv {size} Tf 1 0 0 -1 2 {y} Tm {} TL ", size * 1.2);
     for line in value.lines() {
         out.push('<');
@@ -216,7 +220,7 @@ pub(super) fn make(
         x: p.x - r.x,
         y: p.y - r.y,
     };
-    let color = rgb(a.color);
+    let color = rgb(a.color.unwrap_or_default());
     let blend = if a.subtype == "Highlight" {
         "Multiply"
     } else {
@@ -256,12 +260,19 @@ pub(super) fn make(
         "Text" => {
             writeln!(ops,"{w} 0 0 {h} 0 0 cm .03 .03 .94 .94 re f 0.04 w 1 1 1 RG .18 .3 m .82 .3 l .18 .5 m .82 .5 l .18 .7 m .58 .7 l S").unwrap();
         }
-        "FreeText" => ops.push_str(&text(
-            &mut resources,
-            &a.contents,
-            a.font_size,
-            a.font_size,
-        )?),
+        "FreeText" => {
+            font(&mut resources);
+            ops += &format!("0 0 {w} {h} re W n ");
+            ops += &layout::Layout {
+                width: w,
+                height: h,
+                font_size: a.font_size,
+                alignment: 0,
+                multiline: true,
+                cells: None,
+            }
+            .draw(&a.contents.replace("\r\n", "\n").replace('\r', "\n"), false)?;
+        }
         "Stamp" => {
             // Imported stamps can contain arbitrary vector or image resources.
             // Wrap their original normal appearance without decoding its contents.

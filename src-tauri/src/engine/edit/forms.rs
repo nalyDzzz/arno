@@ -24,6 +24,7 @@ pub struct FormOption {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FormField {
+    pub tab_order: u64,
     pub id: String,
     pub name: String,
     pub rect: Rect,
@@ -53,6 +54,8 @@ struct Widget {
     font_size: f32,
     color: [u8; 3],
     alignment: i64,
+    list_font: Option<Object>,
+    top: usize,
 }
 
 fn reference(dict: &Dictionary, key: &[u8]) -> Option<ObjectId> {
@@ -92,6 +95,13 @@ impl Editor {
             change.set(root, catalog);
         }
         Ok(())
+    }
+
+    pub(super) fn only_signature_widgets(&self, page: u32) -> Result<bool> {
+        Ok(self
+            .widgets(page, None)?
+            .iter()
+            .all(|w| w.field.kind == FieldKind::Signature))
     }
 
     fn widgets(&self, page: u32, display: Option<Display>) -> Result<Vec<Widget>> {
@@ -206,8 +216,24 @@ impl Editor {
             .filter(|n| *n > 0);
         let form = self.form()?;
         let inherited = |key: &[u8]| get(key).or_else(|| self.get(form?, key));
-        let (size, rgb) =
-            annotations::default_style(&inherited(b"DA").map(string_value).unwrap_or_default());
+        let da = inherited(b"DA").map(string_value).unwrap_or_default();
+        let (size, rgb) = annotations::default_style(&da);
+        let list_font = (kind == List)
+            .then(|| {
+                let tokens: Vec<_> = da.split_whitespace().collect();
+                let name = tokens.windows(3).rev().find(|t| t[2] == "Tf")?[0].strip_prefix('/')?;
+                let dr = inherited(b"DR")?.as_dict().ok()?;
+                let fonts = self.get(dr, b"Font")?.as_dict().ok()?;
+                let font = fonts.get(name.as_bytes()).ok()?;
+                // Only simple fonts can consume the single-byte WinAnsi encoder.
+                let dict = self.resolve(font)?.as_dict().ok()?;
+                matches!(
+                    self.get(dict, b"Subtype")?.as_name().ok()?,
+                    b"Type1" | b"TrueType"
+                )
+                .then(|| font.clone())
+            })
+            .flatten();
         let font_size = size.filter(|s| (0.0..=500.).contains(s)).unwrap_or(12.);
         let alignment = inherited(b"Q").and_then(|o| o.as_i64().ok()).unwrap_or(0);
         let rect = display
@@ -219,6 +245,7 @@ impl Editor {
                 height: 0.,
             });
         let field = FormField {
+            tab_order: 0,
             id: self.public_id(page, key),
             name,
             rect,
@@ -245,6 +272,10 @@ impl Editor {
             font_size,
             color: rgb.unwrap_or([0; 3]),
             alignment,
+            list_font,
+            top: get(b"TI")
+                .and_then(|o| usize::try_from(o.as_i64().ok()?).ok())
+                .unwrap_or(0),
         })
     }
 }
@@ -369,24 +400,76 @@ impl Widget {
             let mut resources = Dictionary::new();
             appearance::font(&mut resources);
             ops += &format!("{} rg ", appearance::rgb(self.color));
-            let cells = if self.field.kind == FieldKind::Text && self.flags & (1 << 24) != 0 {
-                Some(
-                    self.field
-                        .max_length
-                        .ok_or_else(|| invalid("A comb field needs MaxLen"))?,
-                )
+            if self.field.kind == FieldKind::List {
+                if let Some(font) = &self.list_font {
+                    resources.set("Font", dictionary! {"Helv"=>font.clone()});
+                }
+                let size = if self.font_size == 0. {
+                    12.
+                } else {
+                    self.font_size
+                };
+                let row = size * 1.2;
+                let count = (((h - 2.) / row).floor() as usize).max(1);
+                let options = &self.field.options;
+                let selected = options.iter().position(|o| o.value == value);
+                let mut top = self.top.min(options.len().saturating_sub(count));
+                if let Some(i) = selected {
+                    top = top.clamp((i + 1).saturating_sub(count), i);
+                } else if flatten && !value.is_empty() {
+                    return Err(invalid("Unknown list selection"));
+                }
+                if !flatten {
+                    if self.key == self.owner {
+                        d.set("TI", top as i64);
+                    } else {
+                        let mut owner = change.dict(editor, self.owner)?;
+                        owner.set("TI", top as i64);
+                        change.set(self.owner, owner);
+                    }
+                }
+                ops += &format!("0 0 {w} {h} re W n ");
+                for (i, option) in options.iter().enumerate().skip(top).take(count) {
+                    let y = 1. + (i - top) as f32 * row;
+                    if selected == Some(i) {
+                        if flatten
+                            && (y + row > h
+                                || layout::advance(
+                                    &appearance::encode(&option.label.replace(['\r', '\n'], " "))?,
+                                    size,
+                                ) > w - 4.)
+                        {
+                            return Err(invalid("The selected option must fit before flattening"));
+                        }
+                        ops += &format!("q 0.6 0.75 0.86 rg 1 {y} {} {row} re f Q ", w - 2.);
+                    }
+                    ops += &appearance::text_ops(
+                        &option.label.replace(['\r', '\n'], " "),
+                        size,
+                        y + size * 0.94,
+                    )?;
+                    ops.push(' ');
+                }
             } else {
-                None
-            };
-            ops += &layout::Layout {
-                width: w,
-                height: h,
-                font_size: self.font_size,
-                alignment: self.alignment,
-                multiline: self.field.multiline,
-                cells,
+                let cells = if self.field.kind == FieldKind::Text && self.flags & (1 << 24) != 0 {
+                    Some(
+                        self.field
+                            .max_length
+                            .ok_or_else(|| invalid("A comb field needs MaxLen"))?,
+                    )
+                } else {
+                    None
+                };
+                ops += &layout::Layout {
+                    width: w,
+                    height: h,
+                    font_size: self.font_size,
+                    alignment: self.alignment,
+                    multiline: self.field.multiline,
+                    cells,
+                }
+                .draw(&label, flatten)?;
             }
-            .draw(&label, flatten)?;
             let ap = appearance::store(
                 editor,
                 change,
@@ -532,10 +615,96 @@ impl Document {
     }
 }
 
+// Keep the annotation array intact for painting and IDs. Only rank the
+// widgets. Sparse page prefixes avoid opening preceding pages on every Tab.
+fn tab_order(editor: Option<&Editor>, page: u32, fields: &mut [FormField]) {
+    let mut order: Vec<_> = (0..fields.len()).collect();
+    let tabs = editor.and_then(|e| {
+        e.get(e.dict(e.pages[page as usize]).ok()?, b"Tabs")?
+            .as_name()
+            .ok()
+    });
+    match tabs {
+        Some(b"R" | b"C") => {
+            let rows = tabs == Some(b"R");
+            let coords = |i: usize| {
+                let r = fields[i].rect;
+                if rows {
+                    (r.y, r.x, r.height)
+                } else {
+                    (r.x, r.y, r.width)
+                }
+            };
+            order.sort_by(|&a, &b| coords(a).0.total_cmp(&coords(b).0));
+            let mut rest = order.as_mut_slice();
+            while let Some(&first) = rest.first() {
+                let (start, _, extent) = coords(first);
+                let end = rest
+                    .partition_point(|&i| coords(i).0 < start + extent * 0.5)
+                    .max(1);
+                rest[..end].sort_by(|&a, &b| coords(a).1.total_cmp(&coords(b).1));
+                rest = &mut rest[end..];
+            }
+        }
+        Some(b"S") => {
+            if let Some(e) = editor {
+                let ranks = e.structure_order(page);
+                order.sort_by_key(|&i| ranks.get(&fields[i].id).copied().unwrap_or(usize::MAX));
+            }
+        }
+        _ => {}
+    }
+    for (rank, i) in order.into_iter().enumerate() {
+        fields[i].tab_order = (u64::from(page) << 32) + rank as u64;
+    }
+}
+
+impl Editor {
+    // /StructParent is a lookup key, not an ordinal. Walk /K in document
+    // order, following OBJR references and ignoring cycles and marked text.
+    fn structure_order(&self, page: u32) -> BTreeMap<String, usize> {
+        let mut ranks = BTreeMap::new();
+        let mut seen = BTreeSet::new();
+        let root = self
+            .catalog_id()
+            .and_then(|id| self.dict(id))
+            .ok()
+            .and_then(|d| d.get(b"StructTreeRoot").ok());
+        let mut stack: Vec<_> = root.into_iter().collect();
+        while let Some(obj) = stack.pop() {
+            if let Object::Reference(id) = obj
+                && !seen.insert(*id)
+            {
+                continue;
+            }
+            match self.resolve(obj) {
+                Some(Object::Array(arr)) => stack.extend(arr.iter().rev()),
+                Some(Object::Dictionary(d)) => {
+                    if let Some(key) = reference(d, b"Obj") {
+                        let n = ranks.len();
+                        ranks.entry(self.public_id(page, key)).or_insert(n);
+                    }
+                    if let Ok(k) = d.get(b"K") {
+                        stack.push(k);
+                    }
+                }
+                _ => {}
+            }
+        }
+        ranks
+    }
+}
+
 impl Engine {
     pub async fn list_form_fields(&self, id: DocId, page: u32) -> Result<Vec<FormField>> {
-        self.document(id, move |doc| doc.list(page, true).map(|v| v.1))
-            .await
+        self.document(id, move |doc| {
+            let mut fields = doc.list(page, true)?.1;
+            if !fields.is_empty() {
+                tab_order(doc.editor().ok(), page, &mut fields);
+            }
+            Ok(fields)
+        })
+        .await
     }
     pub async fn set_form_value(
         &self,
@@ -585,7 +754,7 @@ pub(super) fn detach(
     Err(invalid("Invalid field hierarchy"))
 }
 impl Document {
-    fn flatten_form(&mut self, page: Option<u32>) -> Result<EditResult> {
+    pub(super) fn flatten_form(&mut self, page: Option<u32>) -> Result<EditResult> {
         require(self.permissions.modify && self.permissions.fill_forms)?;
         if let Some(index) = page {
             self.page(index)?;

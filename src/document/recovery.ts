@@ -2,10 +2,10 @@
 // Recovery copies the engine kept of unsaved work (after a webview reload or
 // an internal failure). The Start screen offers them: open one (it shows as
 // "Recovered, save to keep"), then Save as over the original or elsewhere,
-// or discard it. Discarded and saved copies are remembered and no longer
-// offered; the files stay in app data until the engine can delete them.
+// or discard it after confirmation. Deletion is scoped by the engine.
+import type { RecoveryFile } from "../lib/api/types";
 import { create } from "zustand";
-import { listRecoveryFiles } from "../lib/api";
+import { deleteRecoveryFile, listRecoveryFiles } from "../lib/api";
 import { readValue, writeValue } from "../lib/api/persist";
 import { isRecoveryPath, recoveredStem } from "../lib/api/recovery";
 import { documentTitle, pathKey } from "../lib/paths";
@@ -15,12 +15,8 @@ import { activeTab, onDocumentLost, useTabs, type DocTab } from "../stores/tabs"
 import { showToast } from "../stores/toasts";
 import { onSavedAs } from "./save";
 
-export interface RecoveryOffer {
-  path: string;
-  /** The original document's name. */
+export interface RecoveryOffer extends RecoveryFile {
   title: string;
-  /** Where the original was, when Recto can tell. */
-  originalPath?: string;
 }
 
 /** The engine names a copy after the original's stem, cut at 60 characters. */
@@ -33,18 +29,19 @@ function stemOf(path: string) {
  * against documents that had unsaved changes, then recent files.
  */
 export function recoveryOffers(
-  files: string[],
+  files: RecoveryFile[],
   unsaved: string[],
   recent: string[],
   dismissed: readonly string[] = [],
 ): RecoveryOffer[] {
   const hidden = new Set(dismissed.map(pathKey));
-  return files.filter((path) => isRecoveryPath(path) && !hidden.has(pathKey(path))).map((path) => {
+  return files.filter(({ path }) => isRecoveryPath(path) && !hidden.has(pathKey(path))).map((file) => {
+    const { path } = file;
     const stem = recoveredStem(path);
-    const originalPath =
+    const originalPath = file.originalPath ??
       unsaved.find((candidate) => stemOf(candidate) === stem) ??
       recent.find((candidate) => stemOf(candidate) === stem);
-    return { path, title: originalPath ? documentTitle(originalPath) : stem || "Untitled", originalPath };
+    return { ...file, title: originalPath ? documentTitle(originalPath) : stem || "Untitled", originalPath };
   });
 }
 
@@ -64,7 +61,7 @@ export const useRecovery = create<RecoveryState>()((set, get) => ({
   unsaved: [],
   dismissed: [],
   async refresh() {
-    const files = await listRecoveryFiles().catch((): string[] => []);
+    const files = await listRecoveryFiles().catch((): RecoveryFile[] => []);
     const recent = useRecents.getState().files.map((file) => file.path);
     const offers = recoveryOffers(files, get().unsaved, recent, get().dismissed);
     set({ offers });
@@ -81,8 +78,17 @@ export const useRecovery = create<RecoveryState>()((set, get) => ({
     const open = useTabs
       .getState()
       .tabs.find((tab): tab is DocTab => tab.kind === "doc" && pathKey(tab.path) === pathKey(offer.path));
-    if (open) await useTabs.getState().closeTab(open.id, true);
-    dismissRecovery(offer.path);
+    if (open && open.doc && useEdits.getState().docs[open.doc.docId]?.dirty) {
+      showToast({ kind: "error", text: "Close the recovered document before discarding its copy." });
+      return;
+    }
+    try {
+      if (open) await useTabs.getState().closeTab(open.id, true);
+      await deleteRecoveryFile(offer.path);
+      dismissRecovery(offer.path);
+    } catch {
+      showToast({ kind: "error", text: "Recto couldn't delete this recovery copy." });
+    }
   },
 }));
 
