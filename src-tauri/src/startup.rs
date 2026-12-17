@@ -6,6 +6,12 @@ use tauri::{Manager, Url, Webview, WebviewWindowBuilder, Wry, plugin, webview::P
 // Tauri normally creates configured windows before setup and panics on
 // failure. Build the main window here so a missing runtime has a native UI.
 pub fn initialize(app: &tauri::App) -> Result<(), String> {
+    // Wry shows its own release-only dialog during window creation if
+    // this probe fails. Report the problem once, in both build modes.
+    #[cfg(windows)]
+    tauri::webview_version().map_err(|_| {
+        "Recto requires the Microsoft Edge WebView2 Runtime. Install or repair it and try again."
+    })?;
     let resources = app
         .path()
         .resource_dir()
