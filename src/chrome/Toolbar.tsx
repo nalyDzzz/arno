@@ -33,6 +33,8 @@ import { setMode } from "../annotate/mode";
 import { useUi } from "../app/ui";
 import { resetFields } from "../forms/actions";
 import { formFlattenBlocked } from "../forms/FormBar";
+import { OrganizeStatus, OrganizeToolbar } from "../organize/OrganizeToolbar";
+import { organizeMenuItems } from "../organize/menu";
 import controls from "../components/controls.module.css";
 import styles from "./Toolbar.module.css";
 
@@ -263,7 +265,17 @@ function formItems(doc: DocumentInfo | undefined, highlight: boolean): MenuEntry
   ];
 }
 
-function MoreMenu({ hasDocument, doc }: { hasDocument: boolean; doc?: DocumentInfo }) {
+function MoreMenu({
+  hasDocument,
+  doc,
+  tabId,
+  mode,
+}: {
+  hasDocument: boolean;
+  doc?: DocumentInfo;
+  tabId: string;
+  mode?: Mode;
+}) {
   const docId = doc?.docId;
   const menu = useMenu();
   const theme = useSettings((state) => state.theme);
@@ -328,6 +340,7 @@ function MoreMenu({ hasDocument, doc }: { hasDocument: boolean; doc?: DocumentIn
       onSelect: () => runCommand("documentProperties"),
     },
     ...formItems(doc, highlightFields),
+    ...(doc && mode === "organize" ? organizeMenuItems(tabId, doc) : []),
     { type: "separator", id: "s1" },
     ...themes.map(
       ([value, label]): MenuEntry => ({
@@ -374,7 +387,7 @@ function MoreMenu({ hasDocument, doc }: { hasDocument: boolean; doc?: DocumentIn
 const MODES: { value: Mode; label: string; tip: string; disabled?: boolean }[] = [
   { value: "read", label: "Read", tip: "Read  Alt+1" },
   { value: "annotate", label: "Annotate", tip: "Annotate  Alt+2" },
-  { value: "organize", label: "Organize", tip: "Organize  Alt+3\nComing in a later version", disabled: true },
+  { value: "organize", label: "Organize", tip: "Organize  Alt+3" },
 ];
 
 export function Toolbar({ tabId, doc, view }: { tabId: string; doc?: DocumentInfo; view?: ViewState }) {
@@ -384,15 +397,16 @@ export function Toolbar({ tabId, doc, view }: { tabId: string; doc?: DocumentInf
   const findOpen = useFind((state) => Boolean(state.tabs[tabId]?.open));
 
   const announce = useAnnouncedPage(view?.page, doc?.pageCount);
+  const organizing = view?.mode === "organize";
 
   return (
     <div className={styles.toolbar} role="toolbar" aria-label="Document" data-mode={view?.mode}>
       <IconButton
         icon={PanelLeft}
         label="Sidebar"
-        tip={"Sidebar  F4"}
-        pressed={Boolean(view?.sidebarOpen)}
-        inert={!enabled}
+        tip={organizing ? "Sidebar\nThe page grid already shows every page" : "Sidebar  F4"}
+        pressed={Boolean(view?.sidebarOpen) && !organizing}
+        inert={!enabled || organizing}
         onClick={() => view && patch(tabId, { sidebarOpen: !view.sidebarOpen })}
       />
       <Segmented
@@ -404,6 +418,8 @@ export function Toolbar({ tabId, doc, view }: { tabId: string; doc?: DocumentInf
       <Divider />
       {view?.mode === "annotate" && doc ? (
         <AnnotateToolbar tabId={tabId} doc={doc} />
+      ) : organizing && doc ? (
+        <OrganizeToolbar tabId={tabId} doc={doc} />
       ) : (
         <div className={styles.group}>
           <Segmented<Tool>
@@ -433,7 +449,8 @@ export function Toolbar({ tabId, doc, view }: { tabId: string; doc?: DocumentInf
       )}
       <div className={styles.spacer} />
       {doc && <SaveButton docId={doc.docId} />}
-      {doc && view && (
+      {doc && view && organizing && <OrganizeStatus tabId={tabId} doc={doc} />}
+      {doc && view && !organizing && (
         <div className={styles.group}>
           <PageIndicator tabId={tabId} doc={doc} page={view.page} />
           <Divider />
@@ -441,18 +458,20 @@ export function Toolbar({ tabId, doc, view }: { tabId: string; doc?: DocumentInf
           <Divider />
         </div>
       )}
-      <IconButton
-        icon={Search}
-        label="Find"
-        tip={"Find  Ctrl+F"}
-        tipAlign="end"
-        pressed={findOpen}
-        inert={!enabled}
-        onClick={() => (findOpen ? dismissFind(tabId) : openFind(tabId))}
-      />
-      <MoreMenu hasDocument={enabled} doc={doc} />
+      {!organizing && (
+        <IconButton
+          icon={Search}
+          label="Find"
+          tip={"Find  Ctrl+F"}
+          tipAlign="end"
+          pressed={findOpen}
+          inert={!enabled}
+          onClick={() => (findOpen ? dismissFind(tabId) : openFind(tabId))}
+        />
+      )}
+      <MoreMenu hasDocument={enabled} doc={doc} tabId={tabId} mode={view?.mode} />
       <span className="visually-hidden" aria-live="polite">
-        {announce}
+        {organizing ? "" : announce}
       </span>
     </div>
   );

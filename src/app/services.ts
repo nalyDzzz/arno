@@ -37,6 +37,7 @@ import { followPageLists } from "../document/followPages";
 import { forgetMirror } from "../document/historyMirror";
 import { forgetPageListVersion } from "../document/pageListEvents";
 import { persistedSignatures, useSignatures } from "../signature/library";
+import { organizeSnapshot, useOrganize } from "../organize/store";
 
 type Cleanup = () => void;
 
@@ -103,16 +104,18 @@ function keyboard(): Cleanup {
 }
 
 async function persistence(): Promise<Cleanup> {
-  const [settings, recents, annotate, signatures] = await Promise.all([
+  const [settings, recents, annotate, signatures, organize] = await Promise.all([
     readValue<unknown>("settings").catch(() => undefined),
     readValue<unknown>("recents").catch(() => undefined),
     readValue<unknown>("annotate").catch(() => undefined),
     readValue<unknown>("signatures").catch(() => undefined),
+    readValue<unknown>("organize").catch(() => undefined),
   ]);
   if (settings !== undefined) useSettings.getState().hydrate(settings);
   if (recents !== undefined) useRecents.getState().hydrate(recents);
   if (annotate !== undefined) useAnnotate.getState().hydrate(annotate);
   if (signatures !== undefined) useSignatures.getState().hydrate(signatures);
+  if (organize !== undefined) useOrganize.getState().hydrate(organize);
 
   // Subscribe only after hydrating, so defaults never overwrite saved values.
   const saveSettings = debounce(
@@ -132,7 +135,15 @@ async function persistence(): Promise<Cleanup> {
     () => void writeValue("signatures", persistedSignatures(useSignatures.getState().items)).catch(() => {}),
     300,
   );
+  // The Organize thumbnail size.
+  const saveOrganize = debounce(
+    () => void writeValue("organize", organizeSnapshot(useOrganize.getState())).catch(() => {}),
+    500,
+  );
   const stopSettings = useSettings.subscribe(saveSettings);
+  const stopOrganize = useOrganize.subscribe((state, previous) => {
+    if (state.size !== previous.size) saveOrganize();
+  });
   const stopRecents = useRecents.subscribe((state, previous) => {
     if (state.files !== previous.files) saveRecents();
   });
@@ -147,6 +158,7 @@ async function persistence(): Promise<Cleanup> {
     saveRecents.flush();
     saveAnnotate.flush();
     saveSignatures.flush();
+    saveOrganize.flush();
   };
   window.addEventListener("beforeunload", flush);
   return () => {
@@ -154,6 +166,7 @@ async function persistence(): Promise<Cleanup> {
     stopRecents();
     stopAnnotate();
     stopSignatures();
+    stopOrganize();
     window.removeEventListener("beforeunload", flush);
   };
 }
@@ -369,6 +382,7 @@ function documents(): Cleanup {
   const stopClosed = onTabClosed((tab) => {
     useViews.getState().remove(tab.id);
     useAnnotate.getState().forgetTab(tab.id);
+    useOrganize.getState().forgetTab(tab.id);
     forgetHistory(tab.id);
     forgetFind(tab.id);
     forgetOutline(tab.id);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // F6 / Shift+F6 move focus between the window's regions (DESIGN.md 3, 4):
-// title bar tabs, toolbar, sidebar, then the canvas or the Start screen, the
+// title bar tabs, toolbar, sidebar, then the canvas (or the Organize grid, or
+// the Start screen), the
 // find bar when it is open, then any toasts.
 
 const FOCUSABLE =
@@ -19,7 +20,10 @@ const REGIONS: Region[] = [
     root: "[data-region=sidebar]",
     entry: "[role=option][tabindex='0'], [role=listbox][tabindex='0'], [role=treeitem][tabindex='0']",
   },
-  { root: "[data-viewer], [data-region=start]", entry: "[data-viewer]" },
+  {
+    root: "[data-viewer], [data-region=start], [data-region=organize]",
+    entry: "[data-viewer], [role=gridcell][tabindex='0'], [role=grid][tabindex='0']",
+  },
   { root: "[data-region=find]", entry: "input" },
   { root: "[data-region=toasts]:has(button)" },
 ];

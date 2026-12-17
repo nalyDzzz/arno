@@ -22,6 +22,9 @@ import { cancelActiveGesture } from "../annotate/hit";
 import { chooseTool, setMode } from "../annotate/mode";
 import { annotateFor, useAnnotate } from "../annotate/store";
 import type { AnnotTool } from "../annotate/tools";
+import { deletePages, pageIds, rotatePages, stepPages } from "../organize/actions";
+import { selectAll } from "../organize/selection";
+import { selectionFor, useOrganize } from "../organize/store";
 
 export type AppCommand = Command | "showInFolder" | "about";
 
@@ -160,6 +163,11 @@ export function runCommand(command: AppCommand, event: CommandEvent = {}): boole
         useAnnotate.getState().setTool(ready.id, "select");
         return true;
       }
+      if (ready && views.views[ready.id]?.mode === "organize" && selectionFor(ready.id).selected.size) {
+        const selection = selectionFor(ready.id);
+        useOrganize.getState().setSelection(ready.id, { ...selection, selected: new Set() });
+        return true;
+      }
       if (!ui.fullscreen) return false;
       void toggleFullscreen(false);
       return true;
@@ -168,10 +176,13 @@ export function runCommand(command: AppCommand, event: CommandEvent = {}): boole
       // Keep WebView2 from printing, reloading or opening its own find bar.
       return true;
     case "selectAll": {
-      // The current page's text, never the whole window's.
+      // Every page in Organize; otherwise the current page's text, never
+      // the whole window's.
       const ready = readyTab();
-      const page = ready && useViews.getState().views[ready.id]?.page;
-      if (page !== undefined) selectPageText(page);
+      const view = ready && useViews.getState().views[ready.id];
+      if (ready && view?.mode === "organize") {
+        useOrganize.getState().setSelection(ready.id, selectAll(selectionFor(ready.id), pageIds(ready.id)));
+      } else if (view) selectPageText(view.page);
       return true;
     }
     case "find":
@@ -179,12 +190,15 @@ export function runCommand(command: AppCommand, event: CommandEvent = {}): boole
     case "findPrevious": {
       // Handled even without a document, so WebView2's own find never opens.
       const ready = readyTab();
+      // Find searches the page view: Organize hands over to Read mode.
+      if (ready?.id && command === "find" && views.views[ready.id]?.mode === "organize") setMode(ready.id, "read");
       if (ready?.id && command === "find") openFind(ready.id);
       else if (ready?.id) stepFind(ready.id, command === "findNext" ? 1 : -1);
       return true;
     }
     case "modeOrganize":
-      // Not available yet; swallow the key so Alt does not open anything else.
+      // Swallowed without a document, so Alt does not open anything else.
+      if (tab && views.views[tab.id]) setMode(tab.id, "organize");
       return true;
     default:
       break;
@@ -225,6 +239,12 @@ export function runCommand(command: AppCommand, event: CommandEvent = {}): boole
     case "toolNote":
     case "toolPen":
     case "toolRectangle":
+      // R rotates pages right in Organize.
+      if (view.mode === "organize") {
+        if (!event.repeat) void rotatePages(tab.id, 1);
+        return true;
+      }
+    // falls through
     case "toolEllipse":
     case "toolLine":
     case "toolArrow":
@@ -236,6 +256,19 @@ export function runCommand(command: AppCommand, event: CommandEvent = {}): boole
       void chooseTool(tab.id, tab.doc.docId, ANNOTATE_TOOLS[command]);
       return true;
     }
+    case "rotatePagesLeft":
+      if (view.mode !== "organize") return false;
+      if (!event.repeat) void rotatePages(tab.id, -1);
+      return true;
+    case "deletePages":
+      if (view.mode !== "organize") return false;
+      if (!event.repeat) void deletePages(tab.id);
+      return true;
+    case "movePagesBack":
+    case "movePagesForward":
+      if (view.mode !== "organize") return false;
+      void stepPages(tab.id, command === "movePagesBack" ? -1 : 1);
+      return true;
     case "undo":
       if (tab.doc) void undoEdit(tab.doc.docId);
       return true;
