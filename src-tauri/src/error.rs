@@ -19,6 +19,7 @@ pub enum ErrorCode {
     SaveFailed,
     UnsavedChanges,
     InvalidEdit,
+    SignedDocument,
     Io,
     DocNotFound,
     PageOutOfRange,

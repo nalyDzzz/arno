@@ -17,7 +17,7 @@ const WIDTHS: [u16; 224] = [
     278, 556, 556, 556, 556, 556, 556, 556, 584, 611, 556, 556, 556, 556, 500, 556, 500,
 ];
 
-fn advance(line: &[u8], size: f32) -> f32 {
+pub(super) fn advance(line: &[u8], size: f32) -> f32 {
     line.iter()
         .map(|c| WIDTHS[usize::from(*c) - 32] as f32)
         .sum::<f32>()

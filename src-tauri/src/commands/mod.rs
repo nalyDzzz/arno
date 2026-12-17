@@ -28,6 +28,7 @@ pub async fn close_document(
 
 pub mod edit;
 pub mod launch;
+pub mod organize;
 pub mod render;
 
 #[cfg(feature = "transport-bench")]

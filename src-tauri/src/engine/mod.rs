@@ -3,7 +3,7 @@ mod document;
 mod edit;
 pub use edit::{
     Annotation, AnnotationPatch, EditResult, FieldKind, FormField, FormOption, NewAnnotation,
-    PageRevision, SaveOptions, SaveResult,
+    OrganizeEdit, PageRevision, SaveOptions, SaveResult,
 };
 mod lifecycle;
 pub use lifecycle::CloseRequest;
@@ -158,12 +158,16 @@ impl Engine {
         self.request(|reply| {
             Request::Document(Box::new(move |worker| {
                 let result = worker.guarded(Some(&id), |worker| {
-                    operation(
-                        worker
-                            .documents
-                            .get_mut(&id)
-                            .ok_or_else(AppError::missing_document)?,
-                    )
+                    let doc = worker
+                        .documents
+                        .get_mut(&id)
+                        .ok_or_else(AppError::missing_document)?;
+                    let epoch = doc.page_epoch;
+                    let result = operation(doc);
+                    if epoch != doc.page_epoch {
+                        worker.scheduler.cancel_searches(|s| s.doc_id == id);
+                    }
+                    result
                 });
                 let _ = reply.send(result);
             }))

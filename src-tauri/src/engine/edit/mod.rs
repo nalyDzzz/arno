@@ -8,8 +8,11 @@ mod forms;
 mod layout;
 mod listing;
 pub use forms::{FieldKind, FormField, FormOption};
+mod organize;
+pub use organize::OrganizeEdit;
 mod preview;
 mod save;
+mod stamps;
 pub use annotations::{Annotation, AnnotationPatch, NewAnnotation};
 pub use save::{SaveOptions, SaveResult};
 
@@ -62,6 +65,8 @@ pub struct PageRevision {
 #[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EditResult {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pages: Option<Vec<super::PageInfo>>,
     pub changed_pages: Vec<PageRevision>,
     pub dirty: bool,
     pub can_undo: bool,
@@ -94,6 +99,7 @@ fn object_bytes(o: &Object) -> usize {
 }
 
 struct Change {
+    order: Option<Vec<ObjectId>>,
     bytes: usize,
     label: String,
     pages: BTreeSet<u32>,
@@ -130,12 +136,19 @@ impl Change {
             };
             *obj = old.or_else(|| inc.get_prev_documents().objects.get(&id).cloned());
         }
+        if let Some(order) = &mut self.order {
+            std::mem::swap(&mut editor.pages, order);
+        }
         editor.collect_orphans(self);
         self.bytes = self
             .objects
             .values()
             .map(|o| 64 + o.as_ref().map_or(0, object_bytes))
             .sum::<usize>()
+            + self
+                .order
+                .as_ref()
+                .map_or(0, |o| o.len() * size_of::<ObjectId>())
             + self.pages.len() * 32
             + self.label.len();
         std::mem::swap(&mut editor.state, &mut self.state);
@@ -144,7 +157,9 @@ impl Change {
 
 pub(super) struct Editor {
     file: IncrementalDocument,
-    ids: BTreeMap<(u32, ObjectId), String>,
+    ids: BTreeMap<(ObjectId, ObjectId), String>,
+    initial: BTreeMap<ObjectId, usize>,
+    published_pages: Vec<ObjectId>,
     original_max: u32,
     pages: Vec<ObjectId>,
     lock: Option<File>,
@@ -253,6 +268,8 @@ impl Editor {
             original_max: file.get_prev_documents().max_id,
             file,
             ids: BTreeMap::new(),
+            initial: pages.iter().enumerate().map(|(i, &k)| (k, i)).collect(),
+            published_pages: pages.clone(),
             pages,
             lock: Some(lock),
             suffix: Default::default(),
@@ -280,7 +297,7 @@ impl Editor {
                     let id = listing::slot(page, i, &nm);
                     if !seen.insert(id.clone())
                         || (!id.starts_with("slot:") && id != object_id(key))
-                        || ids.insert((page, key), id).is_some()
+                        || ids.insert((editor.pages[page as usize], key), id).is_some()
                     {
                         return Err(unsupported("Ambiguous annotation identity"));
                     }
@@ -324,13 +341,14 @@ impl Editor {
 
     fn public_id(&self, page: u32, id: ObjectId) -> String {
         self.ids
-            .get(&(page, id))
+            .get(&(self.pages[page as usize], id))
             .cloned()
             .unwrap_or_else(|| object_id(id))
     }
     fn change(&self, label: impl Into<String>) -> Change {
         Change {
             bytes: 0,
+            order: None,
             label: label.into(),
             pages: BTreeSet::new(),
             objects: BTreeMap::new(),
@@ -390,6 +408,7 @@ impl Editor {
             undo_label: self.undo.last().map(|c| c.label.clone()),
             redo_label: self.redo.last().map(|c| c.label.clone()),
             annotation_id: None,
+            pages: None,
         }
     }
 }
@@ -434,12 +453,13 @@ impl Document {
     }
     fn apply(&mut self, mut change: Change, step: Step) -> Result<EditResult> {
         let editor = self.editor.as_mut().unwrap();
-        if change.pages.is_empty() {
+        if change.pages.is_empty() && change.order.is_none() {
             return Ok(editor.status([]));
         }
         let last_id = editor.file.new_document.max_id;
         editor.file.new_document.max_id = last_id.max(change.max_id);
         change.swap(editor);
+        let structural = change.order.is_some();
         // Publish the whole action or restore the previous objects and history.
         let preview = editor
             .preview(self.pdfium, self.password.as_deref())
@@ -452,13 +472,32 @@ impl Document {
                 {
                     return Err(invalid("Could not reopen edited pages"));
                 }
-                Ok((pdf, bytes))
+                let pages = structural.then(|| {
+                    super::document::page_infos(&pdf, |index| {
+                        let key = editor.pages[index];
+                        editor
+                            .initial
+                            .get(&key)
+                            .map_or_else(|| object_id(key), |i| format!("p{i}"))
+                    })
+                });
+                if pages
+                    .as_ref()
+                    .is_some_and(|list| list.iter().any(|p| p.broken))
+                {
+                    return Err(invalid("Could not verify page sizes"));
+                }
+                Ok((pdf, bytes, pages))
             });
-        match preview {
-            Ok((pdf, bytes)) => {
+        let updated = match preview {
+            Ok((pdf, bytes, pages)) => {
                 editor.suffix = bytes;
                 editor.published = editor.state;
                 self.pdf = pdf;
+                if structural {
+                    editor.published_pages.clone_from(&editor.pages);
+                }
+                pages
             }
             Err(error) => {
                 change.swap(editor);
@@ -470,11 +509,16 @@ impl Document {
                 }
                 return Err(error);
             }
-        }
-        for &p in &change.pages {
+        };
+        let pages = if structural {
+            (0..editor.pages.len() as u32).collect()
+        } else {
+            change.pages.clone()
+        };
+        for &p in &pages {
             *editor.revisions.entry(p).or_default() += 1;
         }
-        let pages = change.pages.clone();
+
         match step {
             Step::Edit => {
                 editor.next += 1;
@@ -498,7 +542,12 @@ impl Document {
             };
             total -= oldest.bytes;
         }
-        Ok(editor.status(pages))
+        let mut result = editor.status(pages);
+        if let Some(pages) = updated {
+            self.reset_geometry(&pages);
+            result.pages = Some(pages);
+        }
+        Ok(result)
     }
 }
 
@@ -513,7 +562,14 @@ impl Engine {
             Ok(doc
                 .editor
                 .as_ref()
-                .map(|e| e.status(e.revisions.keys().copied()))
+                .map(|e| {
+                    e.status(
+                        e.revisions
+                            .keys()
+                            .copied()
+                            .filter(|&i| (i as usize) < e.pages.len()),
+                    )
+                })
                 .unwrap_or_default())
         })
         .await

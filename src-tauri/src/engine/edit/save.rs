@@ -305,8 +305,9 @@ impl Document {
             return Err(failed("Candidate does not match the verified revision"));
         }
         let password = self.password.as_deref();
-        let (file, pages) = Editor::parse(bytes, password, editor.pages.len()).map_err(failed)?;
-        if pages != editor.pages {
+        let (file, pages) =
+            Editor::parse(bytes, password, editor.published_pages.len()).map_err(failed)?;
+        if pages != editor.published_pages {
             return Err(failed("Save changed the page tree"));
         }
         let pdf = self
