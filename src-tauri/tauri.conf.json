@@ -53,6 +53,7 @@
       "icons/icon.ico"
     ],
     "resources": {
+      "licenses/": "licenses/",
       "vendor/qpdf/": "qpdf/",
       "vendor/pdfium/": "pdfium/",
       "../LICENSE": "LICENSE",

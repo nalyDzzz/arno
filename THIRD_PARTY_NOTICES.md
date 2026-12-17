@@ -23,7 +23,10 @@ and (c) 2022–2026 Jay Berkenbilt and Manfred Holger. The installer includes
 the full license in `qpdf/LICENSE.txt`. The executable and qpdf30.dll come
 from the unmodified official mingw64 archive (SHA-256 below), together with
 the GCC runtime libraries libgcc and libstdc++ (GPLv3 with GCC Runtime
-Library Exception) and MinGW-w64 winpthreads.
+Library Exception) and MinGW-w64 winpthreads. The installer includes GPLv3
+in `LICENSE`, the [GCC Runtime Library Exception 3.1](https://github.com/gcc-mirror/gcc/blob/releases/gcc-15.1.0/COPYING.RUNTIME)
+in `licenses/GCC-RUNTIME.txt` and the [winpthreads notices and licenses](https://github.com/mingw-w64/mingw-w64/blob/v13.0.0/mingw-w64-libraries/winpthreads/COPYING)
+in `licenses/winpthreads.txt`.
 
     A57BCFB65B55586401A53A70A723C5AB831CBFCD88333ED230E401BA10B885FB
 

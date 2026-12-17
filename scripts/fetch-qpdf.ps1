@@ -47,7 +47,7 @@ try {
     Get-VerifiedDownload "https://github.com/qpdf/qpdf/releases/download/v$version/$package.zip" $archive $archiveHash
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $entries = $files.Keys | ForEach-Object { "$package/bin/$_" }
-    tar.exe -xf $archive -C $dir --strip-components 2 @entries
+    & (Join-Path $env:SystemRoot 'System32\tar.exe') -xf $archive -C $dir --strip-components 2 @entries
     if ($LASTEXITCODE -ne 0) { throw 'qpdf extraction failed.' }
     Get-VerifiedDownload "https://raw.githubusercontent.com/qpdf/qpdf/v$version/LICENSE.txt" $archive $licenseHash
     Copy-Item -LiteralPath $archive -Destination $license -Force
