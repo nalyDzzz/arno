@@ -66,6 +66,8 @@ Regions from the top: **title bar** (tabs and caption buttons), **toolbar**, the
 
 If none of the three meets the criteria, ship the **native title bar** with the tab strip as the first row of the client area. Every layout dimension is a token, so this is a configuration change, not a redesign. macOS later uses `titleBarStyle: "Overlay"`, with the traffic lights on the left and the tabs starting at 80px.
 
+**Outcome (2026-12-17): option 1 for the drag area, option 2 for the caption buttons.** wry 0.58 hosts WebView2 in windowed mode, where only the caption region kind works. `app-region: drag` makes the empty title bar report `HTCAPTION`, but the caption buttons can't report minimize, maximize or close. Recto uses [`tauri-plugin-frame`](https://crates.io/crates/tauri-plugin-frame) (MIT): a transparent native child window over the maximize button answers `HTMAXBUTTON` and sends hover, press and click to the web title bar, which draws all three buttons. Checked on Windows 11 24H2 with `WM_NCHITTEST` probes and real input. Maximize answers `HTMAXBUTTON`, the empty title bar answers `HTCAPTION`, and tabs and the other buttons stay client area. Double-click, clicking Maximize/Restore, the system menu (right-click and Alt+Space) and Win+Z all work; Win+Z opens the Snap Layouts flyout under Recto's maximize button. The hover flyout wasn't seen, because the test machine has "Show snap layouts when I hover over a window's maximize button" turned off. Check it on a machine with that setting on before release.
+
 **Mica:** in Tauri 2 set `transparent: true` and `windowEffects: { effects: ["mica"] }`. Only the title bar is transparent, so Mica shows through; every other region paints an opaque token color. `--color-titlebar` is the solid fallback used when Mica isn't available.
 
 ### 2.2 Tabs
@@ -336,3 +338,12 @@ Common to all controls: `--radius-sm`, height `--size-control` (32px) unless not
 | v1 dark-page inversion also inverts images | It is opt-in; selective recoloring of text and vector content can come later from the engine. |
 | Print uses the Windows print dialog first | Cheapest path to working printing; a Recto print preview can come later. |
 | Closing the last document leaves the window open on the Start tab | A reader is often kept open between documents; Ctrl+W on Start closes the window. |
+| Snap Layouts through `tauri-plugin-frame` (option 2 in 2.1), with `app-region: drag` for the drag area (2026-12-17) | wry's windowed WebView2 supports only the caption region kind, so the maximize button needs a native window that answers `HTMAXBUTTON`. The plugin is small and MIT-licensed, and the buttons stay HTML. Verified by hit-test probes, Win+Z and the system menu. The hover flyout still has to be seen on a machine with that Windows setting on. |
+| Fit width and Fit page use the widest and tallest page | With mixed page sizes, fitting the current page would change the zoom on every page turn. Fitting the largest keeps one zoom for the whole document and never crops a page. |
+| Space: a tap scrolls a screen when released; holding Space and dragging pans | Section 3 gives Space two jobs (scroll a screen, temporary hand). Deciding on release lets both work. |
+| A lone Alt press is swallowed | In the frameless window a lone Alt becomes `SC_KEYMENU`, and Windows' menu mode stalls the web view until the next key. Recto has no menu bar. Alt+Space and Alt+1 still work. |
+| Ctrl+W on a Start tab closes the window only when it is the only tab; otherwise it closes that tab | Closing a stray Start tab shouldn't take the open documents with it. |
+| The tab-modal password dialog dims the tab's toolbar too | The toolbar belongs to the tab and has nothing to act on until the file opens. Other tabs and the title bar stay live. |
+| Recent rows are 52px with a 32×44 thumbnail, as in the mockup (2.8 says 48px and 32×40) | The mockup's thumbnail is closer to the shape of Letter and A4 pages. |
+| The `⋯` menu shows Theme as three radio items instead of a submenu, and leaves out Open recent, Save as and Print until they exist | No submenu component yet, and a menu shouldn't offer commands that do nothing. Dark pages is in it, as 2.7 says. |
+| Annotate, Organize and Find are shown disabled until those features land | The toolbar keeps its designed shape, so it doesn't rearrange as features arrive. |

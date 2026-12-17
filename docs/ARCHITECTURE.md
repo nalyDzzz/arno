@@ -142,9 +142,14 @@ Ownership while phase 1 is built in parallel: the engine work owns `src-tauri/sr
 
 ## UI
 
-- React + TypeScript + Vite. State in small Zustand stores per concern (documents/tabs, viewer per tab, tools, settings).
+- React + TypeScript + Vite. State in small Zustand stores per concern (`src/stores/`): `tabs` (documents and Start tabs), `views` (page, zoom, rotation and sidebar per tab), `settings`, `recents`. Settings and recent files persist through `tauri-plugin-store` (`recto.json`), with debounced writes; the last page and zoom of each file live in its recent entry.
 - Styling: plain CSS with design tokens as CSS custom properties (light and dark), CSS Modules per component. No component kit. Icons from `lucide-react`.
-- The viewer is a virtualized continuous scroll: page offsets computed from `pages[]` sizes and zoom; only pages in or near the viewport mount. Zoom keeps the point under the cursor fixed.
+- The viewer is a virtualized continuous scroll: page offsets computed from `pages[]` sizes and zoom; only pages in or near the viewport mount. Zoom keeps the point under the cursor fixed. Layout, zoom and tile math (`src/viewer/layout.ts`, `zoom.ts`, `tiles.ts`, `plan.ts`) are pure functions with unit tests.
+- **Render pipeline** (`src/viewer/`): each view plans its jobs from the visible range: quick low-resolution previews for visible pages that show nothing yet (when the sharp render is expected to take over 50 ms), then sharp visible pages or tiles, then tile backdrops, then the overscan. A `RenderQueue` keeps a few requests in flight. When planned work goes stale it advances the document's generation, aborts the old fetches and sends again what is still wanted. Late decodes are dropped, and a cancelled (409) render is normal, not an error. During a zoom gesture, pages stretch their last bitmap and request nothing until it settles. Above 8 MP a page becomes 1024px tiles over a 2 MP backdrop.
+- Bitmaps live in two LRU caches sized in bytes, 192 MB for pages and 48 MB for thumbnails; evicted `ImageBitmap`s are closed. Until the engine's `view=thumbs` lands, thumbnails share the document's generation: they never advance it, and retry when cancelled (`SEPARATE_THUMBNAIL_VIEW` in `src/viewer/engine.ts`).
+- Renderers live outside React and survive StrictMode's double effects: cleanup calls `dispose()`, the next effect calls `resume()`.
+- Keyboard: one keymap (`src/shortcuts/bindings.ts`) with global, view and canvas scopes. A single window listener dispatches by focus (text field, composite widget, tab-modal or window-modal dialog). The shortcuts sheet is generated from the keymap.
+- Window chrome: frameless window with Mica. The title bar uses `app-region: drag`, and `tauri-plugin-frame` answers `HTMAXBUTTON` over the maximize button for Snap Layouts (DESIGN 2.1).
 - System font stack (`"Segoe UI Variable", "Segoe UI", system-ui, sans-serif` on Windows). No web font downloads.
 
 ## Packaging
@@ -162,3 +167,4 @@ Ownership while phase 1 is built in parallel: the engine work owns `src-tauri/sr
 | 2026-12-17 | GPL-3.0-or-later | Forks that are distributed stay open, which matches the project's purpose. |
 | 2026-12-17 | One engine thread with priority scheduling | PDFium is single-threaded; avoids lifetime and locking problems; keeps scrolling responsive. |
 | 2026-12-17 | PNG over the async render scheme | Lower median WebView2 time at both measured sizes and lossless text edges. |
+| 2026-12-17 | `tauri-plugin-frame` for the caption buttons | wry's windowed WebView2 can't report `HTMAXBUTTON`, which Snap Layouts needs. The plugin places a native child window over the maximize button (MIT). |
