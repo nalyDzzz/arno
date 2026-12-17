@@ -664,6 +664,7 @@ before invoking, since the first event can precede the run ID.
 ```ts
 aiGetSettings(): Promise<AiSettings>
 aiSetSettings(settings: AiSettings): Promise<void>
+aiRequestConsent(providerId: string): Promise<boolean>
 aiSetProviderKey(providerId: string, key: string): Promise<void>
 aiDeleteProviderKey(providerId: string): Promise<void>
 aiHasProviderKey(providerId: string): Promise<boolean>
@@ -684,7 +685,8 @@ interface AiProvider {
   model: string;
   images: boolean;
   chatOnly: boolean;
-  /** Exact baseUrl acknowledged for document sharing, or null. */
+  inlineTokens?: number | null;
+  /** Only aiRequestConsent grants this. Set null to revoke. */
   consentFor: string | null;
 }
 interface AiSettings {
@@ -713,9 +715,19 @@ interface AiContext {
   pageIndex?: number;
   selection?: { pageIndex: number; text: string };
 }
+interface AiAnchor {
+  quote: string;
+  occurrence: number;
+  context: string;
+  quads: Quad[];
+}
+type AiTarget =
+  | { kind: "highlight"; page: number; anchor: AiAnchor; color: [number, number, number]; note: string | null }
+  | { kind: "comment"; page: number; anchor: AiAnchor | null; rect: Rect; text: string }
+  | { kind: "form"; page: number; field: FormField; newValue: string };
 type AiEvent =
   | { kind: "textDelta" | "reasoningDelta"; text: string }
-  | { kind: "toolCall"; callId: string; name: string; input: Record<string, unknown>; status: "running" | "awaitingApproval"; description: string }
+  | { kind: "toolCall"; callId: string; name: string; input: Record<string, unknown>; status: "running" | "awaitingApproval"; description: string; target: AiTarget | null }
   | { kind: "toolResult"; callId: string; ok: boolean; summary: string }
   | { kind: "edit"; result: EditResult }
   | { kind: "fallback"; from: string; to: string }
@@ -727,13 +739,17 @@ type AiEvent =
 
 - Rust owns `ai.json` in the app config directory. Save the complete settings
   object. Defaults are Anthropic, medium effort, 100,000 inline tokens and
-  refusal fallback enabled. Set a provider's consentFor to its exact baseUrl
-  only after acknowledgement that PDF content goes to that provider. Reset to
-  null to revoke. Loopback requires no notice. Only an explicit send or
-  list/test starts HTTP. No model probing at launch or conversation creation.
+  refusal fallback enabled. Compatible providers use their own inlineTokens
+  (8,000 by default). Persisted settings accept new fields and default missing
+  options. Invalid files move to `ai.json.bad-<timestamp>` and close conversations.
+  IPC remains strict. Only an explicit send or model listing starts HTTP.
+  For non-loopback endpoints, ask Rust to show its native consent dialog.
+  It rechecks the provider, protocol and URL before granting. Refresh settings
+  after acceptance and start a new conversation. Settings can preserve an
+  existing grant or revoke it with null. They cannot create one.
 - Keys go directly to Windows Credential Manager via windows-sys. The target
-  hashes provider ID, protocol and normalized endpoint. Delete a key before
-  changing its endpoint to remove the old credential. Only compatible
+  hashes provider ID, protocol and normalized endpoint. Rust removes obsolete
+  credentials on reconfiguration and zeroizes owned key strings. Only compatible
   loopback endpoints allow an empty key. No environment or CLI fallback.
   HTTPS is mandatory outside localhost, 127.0.0.1 and ::1. Reject URL
   credentials, queries and fragments. Disable proxies and redirects. Use
@@ -753,20 +769,27 @@ type AiEvent =
   result. Apply each edit event to the viewer like any other EditResult.
   Cancellation drops the stream and pending approval. Already approved
   edits remain undoable. Document lifetime notifications drop conversations
-  and cancel runs on close, including recovery and reload.
-- Usage is chronological per completed generation request, including tool
-  rounds and refusals. Show fallback as a model switch. On refused discard
+  and cancel runs on close, including recovery. Webview reload also closes
+  document-free chats and cancels pending approvals. No approval timeout.
+- Usage is chronological per generation request, including tool rounds,
+  refusals and any usage received before a stream fails.
+  Show fallback as a model switch. On refused discard
   partial output and show the exchange as declined. The next request replays
   only the last good history. Terminal events are error or done. Display a
   cutoff notice for max_tokens, a round limit notice for toolLimit, and a
   pause limit notice for pause_turn. Other reasons include end_turn, refusal,
   cancelled and unrecognized provider reasons. Allow 25 tool rounds and
-  three pause continuations per send.
+  three pause continuations per send. Preserve cutoffs and completed edits in
+  history, answering unrun calls with errors. Omit empty assistant messages.
+  Only refusal discards the exchange among provider stop reasons.
 - New error codes are aiNotConfigured, aiConsentRequired, aiAuth, aiBilling,
   aiPermission, aiNotFound, aiTooLarge, aiRateLimited, aiSpendLimit,
   aiOverloaded, aiServer, aiInvalidRequest and aiNetwork. Retry transient
-  connections, 408, 429 and server errors twice before streaming. Once a
-  stream starts, surface errors immediately.
+  connections, 408, 429 and server errors twice before streaming, respecting
+  x-should-retry. Never retry spend limits. Retry-After above 60 seconds
+  returns aiRateLimited. Surface stream errors immediately. AppError can
+  include reason (tls, timeout, connect or stream) and requestId. These also
+  appear in the message. Do not surface raw provider bodies.
 
 ### Document access and replay
 
@@ -779,18 +802,26 @@ candidate inline prompt with Anthropic messages/count_tokens, estimating
 on failure or for compatible providers. Over budget, provide title, page
 count and outline. Text follows extraction order and eol. The first
 document block and the moving Anthropic breakpoint use ephemeral caching.
-Current page and selection follow the prefix. A changed published revision
+Current page and selection follow the prefix. Cap selections at 20,000
+characters including a truncation marker. A changed published revision
 adds a note to the next user turn.
 
 The native Messages adapter keeps ordered content including signatures,
 redacted thinking, citations and unknown blocks. At the last fallback, drop
-earlier thinking and tool calls. Validate complete streamed inputs against
+all earlier non-text blocks. If any fallback is in history, continue sending
+the server-side-fallback-2026-07-01 beta header even when the current setting
+or model disables fallbacks in the body. This replay rule is verified only
+with mocks and remains unverified against the live API.
+Validate complete streamed inputs against
 the fixed schema before dispatch. Return results together in call order.
 Chat Completions retains indexed tool calls and provider-specific fields
-including Gemini signatures. It sends tool results as tool messages and
+including Gemini signatures. Call IDs must be unique within a message.
+Synthesize and echo absent IDs. UI approval IDs stay unique per run.
+Chat Completions sends tool results as tool messages and
 page images in a following user message. No provider-side tools are enabled.
 
 - read_pages accepts from and to (20 pages, 60,000 characters).
+  Close the page tag and mark truncated output with [truncated].
   search_document takes query and optional matchCase and wholeWord
   (50 hits). get_outline takes no arguments. list_annotations requires
   page. list_form_fields takes optional page. view_page takes page and
@@ -800,6 +831,9 @@ page images in a following user message. No provider-side tools are enabled.
   byte triple color and note. Exact native matches reuse selection quads.
   Cached OCR snaps to whole words. add_comment takes page, text and optional
   anchorQuote. fill_form_field takes fieldId and value. The engine checks the published revision again before applying an edit.
+  Resolve form fields and quote anchors before displaying a proposal. Match
+  the normalized text of read_pages with a glyph map. Recheck the field or
+  anchor, including context and quads, in the same engine closure as the edit.
   These use the same annotation and form operations, validation and undo history as the UI.
   Engine additions expose the lifetime, title, revision, page count,
   extraction permission, background reads and quote geometry. PDFium handles
@@ -807,6 +841,45 @@ page images in a following user message. No provider-side tools are enabled.
 - Chat-only mode omits all tools, including actions. For oversized documents
   it can use the selection and outline only. For a document-free conversation
   no document tools or context are sent.
+
+### Phase 5b panel requirements
+
+- Treat all model, document and tool data as untrusted text, including
+  thinking, titles, field names, values, descriptions, summaries and errors.
+  Use limited Markdown with HTML disabled. Never use innerHTML or
+  dangerouslySetInnerHTML. Render only alt text for images, including data
+  URLs. Keep the CSP strict, with no inline scripts, unsafe-eval, remote
+  content, automatic navigation or prefetch.
+- Only valid citations are active by default. Ignore page numbers outside
+  1..pageCount. Display full URLs as text. Any link activation must use
+  the existing confirmation dialog showing the scheme, host and full query,
+  limited to HTTP and HTTPS.
+- Show one pending card per run for the latest awaitingApproval. Use name,
+  input and resolved target fields, never description as the card. Include
+  page, quote, surrounding context, occurrence, color swatch, entire note
+  or comment, anchor quote and form label, kind, current and proposed values.
+  Preview the intended highlight or comment on the page. Make control,
+  bidi and zero-width characters visible. Provide an expander for any
+  shortened content. Put quoted data in a plain box under a fixed Recto
+  heading such as “The assistant proposes…”. Keep buttons outside, disable
+  both after one click and never focus Approve by default or bind it to Enter.
+  Remove the card on done, error or cancellation. A toolResult may arrive
+  without a toolCall for invalid, unresolved or restricted operations.
+- Apply edit events and preserve undo even after refusal. Discard partial
+  text on refused. Indicate fallback switches and distinguish aiSpendLimit
+  from aiRateLimited. Show the cutoff and limit notices above. Suggest a new
+  conversation on model_context_window_exceeded.
+- Keep provider and host visible at all times. Before the first non-loopback
+  send, name the exact host and endpoint. Explain that sharing includes
+  messages, file title or name, inline page text up to the budget, viewed
+  page images, outline, annotations, comments, form names and values
+  (including personal data), selection and current page. Restricted PDFs
+  send no document content. Provider retention terms apply. Explain URL
+  changes, revocation in settings and that exempt loopback servers can
+  forward data elsewhere. Use aiRequestConsent for the actual decision.
+- Use a password input, trim before submission and retain no key in JavaScript
+  state or storage. Install the handler on a fresh channel before each send.
+  Close chats when the panel or tab closes. Rust closes them on reload.
 
 ### Provider presets
 
