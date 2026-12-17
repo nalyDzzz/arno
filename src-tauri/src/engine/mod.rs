@@ -11,7 +11,7 @@ pub use document::{DocumentInfo, Metadata, PageInfo};
 pub use geometry::Rect;
 pub use navigation::{Destination, OutlineItem, PageLink};
 pub use render::{Pixels, RenderRequest, Tile, View};
-pub use scheduler::Priority;
+pub use scheduler::ViewGeneration;
 pub use search::{SearchEvent, SearchHit, SearchId, SearchOptions};
 pub use text::{PageText, TextRun};
 
@@ -45,11 +45,13 @@ enum Request {
     PageText {
         doc_id: DocId,
         page_index: u32,
+        stamp: Option<ViewGeneration>,
         reply: Reply<PageText>,
     },
     PageLinks {
         doc_id: DocId,
         page_index: u32,
+        stamp: Option<ViewGeneration>,
         reply: Reply<Vec<PageLink>>,
     },
     Outline {
@@ -58,7 +60,6 @@ enum Request {
     },
     Render {
         job: RenderRequest,
-        priority: Priority,
         reply: Reply<Pixels>,
     },
     Open {
@@ -135,14 +136,9 @@ impl Engine {
         .await
     }
 
-    pub async fn render(&self, job: RenderRequest, priority: Priority) -> Result<Pixels, AppError> {
-        self.generations.submit(&job)?;
-        self.request(|reply| Request::Render {
-            job,
-            priority,
-            reply,
-        })
-        .await
+    pub async fn render(&self, job: RenderRequest) -> Result<Pixels, AppError> {
+        self.generations.submit(&job.doc_id, (&job).into())?;
+        self.request(|reply| Request::Render { job, reply }).await
     }
 
     pub async fn outline(&self, doc_id: DocId) -> Result<Vec<OutlineItem>, AppError> {
@@ -154,19 +150,33 @@ impl Engine {
         &self,
         doc_id: DocId,
         page_index: u32,
+        stamp: Option<ViewGeneration>,
     ) -> Result<Vec<PageLink>, AppError> {
+        if let Some(stamp) = stamp {
+            self.generations.submit(&doc_id, stamp)?;
+        }
         self.request(|reply| Request::PageLinks {
             doc_id,
             page_index,
+            stamp,
             reply,
         })
         .await
     }
 
-    pub async fn page_text(&self, doc_id: DocId, page_index: u32) -> Result<PageText, AppError> {
+    pub async fn page_text(
+        &self,
+        doc_id: DocId,
+        page_index: u32,
+        stamp: Option<ViewGeneration>,
+    ) -> Result<PageText, AppError> {
+        if let Some(stamp) = stamp {
+            self.generations.submit(&doc_id, stamp)?;
+        }
         self.request(|reply| Request::PageText {
             doc_id,
             page_index,
+            stamp,
             reply,
         })
         .await
@@ -245,51 +255,37 @@ fn run(pdfium: &'static Pdfium, receiver: mpsc::Receiver<Request>, generations: 
             Request::PageText {
                 doc_id,
                 page_index,
+                stamp,
                 reply,
             } => {
-                if !reply.is_closed() {
-                    let result = documents
-                        .get(&doc_id)
-                        .ok_or_else(AppError::missing_document)
-                        .and_then(|doc| text::extract(doc, page_index));
-                    let _ = reply.send(result);
-                }
+                read(&documents, generations, &doc_id, stamp, reply, |doc| {
+                    text::extract(doc, page_index)
+                });
             }
             Request::PageLinks {
                 doc_id,
                 page_index,
+                stamp,
                 reply,
             } => {
-                if !reply.is_closed() {
-                    let result = documents
-                        .get(&doc_id)
-                        .ok_or_else(AppError::missing_document)
-                        .and_then(|doc| navigation::links(doc, page_index));
-                    let _ = reply.send(result);
-                }
+                read(&documents, generations, &doc_id, stamp, reply, |doc| {
+                    navigation::links(doc, page_index)
+                });
             }
             Request::Outline { doc_id, reply } => {
-                if !reply.is_closed() {
-                    let result = documents
-                        .get(&doc_id)
-                        .ok_or_else(AppError::missing_document)
-                        .map(navigation::outline);
-                    let _ = reply.send(result);
-                }
-            }
-            Request::Render { job, reply, .. } => {
-                if reply.is_closed() {
-                    continue;
-                }
-                let result = generations.check(&job).and_then(|()| {
-                    let doc = documents
-                        .get(&job.doc_id)
-                        .ok_or_else(AppError::missing_document)?;
-                    let pixels = render::render(doc, &job)?;
-                    generations.check(&job)?;
-                    Ok(pixels)
+                read(&documents, generations, &doc_id, None, reply, |doc| {
+                    Ok(navigation::outline(doc))
                 });
-                let _ = reply.send(result);
+            }
+            Request::Render { job, reply } => {
+                read(
+                    &documents,
+                    generations,
+                    &job.doc_id,
+                    Some((&job).into()),
+                    reply,
+                    |doc| render::render(doc, &job),
+                );
             }
             Request::Open {
                 path,
@@ -323,4 +319,25 @@ fn run(pdfium: &'static Pdfium, receiver: mpsc::Receiver<Request>, generations: 
             }
         }
     }
+}
+
+fn read<T>(
+    documents: &HashMap<DocId, document::Document>,
+    generations: &Generations,
+    id: &str,
+    stamp: Option<ViewGeneration>,
+    reply: Reply<T>,
+    operation: impl FnOnce(&document::Document) -> Result<T, AppError>,
+) {
+    if reply.is_closed() {
+        return;
+    }
+    let check = || stamp.map_or(Ok(()), |stamp| generations.check(id, stamp));
+    let result = check().and_then(|()| {
+        let doc = documents.get(id).ok_or_else(AppError::missing_document)?;
+        let result = operation(doc);
+        check()?;
+        result
+    });
+    let _ = reply.send(result);
 }

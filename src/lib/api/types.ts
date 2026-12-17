@@ -50,6 +50,7 @@ export interface Tile {
   width: number;
   height: number;
 }
+/** Text and link requests can share this view's generation to skip stale work. */
 export interface RenderRequest {
   docId: DocId;
   pageIndex: number;

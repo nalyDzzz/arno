@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use recto::{
-    engine::{Engine, Pixels, Priority, RenderRequest, Tile, View},
+    engine::{Engine, Pixels, RenderRequest, Tile, View},
     error::{AppError, ErrorCode},
 };
 use serde::Deserialize;
@@ -80,12 +80,7 @@ pub fn handle(
 
 async fn serve(engine: &Engine, request: &Request<Vec<u8>>) -> Result<Response<Vec<u8>>, AppError> {
     let job = parse(request)?;
-    let priority = if job.scale <= 0.35 {
-        Priority::Background
-    } else {
-        Priority::Interactive
-    };
-    let pixels = engine.render(job, priority).await?;
+    let pixels = engine.render(job).await?;
     #[cfg(feature = "transport-bench")]
     if request
         .headers()

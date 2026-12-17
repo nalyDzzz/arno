@@ -27,7 +27,7 @@ PDFium is not thread-safe, and `pdfium-render`'s `PdfDocument<'a>` borrows the `
 
 - One dedicated OS thread owns the `Pdfium` instance (leaked to `'static`) and every open `PdfDocument`, keyed by `DocId`.
 - Everything else talks to it with messages: a request enum plus a `oneshot` reply channel. Tauri commands are `async` and await the reply.
-- The engine runs a small scheduler: **interactive** work (render of visible pages, open, text for a visible page) always goes before **background** work (thumbnails, search, prefetch). Long jobs such as search run one page per slice, then yield, so scrolling never waits on a search.
+- The engine serves commands in FIFO order before renders. Open, close, outline, text, links, search start/cancel and future edits share this queue. Main renders run newest first, followed by a FIFO queue of thumbnail renders and one-page search slices.
 - Render requests carry a generation number per document view. When the UI scrolls past, stale renders are dropped instead of drawn. The engine should treat the render queue as "latest wins" (LIFO within interactive), since the newest request is the one on screen.
 - PDFium is loaded dynamically from the app's bundled resources (`pdfium.dll` on Windows), falling back only in debug builds to the pinned DLL under `src-tauri/vendor/pdfium/bin`. Never search the system DLL path.
 
@@ -53,7 +53,8 @@ recto://localhost/render/{docId}/{pageIndex}?scale={s}&gen={g}[&view=main|thumbs
 - The optional `x,y,w,h` is a tile in device pixels of the page at that scale. The UI renders whole pages at normal zoom and switches to tiles above a size cap, so 400% zoom stays sharp without allocating a 100 MB bitmap.
 - Whole-page dimensions are rounded to the nearest device pixel. A tile must be entirely inside the result. The engine limits destination bitmaps to 16,777,216 pixels and virtual dimensions to 1,000,000 pixels per axis. It uses a translated page origin and a tile-sized bitmap to preserve form data.
 - Success is a lossless RGBA PNG (`image/png`, `png` crate, `Compression::Fastest`), encoded on a blocking task after PDFium returns owned pixels. The UI passes a Blob to `createImageBitmap`, draws it and closes it. Errors are JSON `AppError` objects, including 409 for superseded renders. Responses use `Cache-Control: no-store`.
-- Scales up to 0.35 are background work (thumbnail heuristic until explicit prefetch scheduling). Within a view, share a generation across its visible pages and tiles, then increment on viewport changes. The engine checks before and after rendering. The UI also aborts old fetches and ignores late decodes.
+- Only `view` determines render priority, at every scale. Within a view, share a generation across visible pages, tiles, text and links. Text and links can omit `generation` for untracked reads. If supplied it advances the same counter as rendering, with `view` defaulting to `main`. Stale requests fail with `cancelled` before work or after it finishes. An absent or closed document gives `docNotFound`.
+- Aborting a fetch only stops delivery to the UI. The Tauri task keeps the reply receiver alive. Advance generations on viewport changes and across remounts, and ignore late decodes. Closing the document discards its counters.
 
 #### WebView2 transport measurement, 2026-12-17
 
@@ -116,13 +117,13 @@ closeDocument(docId: DocId): Promise<void>
 getOutline(docId: DocId): Promise<OutlineItem[]>
   interface OutlineItem { title: string; dest?: Destination; uri?: string; children: OutlineItem[] }
   interface Destination { pageIndex: number; x?: number; y?: number; zoom?: number }
-getPageText(docId: DocId, pageIndex: number): Promise<{ runs: TextRun[] }>
+getPageText(docId: DocId, pageIndex: number, view?: "main" | "thumbs", generation?: number): Promise<{ runs: TextRun[] }>
   interface TextRun { text: string; x: number; y: number; width: number; height: number;
                       baseline: number; fontSize: number; angle: number; eol: boolean }
   // Runs are in reading order. `angle` is degrees clockwise relative to the displayed page.
   // `eol` marks the last run of a line, so the UI can insert a line break and copied text keeps its lines.
   // Spaces between runs on the same line are kept inside `text`.
-getPageLinks(docId: DocId, pageIndex: number): Promise<PageLink[]>
+getPageLinks(docId: DocId, pageIndex: number, view?: "main" | "thumbs", generation?: number): Promise<PageLink[]>
   interface PageLink { rect: Rect; dest?: Destination; uri?: string }
   interface Rect { x: number; y: number; width: number; height: number }
 searchDocument(docId: DocId, query: string, opts: { matchCase: boolean; wholeWord: boolean },

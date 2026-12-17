@@ -70,7 +70,10 @@ fn displayed_page_geometry() {
                 (320., 480., false)
             ]
         );
-        let links = engine().page_links(doc.doc_id.clone(), 1).await.unwrap();
+        let links = engine()
+            .page_links(doc.doc_id.clone(), 1, None)
+            .await
+            .unwrap();
         let r = links[0].rect;
         assert_eq!((r.x, r.y, r.width, r.height), (356., 30., 16., 120.));
         let dest = links[0].dest.as_ref().unwrap();
@@ -106,7 +109,7 @@ fn open_errors_and_encryption() {
     });
 }
 
-use recto::engine::{Priority, RenderRequest, Tile, View};
+use recto::engine::{RenderRequest, Tile, View, ViewGeneration};
 
 #[test]
 fn renders_page_and_exact_tile_within_generation() {
@@ -121,10 +124,7 @@ fn renders_page_and_exact_tile_within_generation() {
             scale: 2.,
             tile: None,
         };
-        let full = engine
-            .render(job.clone(), Priority::Interactive)
-            .await
-            .unwrap();
+        let full = engine.render(job.clone()).await.unwrap();
         assert_eq!(
             (full.width, full.height, full.rgba.len()),
             (1224, 1584, 1224 * 1584 * 4)
@@ -136,10 +136,7 @@ fn renders_page_and_exact_tile_within_generation() {
             height: 50,
         };
         job.tile = Some(tile);
-        let pixels = engine
-            .render(job.clone(), Priority::Interactive)
-            .await
-            .unwrap();
+        let pixels = engine.render(job.clone()).await.unwrap();
         assert_eq!(
             (pixels.width, pixels.height, pixels.rgba.len()),
             (160, 50, 160 * 50 * 4)
@@ -158,11 +155,7 @@ fn renders_page_and_exact_tile_within_generation() {
         }
         job.generation = 3;
         assert_eq!(
-            engine
-                .render(job, Priority::Background)
-                .await
-                .unwrap_err()
-                .code,
+            engine.render(job).await.unwrap_err().code,
             ErrorCode::Cancelled
         );
         engine.close(doc.doc_id).await.unwrap();
@@ -187,20 +180,13 @@ fn high_zoom_allocates_only_the_tile_and_rejects_invalid_requests() {
                 height: 48,
             }),
         };
-        let tile = engine
-            .render(job.clone(), Priority::Interactive)
-            .await
-            .unwrap();
+        let tile = engine.render(job.clone()).await.unwrap();
         assert_eq!(tile.rgba.len(), 32 * 48 * 4);
         job.tile = None;
         for scale in [50., f64::NAN, 0., -1.] {
             job.scale = scale;
             assert_eq!(
-                engine
-                    .render(job.clone(), Priority::Interactive)
-                    .await
-                    .unwrap_err()
-                    .code,
+                engine.render(job.clone()).await.unwrap_err().code,
                 ErrorCode::Unsupported
             );
         }
@@ -212,21 +198,13 @@ fn high_zoom_allocates_only_the_tile_and_rejects_invalid_requests() {
             height: 2,
         });
         assert_eq!(
-            engine
-                .render(job.clone(), Priority::Interactive)
-                .await
-                .unwrap_err()
-                .code,
+            engine.render(job.clone()).await.unwrap_err().code,
             ErrorCode::Unsupported
         );
         job.tile = None;
         job.page_index = 4;
         assert_eq!(
-            engine
-                .render(job, Priority::Interactive)
-                .await
-                .unwrap_err()
-                .code,
+            engine.render(job).await.unwrap_err().code,
             ErrorCode::PageOutOfRange
         );
         engine.close(doc.doc_id).await.unwrap();
@@ -262,7 +240,10 @@ fn internal_and_uri_links() {
     block_on(async {
         let doc = engine().open(fixture("links.pdf"), None).await.unwrap();
         assert!(doc.pages[0].label.is_none());
-        let links = engine().page_links(doc.doc_id.clone(), 0).await.unwrap();
+        let links = engine()
+            .page_links(doc.doc_id.clone(), 0, None)
+            .await
+            .unwrap();
         assert_eq!(links.len(), 2);
         assert_eq!(links[0].dest.as_ref().unwrap().page_index, 1);
         assert!(links[0].uri.is_none());
@@ -273,7 +254,7 @@ fn internal_and_uri_links() {
         assert!(links[1].dest.is_none());
         assert!(
             engine()
-                .page_links(doc.doc_id.clone(), 1)
+                .page_links(doc.doc_id.clone(), 1, None)
                 .await
                 .unwrap()
                 .is_empty()
@@ -287,7 +268,7 @@ fn text_lines_and_image_only_page() {
     block_on(async {
         let doc = engine().open(fixture("text.pdf"), None).await.unwrap();
         let runs = engine()
-            .page_text(doc.doc_id.clone(), 0)
+            .page_text(doc.doc_id.clone(), 0, None)
             .await
             .unwrap()
             .runs;
@@ -312,7 +293,7 @@ fn text_lines_and_image_only_page() {
         }
         assert_eq!(
             engine()
-                .page_text(doc.doc_id.clone(), 3)
+                .page_text(doc.doc_id.clone(), 3, None)
                 .await
                 .unwrap_err()
                 .code,
@@ -322,7 +303,7 @@ fn text_lines_and_image_only_page() {
         let scan = engine().open(fixture("scan.pdf"), None).await.unwrap();
         assert!(
             engine()
-                .page_text(scan.doc_id.clone(), 0)
+                .page_text(scan.doc_id.clone(), 0, None)
                 .await
                 .unwrap()
                 .runs
@@ -342,7 +323,7 @@ fn text_rotates_around_the_span_origin() {
             (3, 270., 31., 450.),
         ] {
             let runs = engine()
-                .page_text(doc.doc_id.clone(), index)
+                .page_text(doc.doc_id.clone(), index, None)
                 .await
                 .unwrap()
                 .runs;
@@ -362,7 +343,7 @@ fn font_changes_preserve_spaces_without_inserting_line_breaks() {
     block_on(async {
         let doc = engine().open(fixture("mixed.pdf"), None).await.unwrap();
         let runs = engine()
-            .page_text(doc.doc_id.clone(), 0)
+            .page_text(doc.doc_id.clone(), 0, None)
             .await
             .unwrap()
             .runs;
@@ -615,6 +596,49 @@ mod search {
     }
 
     #[test]
+    fn queued_view_reads_are_skipped_and_close_preempts_render() {
+        block_on(async {
+            let id = engine()
+                .open(fixture("text.pdf"), None)
+                .await
+                .unwrap()
+                .doc_id;
+            let (_, resume, events) = paused(&id).await;
+            let stamp = Some(ViewGeneration {
+                view: View::Main,
+                generation: 1,
+            });
+            let mut text = std::pin::pin!(engine().page_text(id.clone(), 99, stamp));
+            let mut links = std::pin::pin!(engine().page_links(id.clone(), 99, stamp));
+            submit(text.as_mut());
+            submit(links.as_mut());
+            let mut request = job(&id, 0);
+            request.generation = 2;
+            let mut render = std::pin::pin!(engine().render(request.clone()));
+            submit(render.as_mut());
+            let mut close = std::pin::pin!(engine().close(id.clone()));
+            submit(close.as_mut());
+            resume.send(()).unwrap();
+            assert_eq!(text.await.unwrap_err().code, ErrorCode::Cancelled);
+            assert_eq!(links.await.unwrap_err().code, ErrorCode::Cancelled);
+            close.await.unwrap();
+            assert!(matches!(
+                events.recv_timeout(TIMEOUT),
+                Ok(SearchEvent::Cancelled)
+            ));
+            assert_eq!(render.await.unwrap_err().code, ErrorCode::DocNotFound);
+            assert_eq!(
+                engine().render(request).await.unwrap_err().code,
+                ErrorCode::DocNotFound
+            );
+            assert_eq!(
+                engine().render(job("unknown", 0)).await.unwrap_err().code,
+                ErrorCode::DocNotFound
+            );
+        });
+    }
+
+    #[test]
     fn cancellation_replacement_and_close_drop_the_pending_slice() {
         block_on(async {
             let id = engine()
@@ -686,7 +710,7 @@ mod search {
                 generation: 1,
                 tile: None,
             };
-            let mut render = std::pin::pin!(engine().render(job, Priority::Interactive));
+            let mut render = std::pin::pin!(engine().render(job));
             submit(render.as_mut());
             let start = Instant::now();
             resume.send(()).unwrap();
@@ -750,18 +774,11 @@ fn broken_page_preserves_neighbors_and_file_is_locked_until_close() {
         );
         assert_eq!((doc.pages[1].width, doc.pages[1].height), (612., 792.));
         for i in [0, 2] {
-            let pixels = engine()
-                .render(job(&doc.doc_id, i), Priority::Interactive)
-                .await
-                .unwrap();
+            let pixels = engine().render(job(&doc.doc_id, i)).await.unwrap();
             assert_eq!((pixels.width, pixels.height), (200, 300));
         }
         assert_eq!(
-            engine()
-                .render(job(&doc.doc_id, 1), Priority::Interactive)
-                .await
-                .unwrap_err()
-                .code,
+            engine().render(job(&doc.doc_id, 1)).await.unwrap_err().code,
             ErrorCode::BrokenPage
         );
         let writer = || std::fs::File::options().write(true).open(pdf.path());
@@ -813,7 +830,10 @@ fn crop_rotation_named_destinations_actions_and_unsafe_uris() {
         let action = outline[1].dest.as_ref().unwrap();
         assert_eq!((action.x, action.y), (None, Some(100.)));
         assert!(outline[2].uri.is_none());
-        let links = engine().page_links(doc.doc_id.clone(), 0).await.unwrap();
+        let links = engine()
+            .page_links(doc.doc_id.clone(), 0, None)
+            .await
+            .unwrap();
         assert_eq!(links.len(), 2, "{links:?}");
         let fit = links[0].dest.as_ref().unwrap();
         assert_eq!((fit.x, fit.y), (Some(60.), Some(50.)));
@@ -893,7 +913,7 @@ fn intrinsic_rotation_moves_the_red_marker() {
             .enumerate()
         {
             let pixels = engine()
-                .render(job(&doc.doc_id, index as u32), Priority::Interactive)
+                .render(job(&doc.doc_id, index as u32))
                 .await
                 .unwrap();
             let start = (y * pixels.width as usize + x) * 4;
@@ -912,10 +932,7 @@ fn translated_widgets_and_last_pixel_match_the_full_page() {
     block_on(async {
         let doc = engine().open(fixture("form.pdf"), None).await.unwrap();
         let mut request = job(&doc.doc_id, 0);
-        let full = engine()
-            .render(request.clone(), Priority::Interactive)
-            .await
-            .unwrap();
+        let full = engine().render(request.clone()).await.unwrap();
         for tile in [
             Tile {
                 x: 31,
@@ -931,10 +948,7 @@ fn translated_widgets_and_last_pixel_match_the_full_page() {
             },
         ] {
             request.tile = Some(tile);
-            let pixels = engine()
-                .render(request.clone(), Priority::Interactive)
-                .await
-                .unwrap();
+            let pixels = engine().render(request.clone()).await.unwrap();
             for (i, row) in pixels
                 .rgba
                 .chunks_exact(tile.width as usize * 4)
@@ -963,7 +977,7 @@ fn hyphens_and_baseline_shifts_end_lines() {
         let pdf = TestPdf::pages(1, HYPHENATED, false);
         let doc = engine().open(pdf.path(), None).await.unwrap();
         let runs = engine()
-            .page_text(doc.doc_id.clone(), 0)
+            .page_text(doc.doc_id.clone(), 0, None)
             .await
             .unwrap()
             .runs;
@@ -988,7 +1002,7 @@ fn line_metrics_are_independent_of_letters_and_spaces() {
         );
         let doc = engine().open(pdf.path(), None).await.unwrap();
         let runs = engine()
-            .page_text(doc.doc_id.clone(), 0)
+            .page_text(doc.doc_id.clone(), 0, None)
             .await
             .unwrap()
             .runs;

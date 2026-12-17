@@ -60,12 +60,32 @@ export function getOutline(docId: DocId) {
   return invoke<OutlineItem[]>("getOutline", { docId });
 }
 
-export function getPageLinks(docId: DocId, pageIndex: number) {
-  return invoke<PageLink[]>("getPageLinks", { docId, pageIndex });
+export function getPageLinks(
+  docId: DocId,
+  pageIndex: number,
+  view?: RenderRequest["view"],
+  generation?: number,
+) {
+  return invoke<PageLink[]>("getPageLinks", {
+    docId,
+    pageIndex,
+    view,
+    generation,
+  });
 }
 
-export function getPageText(docId: DocId, pageIndex: number) {
-  return invoke<PageText>("getPageText", { docId, pageIndex });
+export function getPageText(
+  docId: DocId,
+  pageIndex: number,
+  view?: RenderRequest["view"],
+  generation?: number,
+) {
+  return invoke<PageText>("getPageText", {
+    docId,
+    pageIndex,
+    view,
+    generation,
+  });
 }
 
 export function searchDocument(

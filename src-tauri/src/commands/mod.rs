@@ -2,7 +2,7 @@
 use recto::{
     engine::{
         DocId, DocumentInfo, Engine, OutlineItem, PageLink, PageText, SearchEvent, SearchId,
-        SearchOptions,
+        SearchOptions, View, ViewGeneration,
     },
     error::AppError,
 };
@@ -41,8 +41,19 @@ pub async fn get_page_links(
     engine: State<'_, Engine>,
     doc_id: DocId,
     page_index: u32,
+    view: Option<View>,
+    generation: Option<u64>,
 ) -> Result<Vec<PageLink>, AppError> {
-    engine.page_links(doc_id, page_index).await
+    engine
+        .page_links(
+            doc_id,
+            page_index,
+            generation.map(|generation| ViewGeneration {
+                view: view.unwrap_or_default(),
+                generation,
+            }),
+        )
+        .await
 }
 
 #[tauri::command(rename = "getPageText")]
@@ -50,8 +61,19 @@ pub async fn get_page_text(
     engine: State<'_, Engine>,
     doc_id: DocId,
     page_index: u32,
+    view: Option<View>,
+    generation: Option<u64>,
 ) -> Result<PageText, AppError> {
-    engine.page_text(doc_id, page_index).await
+    engine
+        .page_text(
+            doc_id,
+            page_index,
+            generation.map(|generation| ViewGeneration {
+                view: view.unwrap_or_default(),
+                generation,
+            }),
+        )
+        .await
 }
 
 #[tauri::command(rename = "searchDocument")]
