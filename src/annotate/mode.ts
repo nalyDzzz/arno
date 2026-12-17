@@ -35,6 +35,6 @@ export async function chooseTool(tabId: string, docId: DocId, tool: AnnotTool) {
   }
   store.setTool(tabId, tool);
   if (tool === "signature" && useSignatures.getState().items.length === 0) {
-    useSignatures.getState().openDialog("signature");
+    useSignatures.getState().openDialog("signature", undefined, tabId);
   }
 }

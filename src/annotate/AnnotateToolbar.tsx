@@ -12,7 +12,7 @@ import { pageEdits } from "../document/pageEdits";
 import { undoText, useEdits } from "../stores/edits";
 import { runCommand } from "../app/commands";
 import { usePageData } from "../viewer/documentData";
-import { useSignatures } from "../signature/library";
+import { signatureName, useSignatures } from "../signature/library";
 import { changeAnnotation } from "./actions";
 import { chooseTool } from "./mode";
 import { formatPoints } from "./PropertiesPopover";
@@ -156,9 +156,10 @@ export function AnnotateToolbar({ tabId, doc }: { tabId: string; doc: DocumentIn
   });
   const signatureItems: MenuEntry[] = [
     ...signatures.map(
-      (signature, index): MenuEntry => ({
+      (signature): MenuEntry => ({
         id: signature.id,
-        label: `${signature.kind === "initials" ? "Initials" : "Signature"} ${index + 1}`,
+        label: `${signatureName(signature, signatures)}${signature.temporary ? " (this session)" : ""}`,
+        image: signature.dataUrl,
         radio: true,
         checked: signature.id === (signatureId ?? signatures[0]?.id),
         onSelect: () => {
@@ -168,13 +169,21 @@ export function AnnotateToolbar({ tabId, doc }: { tabId: string; doc: DocumentIn
       }),
     ),
     ...(signatures.length ? [{ type: "separator", id: "s" } as MenuEntry] : []),
-    { id: "new", label: "Create signature…", onSelect: () => useSignatures.getState().openDialog("signature") },
-    { id: "initials", label: "Create initials…", onSelect: () => useSignatures.getState().openDialog("initials") },
+    {
+      id: "new",
+      label: "Create signature…",
+      onSelect: () => useSignatures.getState().openDialog("signature", undefined, tabId),
+    },
+    {
+      id: "initials",
+      label: "Create initials…",
+      onSelect: () => useSignatures.getState().openDialog("initials", undefined, tabId),
+    },
     {
       id: "manage",
       label: "Manage saved signatures…",
       disabled: signatures.length === 0,
-      onSelect: () => useSignatures.getState().openDialog("signature"),
+      onSelect: () => useSignatures.getState().openDialog("manage"),
     },
   ];
 

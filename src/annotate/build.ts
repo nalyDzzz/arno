@@ -112,8 +112,8 @@ export function signatureRect(at: Point, aspect: number, page: PageSize, width =
   return keepOnPage({ x: at.x - w / 2, y: at.y - h / 2, width: w, height: h }, page);
 }
 
-export function signatureAnnotation(rect: Rect, png: Uint8Array): NewAnnotation {
-  return { subtype: "Stamp", rect, imagePng: Array.from(png), contents: "Signature" };
+export function signatureAnnotation(rect: Rect, png: Uint8Array, label: "Signature" | "Initials" = "Signature"): NewAnnotation {
+  return { subtype: "Stamp", rect, imagePng: Array.from(png), contents: label };
 }
 
 /** Where on the page to show the selection frame for an annotation. */

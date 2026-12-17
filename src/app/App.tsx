@@ -11,6 +11,7 @@ import { DocumentNotices } from "../document/DocumentNotices";
 import { FormBar } from "../forms/FormBar";
 import { OpenError } from "../dialogs/OpenError";
 import { PasswordDialog } from "../dialogs/PasswordDialog";
+import { SignatureDialogHost } from "../signature/SignatureDialog";
 import { Sidebar } from "../sidebar/Sidebar";
 import { StartScreen } from "../start/StartScreen";
 import { useSettings } from "../stores/settings";
@@ -85,6 +86,7 @@ export function App() {
         <Toasts />
       </div>
       <AppDialogs />
+      <SignatureDialogHost />
       <ClosePromptDialog />
       <ContextMenuHost />
       {dropCount > 0 && <DropOverlay count={dropCount} />}

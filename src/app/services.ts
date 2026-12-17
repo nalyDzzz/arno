@@ -33,7 +33,7 @@ import { reportEngineDown } from "./documentErrors";
 import { describeFocus, dispatchKey } from "./keyboard";
 import { useUi } from "./ui";
 import { annotateSnapshot, useAnnotate } from "../annotate/store";
-import { useSignatures } from "../signature/library";
+import { persistedSignatures, useSignatures } from "../signature/library";
 
 type Cleanup = () => void;
 
@@ -126,7 +126,7 @@ async function persistence(): Promise<Cleanup> {
     500,
   );
   const saveSignatures = debounce(
-    () => void writeValue("signatures", useSignatures.getState().items).catch(() => {}),
+    () => void writeValue("signatures", persistedSignatures(useSignatures.getState().items)).catch(() => {}),
     300,
   );
   const stopSettings = useSettings.subscribe(saveSettings);
