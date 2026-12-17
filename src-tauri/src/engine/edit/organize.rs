@@ -21,6 +21,9 @@ enum Operation {
         pages: Vec<usize>,
         degrees: u16,
     },
+    Duplicate {
+        pages: Vec<usize>,
+    },
     Delete {
         pages: Vec<usize>,
     },
@@ -139,6 +142,15 @@ impl Document {
                 if order == editor.pages {
                     return Ok(editor.status([]));
                 }
+            }
+            Operation::Duplicate { pages } => {
+                require(self.can_copy)?;
+                c.label = "Duplicate pages".into();
+                let indexes = selection(count, Some(pages))?;
+                let target = indexes[indexes.len() - 1] + 1;
+                let copy = editor.copy_pages(&indexes, editor.target()?, true, |_| Ok(()))?;
+                editor.insert(&mut c, copy, target)?;
+                return self.commit(c);
             }
             Operation::Delete { pages } => {
                 c.label = "Delete pages".into();

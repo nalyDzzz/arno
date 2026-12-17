@@ -69,6 +69,7 @@ fn structural_history_and_save_points() {
             json!({"kind":"move","pages":[3,0],"target":1}),
             json!({"kind":"insertBlank","target":1,"size":"neighbor"}),
             json!({"kind":"delete","pages":[0,3]}),
+            json!({"kind":"duplicate","pages":[0,2]}),
         ] {
             let result = edit(id, op.clone()).await.unwrap();
             let pages = result.pages.unwrap();
@@ -82,6 +83,11 @@ fn structural_history_and_save_points() {
                 "insertBlank" => {
                     assert_eq!(pages[1].width, pages[2].width);
                     assert!(!before.contains(&after[1]));
+                }
+                "duplicate" => {
+                    assert_eq!(&after[..3], before);
+                    assert_ne!(after[0], after[3]);
+                    assert_ne!(after[2], after[4]);
                 }
                 _ => assert_eq!(after.len(), 3),
             }
@@ -100,7 +106,7 @@ fn structural_history_and_save_points() {
             before = after;
         }
         assert_eq!(
-            edit(id, json!({"kind":"delete","pages":[0,1,2]}))
+            edit(id, json!({"kind":"delete","pages":[0,1,2,3,4]}))
                 .await
                 .unwrap_err()
                 .code,
@@ -206,6 +212,39 @@ fn content_stamps_render_and_remove_after_reopen() {
         engine().undo(id.clone()).await.unwrap();
         assert!(render(&id, 1).await.rgba == after.rgba);
         engine().redo(id.clone()).await.unwrap();
+        save(&id).await;
+        engine().close(id).await.unwrap();
+    })
+}
+
+#[test]
+fn duplicate_fields_are_independent() {
+    block_on(async {
+        let (_dir, doc) = open("form.pdf").await;
+        let id = doc.doc_id;
+        let before = engine().list_form_fields(id.clone(), 0).await.unwrap();
+        edit(&id, json!({"kind":"duplicate","pages":[0]}))
+            .await
+            .unwrap();
+        let copy = engine().list_form_fields(id.clone(), 1).await.unwrap();
+        assert_eq!(before.len(), copy.len());
+        for (a, b) in before.iter().zip(&copy) {
+            assert_ne!(a.name, b.name);
+            assert_ne!(a.id, b.id);
+        }
+        let field = copy.iter().find(|f| f.kind == FieldKind::Text).unwrap();
+        engine()
+            .set_form_value(id.clone(), 1, field.id.clone(), "copy".into())
+            .await
+            .unwrap();
+        assert!(
+            engine()
+                .list_form_fields(id.clone(), 0)
+                .await
+                .unwrap()
+                .iter()
+                .all(|f| f.value != "copy")
+        );
         save(&id).await;
         engine().close(id).await.unwrap();
     })

@@ -131,6 +131,7 @@ fn needs_repair(file: &File, password: Option<&str>) -> bool {
 
 pub(super) struct Document {
     pub signed: bool,
+    pub can_copy: bool,
     pub page_epoch: u64,
     pub needs_repair: bool,
     pub permissions: Permissions,
@@ -346,6 +347,7 @@ pub(super) fn open(
     Ok((
         Document {
             signed,
+            can_copy: bits & 16 != 0,
             page_epoch: 0,
             pdfium,
             needs_repair: info.needs_repair,
