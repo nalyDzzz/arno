@@ -641,7 +641,18 @@ impl Engine {
         page: u32,
         annotation: NewAnnotation,
     ) -> Result<EditResult> {
+        self.create_annotation_at(doc_id, page, annotation, None)
+            .await
+    }
+    pub(crate) async fn create_annotation_at(
+        &self,
+        doc_id: DocId,
+        page: u32,
+        annotation: NewAnnotation,
+        expected: Option<u64>,
+    ) -> Result<EditResult> {
         self.document(doc_id, move |doc| {
+            doc.check_revision(expected)?;
             doc.annotation_action(page, Action::Create(annotation))
         })
         .await

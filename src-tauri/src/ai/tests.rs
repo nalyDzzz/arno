@@ -1,0 +1,756 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+use super::*;
+use crate::engine::tests::with_engine;
+use std::{
+    io::{BufRead, BufReader, Read, Write},
+    net::TcpListener,
+    path::Path,
+    sync::mpsc,
+    time::Duration,
+};
+
+const TIMEOUT: Duration = Duration::from_secs(15);
+#[derive(Default)]
+struct Fake(Mutex<HashMap<String, String>>);
+impl Vault for Fake {
+    fn get(&self, id: &str) -> Result<Option<Secret>> {
+        Ok(self.0.lock().unwrap().get(id).cloned().map(Secret))
+    }
+    fn set(&self, id: &str, key: Option<Secret>) -> Result<()> {
+        let mut keys = self.0.lock().unwrap();
+        keys.remove(id);
+        if let Some(Secret(s)) = key {
+            keys.insert(id.into(), s);
+        }
+        Ok(())
+    }
+}
+struct Received {
+    request: String,
+    body: Value,
+    beta: bool,
+    version: bool,
+}
+struct Mock {
+    url: String,
+    requests: mpsc::Receiver<Received>,
+}
+impl Mock {
+    fn new(responses: Vec<String>) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (send, requests) = mpsc::channel();
+        std::thread::spawn(move || {
+            for response in responses {
+                let (mut socket, _) = listener.accept().unwrap();
+                socket.set_read_timeout(Some(TIMEOUT)).unwrap();
+                let mut reader = BufReader::new(&socket);
+                let mut request = String::new();
+                reader.read_line(&mut request).unwrap();
+                let mut len = 0;
+                let mut version = false;
+                let mut beta = false;
+                for line in reader.by_ref().lines() {
+                    let line = line.unwrap().to_lowercase();
+                    if line.is_empty() {
+                        break;
+                    }
+                    if let Some(s) = line.strip_prefix("content-length: ") {
+                        len = s.parse().unwrap()
+                    }
+                    version |= line == "anthropic-version: 2026-10-21";
+                    beta |= line == "anthropic-beta: server-side-fallback-2026-07-01";
+                }
+                let mut buf = vec![0; len];
+                reader.read_exact(&mut buf).unwrap();
+                let body = if len == 0 {
+                    Value::Null
+                } else {
+                    serde_json::from_slice(&buf).unwrap()
+                };
+                send.send(Received {
+                    request,
+                    body,
+                    beta,
+                    version,
+                })
+                .unwrap();
+                socket.write_all(response.as_bytes()).unwrap();
+                if response.contains("X-Wait: true") {
+                    assert_eq!(socket.read(&mut [0; 1]).unwrap(), 0);
+                    send.send(Received {
+                        request: "closed".into(),
+                        body: Value::Null,
+                        beta: false,
+                        version: false,
+                    })
+                    .unwrap()
+                }
+            }
+        });
+        Self { url, requests }
+    }
+    fn take(&self) -> Received {
+        self.requests.recv_timeout(TIMEOUT).unwrap()
+    }
+    fn service(&self, engine: &Engine, dir: &Path) -> Assistant {
+        let mut ai = Assistant::new(engine.clone(), dir.join("ai.json"));
+        ai.vault = Arc::new(Fake::default());
+        let mut s = Settings::default();
+        s.providers[0].base_url = self.url.clone();
+        ai.configure(s).unwrap();
+        ai.set_key("anthropic", Some("mock-only".into())).unwrap();
+        ai
+    }
+}
+fn ok(data: impl std::fmt::Display) -> String {
+    format!("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/event-stream\r\n\r\n{data}")
+}
+fn count() -> String {
+    ok(json!({"input_tokens":5000}))
+}
+fn block(index: usize, value: Value) -> Value {
+    json!({"type":"content_block_start","index":index,"content_block":value})
+}
+fn delta(index: usize, value: Value) -> Value {
+    json!({"type":"content_block_delta","index":index,"delta":value})
+}
+fn tool(id: &str, name: &str, input: Value) -> Value {
+    json!({"type":"tool_use","id":id,"name":name,"input":input})
+}
+fn events(events: Vec<Value>) -> String {
+    events
+        .iter()
+        .map(|e| format!("data: {e}\r\n\r\n"))
+        .collect()
+}
+fn reply(blocks: Vec<Value>, stop: &str) -> String {
+    let mut stream = vec![
+        json!({"type":"message_start","message":{"model":"claude-opus-5-5","id":"m1","usage":{"input_tokens":7,"cache_read_input_tokens":30,"cache_creation_input_tokens":2}}}),
+    ];
+    stream.extend(blocks);
+    stream.push(json!({"type":"message_delta","delta":{"stop_reason":stop,"stop_details":{"category":null}},"usage":{"output_tokens":11}}));
+    stream.push(json!({"type":"message_stop"}));
+    ok(events(stream))
+}
+fn done() -> String {
+    reply(
+        vec![
+            block(0, json!({"type":"text","text":""})),
+            delta(0, json!({"type":"text_delta","text":"Answer"})),
+        ],
+        "end_turn",
+    )
+}
+fn fixture() -> String {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../fixtures/text.pdf")
+        .to_string_lossy()
+        .into()
+}
+async fn open(ai: &Assistant) -> (String, String) {
+    let doc = ai.engine.open(fixture(), None).await.unwrap().doc_id;
+    let id = ai
+        .start(Some(doc.clone()), "anthropic".into(), "".into())
+        .await
+        .unwrap();
+    (doc, id)
+}
+fn send(ai: &Assistant, id: &str, text: &str) -> (String, mpsc::Receiver<Value>) {
+    let (tx, rx) = mpsc::channel();
+    let run = ai
+        .send(
+            id.into(),
+            text.into(),
+            Context {
+                page_index: Some(0),
+                selection: Some(Selection {
+                    page_index: 0,
+                    text: "selection data".into(),
+                }),
+            },
+            Arc::new(move |event| {
+                let _ = tx.send(json!(event));
+            }),
+        )
+        .unwrap();
+    (run, rx)
+}
+fn until(rx: &mpsc::Receiver<Value>, kind: &str) -> Vec<Value> {
+    let mut events = vec![];
+    loop {
+        let e = rx.recv_timeout(TIMEOUT).unwrap();
+        let done = e["kind"] == kind;
+        if kind != "error" {
+            assert_ne!(e["kind"], "error", "{e}")
+        }
+        events.push(e);
+        if done {
+            return events;
+        }
+    }
+}
+#[test]
+fn native_replay_count_cache_and_refusal() {
+    with_engine(async |engine, dir| {
+        let thinking = json!({"type":"thinking","thinking":"reason","signature":"sig+/="});
+        let hidden = json!({"type":"redacted_thinking","data":"xyz"});
+        let unknown = json!({"type":"future","extra":{"z":1,"a":false}});
+        let first = reply(
+            vec![
+                block(0, json!({"type":"thinking","thinking":""})),
+                delta(0, json!({"type":"thinking_delta","thinking":"reason"})),
+                delta(0, json!({"type":"signature_delta","signature":"sig+"})),
+                delta(0, json!({"type":"signature_delta","signature":"/="})),
+                block(1, hidden.clone()),
+                block(2, unknown.clone()),
+                block(3, json!({"type":"text","text":""})),
+                delta(3, json!({"type":"text_delta","text":"OK"})),
+            ],
+            "end_turn",
+        );
+        let refused = reply(
+            vec![block(
+                0,
+                tool("ignore", "add_comment", json!({"page":1,"text":"No"})),
+            )],
+            "refusal",
+        );
+        let server = Mock::new(vec![count(), first, refused, done()]);
+        let ai = server.service(engine, dir);
+        let (doc, id) = open(&ai).await;
+        let events = until(&send(&ai, &id, "hello").1, "done");
+        assert_eq!(events[0]["kind"], "reasoningDelta");
+        assert_eq!(events[1]["text"], "OK");
+        let count = server.take();
+        let a = server.take();
+        assert!(count.request.contains("/v1/messages/count_tokens"));
+        assert!(a.beta && a.version);
+        assert_eq!(count.body["messages"], a.body["messages"]);
+        assert_eq!(a.body["system"], wire::SYSTEM);
+        assert_eq!(a.body["fallbacks"], "default");
+        assert_eq!(a.body["max_tokens"], 64000);
+        assert_eq!(
+            a.body["thinking"],
+            json!({"type":"adaptive","display":"summarized"})
+        );
+        assert_eq!(a.body["output_config"]["effort"], "medium");
+        assert!(
+            a.body["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|d| d["eager_input_streaming"] == true)
+        );
+        for key in [
+            "temperature",
+            "top_p",
+            "top_k",
+            "budget_tokens",
+            "tool_choice",
+        ] {
+            assert!(!a.body.to_string().contains(key))
+        }
+        let context = &a.body["messages"][0]["content"];
+        assert!(context[0]["text"].as_str().unwrap().contains("Station 3"));
+        assert_eq!(context[0]["cache_control"], json!({"type":"ephemeral"}));
+        assert_eq!(context[0]["cache_control"], a.body["cache_control"]);
+        assert!(
+            context[1]["text"]
+                .as_str()
+                .unwrap()
+                .contains("selection data")
+        );
+        let declined = until(&send(&ai, &id, "declined message").1, "done");
+        assert!(declined.iter().any(|e| e["kind"] == "refused"));
+        assert!(!declined.iter().any(|e| e["kind"] == "toolCall"));
+        let b = server.take().body;
+        assert_eq!(b["tools"], a.body["tools"]);
+        assert_eq!(b["messages"].as_array().unwrap().len(), 3);
+        assert_eq!(
+            b["messages"][0].to_string(),
+            a.body["messages"][0].to_string()
+        );
+        let echo = &b["messages"][1]["content"];
+        for (i, expected) in [thinking, hidden, unknown].iter().enumerate() {
+            assert_eq!(echo[i].to_string(), expected.to_string())
+        }
+        let mut settings = ai.settings().unwrap();
+        settings.providers[0].model = "claude-haiku-4-5".into();
+        ai.configure(settings).unwrap();
+        until(&send(&ai, &id, "continue").1, "done");
+        let c = server.take().body;
+        assert_eq!(c["model"], "claude-haiku-4-5");
+        assert!(c.get("thinking").is_none() && c.get("output_config").is_none());
+        assert_eq!(c["messages"][1], b["messages"][1]);
+        assert!(!c.to_string().contains("declined message"));
+        let usage = ai.usage(&id).unwrap();
+        assert_eq!(usage.len(), 3);
+        assert_eq!(usage[0].cache_read_input_tokens, 30);
+        assert_eq!(usage[0].output_tokens, 11);
+        engine.close(doc).await.unwrap();
+    })
+}
+#[test]
+fn parallel_results_invalid_json_fallback_and_cutoff() {
+    with_engine(async |engine, dir| {
+        let fallback = json!({"type":"fallback","from":{"model":"one"},"to":{"model":"two"}});
+        let call = tool("old", "add_comment", json!({"page":1,"text":"bad"}));
+        let tools = reply(
+            vec![
+                block(0, json!({"type":"thinking","signature":"omit"})),
+                block(1, call.clone()),
+                block(2, json!({"type":"text","text":"keep"})),
+                block(3, fallback.clone()),
+                block(4, tool("a", "read_pages", json!({}))),
+                delta(
+                    4,
+                    json!({"type":"input_json_delta","partial_json":"{\"from\":"}),
+                ),
+                delta(
+                    4,
+                    json!({"type":"input_json_delta","partial_json":"1,\"to\":1}"}),
+                ),
+                block(5, tool("b", "search_document", json!({"query":"morning"}))),
+                block(6, tool("c", "add_comment", json!({}))),
+                delta(
+                    6,
+                    json!({"type":"input_json_delta","partial_json":"{\"page\":"}),
+                ),
+                block(
+                    7,
+                    tool("d", "add_comment", json!({"page":1,"text":"no","extra":2})),
+                ),
+            ],
+            "tool_use",
+        );
+        let server = Mock::new(vec![
+            count(),
+            tools,
+            done(),
+            reply(vec![block(0, call)], "max_tokens"),
+        ]);
+        let ai = server.service(engine, dir);
+        let (doc, id) = open(&ai).await;
+        let events = until(&send(&ai, &id, "find").1, "done");
+        assert!(
+            events
+                .iter()
+                .any(|e| e["kind"] == "fallback" && e["to"] == "two")
+        );
+        server.take();
+        server.take();
+        let body = server.take().body;
+        let echo = &body["messages"][1]["content"];
+        assert_eq!(echo[0]["text"], "keep");
+        assert_eq!(echo[1], fallback);
+        assert_eq!(echo[2]["input"], json!({"from":1,"to":1}));
+        let results = body["messages"][2]["content"].as_array().unwrap();
+        assert_eq!(results.len(), 4);
+        assert_eq!(results[0]["tool_use_id"], "a");
+        assert!(
+            results[0]["content"]
+                .as_str()
+                .unwrap()
+                .contains("Station 1")
+        );
+        assert_eq!(results[1]["tool_use_id"], "b");
+        assert_eq!(
+            serde_json::from_str::<Vec<Value>>(results[1]["content"].as_str().unwrap())
+                .unwrap()
+                .len(),
+            50
+        );
+        assert_eq!(
+            results[2]["content"],
+            json!({"INVALID_JSON":"{\"page\":"}).to_string()
+        );
+        assert_eq!(results[3]["is_error"], true);
+        let cut = until(&send(&ai, &id, "more").1, "done");
+        assert!(cut.iter().all(|e| e["kind"] != "toolCall"));
+        assert_eq!(cut.last().unwrap()["stopReason"], "max_tokens");
+        assert!(!engine.get_edit_state(doc.clone()).await.unwrap().dirty);
+        engine.close(doc).await.unwrap()
+    })
+}
+#[test]
+fn approve_decline_cancel_and_undo() {
+    with_engine(async |engine, dir| {
+        let proposal = reply(
+            vec![block(
+                0,
+                tool(
+                    "edit",
+                    "add_highlight",
+                    json!({"page":1,"quote":"morning survey","occurrence":2}),
+                ),
+            )],
+            "tool_use",
+        );
+        let server = Mock::new(vec![
+            count(),
+            proposal.clone(),
+            done(),
+            proposal.clone(),
+            done(),
+            proposal,
+        ]);
+        let ai = server.service(engine, dir);
+        let (doc, id) = open(&ai).await;
+        for choice in [Some(false), Some(true), None] {
+            let (run, rx) = send(&ai, &id, "highlight");
+            let events = until(&rx, "toolCall");
+            assert_eq!(events.last().unwrap()["status"], "awaitingApproval");
+            assert!(!engine.get_edit_state(doc.clone()).await.unwrap().dirty);
+            assert!(ai.resolve(&run, "wrong", true).is_err());
+            if let Some(yes) = choice {
+                ai.resolve(&run, "edit", yes).unwrap()
+            } else {
+                ai.cancel(&run).unwrap()
+            }
+            let events = until(&rx, "done");
+            assert_eq!(
+                events.iter().any(|e| e["kind"] == "edit"),
+                choice == Some(true)
+            );
+            match choice {
+                Some(false) => {
+                    server.take();
+                    server.take();
+                    let b = server.take().body;
+                    assert_eq!(
+                        b["messages"][2]["content"][0]["content"],
+                        "The user declined this action."
+                    )
+                }
+                Some(true) => {
+                    assert!(engine.get_edit_state(doc.clone()).await.unwrap().can_undo);
+                    engine.undo(doc.clone()).await.unwrap();
+                }
+                None => assert_eq!(events.last().unwrap()["stopReason"], "cancelled"),
+            }
+        }
+        engine.close(doc).await.unwrap();
+        tokio::time::timeout(TIMEOUT, async {
+            while ai.usage(&id).is_ok() {
+                tokio::task::yield_now().await
+            }
+        })
+        .await
+        .unwrap();
+    })
+}
+#[test]
+fn restricted_omits_selection_and_never_extracts() {
+    with_engine(async |engine, dir| {
+        let mut pdf = lopdf::Document::load(fixture()).unwrap();
+        let state = lopdf::EncryptionState::try_from(lopdf::EncryptionVersion::V2 {
+            document: &pdf,
+            owner_password: "owner",
+            user_password: "user",
+            key_length: 128,
+            permissions: lopdf::Permissions::PRINTABLE,
+        })
+        .unwrap();
+        pdf.encrypt(&state).unwrap();
+        let path = dir.join("restricted.pdf");
+        pdf.save(&path).unwrap();
+        let doc = engine
+            .open(path.to_string_lossy().into(), Some("user".into()))
+            .await
+            .unwrap();
+        assert!(!doc.permissions.extract);
+        let server = Mock::new(vec![
+            reply(
+                vec![block(
+                    0,
+                    tool("read", "read_pages", json!({"from":1,"to":1})),
+                )],
+                "tool_use",
+            ),
+            done(),
+        ]);
+        let ai = server.service(engine, dir);
+        let id = ai
+            .start(Some(doc.doc_id.clone()), "anthropic".into(), "".into())
+            .await
+            .unwrap();
+        until(&send(&ai, &id, "hello").1, "done");
+        let a = server.take();
+        assert!(a.request.starts_with("POST /v1/messages "));
+        assert!(!a.body.to_string().contains("selection data"));
+        let b = server.take().body;
+        assert_eq!(b["messages"][2]["content"][0]["content"], "restricted");
+        engine.close(doc.doc_id).await.unwrap();
+    })
+}
+#[test]
+fn transport_failures_and_cancellation() {
+    with_engine(async |engine, dir| {
+        let server=Mock::new(vec![
+ "HTTP/1.1 429 Retry\r\nRetry-After: 0\r\nContent-Length: 0\r\n\r\n".into(),done(),
+ "HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n{\"error\":{\"message\":\"mock-only\"}}".into(),
+ ok(events(vec![json!({"type":"error","error":{"type":"overloaded_error"}})])),
+ format!("HTTP/1.1 200 OK\r\nX-Wait: true\r\n\r\n{}",events(vec![block(0,json!({"type":"text","text":"abc"}))]))
+ ]);
+        let ai = server.service(engine, dir);
+        let id = ai.start(None, "anthropic".into(), "".into()).await.unwrap();
+        until(&send(&ai, &id, "retry").1, "done");
+        for code in ["aiAuth", "aiOverloaded"] {
+            let events = until(&send(&ai, &id, "error").1, "error");
+            assert_eq!(events[0]["code"], code);
+            assert!(!json!(events).to_string().contains("mock-only"))
+        }
+        let (run, rx) = send(&ai, &id, "cancel");
+        until(&rx, "textDelta");
+        ai.cancel(&run).unwrap();
+        until(&rx, "done");
+        for _ in 0..5 {
+            server.take();
+        }
+        assert_eq!(server.take().request, "closed");
+    })
+}
+#[test]
+fn origins_keys_and_consent() {
+    with_engine(async |engine, dir| {
+        let mut p = Settings::default().providers.remove(0);
+        for url in ["http://localhost", "http://127.0.0.1", "http://[::1]"] {
+            p.base_url = url.into();
+            p.consent().unwrap()
+        }
+        for url in [
+            "http://localhost.example",
+            "http://192.168.1.1",
+            "https://key@example.com",
+            "https://example.com/?secret",
+            "file:///tmp",
+        ] {
+            p.base_url = url.into();
+            assert!(p.endpoint().is_err())
+        }
+        let trap = TcpListener::bind("127.0.0.1:0").unwrap();
+        let server = Mock::new(vec![format!(
+            "HTTP/1.1 307 Redirect\r\nLocation: http://{}/\r\nContent-Length: 0\r\n\r\n",
+            trap.local_addr().unwrap()
+        )]);
+        let ai = server.service(engine, dir);
+        assert!(ai.has_key("anthropic").unwrap());
+        assert!(ai.models("anthropic").await.is_err());
+        trap.set_nonblocking(true).unwrap();
+        assert!(trap.accept().is_err());
+        let mut settings = ai.settings().unwrap();
+        settings.providers[0].base_url = "https://example.invalid".into();
+        ai.configure(settings).unwrap();
+        assert!(!ai.has_key("anthropic").unwrap());
+        let id = ai.start(None, "anthropic".into(), "".into()).await.unwrap();
+        assert_eq!(
+            ai.send(id, "hi".into(), Context::default(), Arc::new(|_| {}))
+                .unwrap_err()
+                .code,
+            ErrorCode::AiConsentRequired
+        );
+        assert!(
+            !std::fs::read_to_string(&ai.path)
+                .unwrap()
+                .contains("mock-only")
+        );
+        assert!(!format!("{:?}", Secret("mock-only".into())).contains("mock-only"));
+    })
+}
+#[test]
+fn chat_tool_deltas_and_usage() {
+    let mut chat = wire::adapter(Protocol::OpenAi);
+    for calls in [
+        json!([{"index":1,"id":"b","function":{"name":"get_outline","arguments":"{"}},{"index":0,"id":"a","function":{"name":"view_page","arguments":"{\"page\":"},"extra_content":{"google":{"thought_signature":"sig"}}}]),
+        json!([{"index":0,"function":{"arguments":"1}"}},{"index":1,"function":{"arguments":"}"}}]),
+    ] {
+        chat.event(
+            &json!({"choices":[{"delta":{"tool_calls":calls}}]}).to_string(),
+            &|_| {},
+        )
+        .unwrap();
+    }
+    chat.event(
+        r#"{"choices":[{"finish_reason":"tool_calls","delta":{}}]}"#,
+        &|_| {},
+    )
+    .unwrap();
+    chat.event(r#"{"choices":[],"usage":{"completion_tokens":8}}"#, &|_| {})
+        .unwrap();
+    assert!(chat.event("[DONE]", &|_| {}).unwrap());
+    let answer = chat.finish().unwrap();
+    assert_eq!(answer.calls[0].raw, r#"{"page":1}"#);
+    assert_eq!(answer.calls[1].raw, "{}");
+    assert_eq!(answer.usage.output_tokens, 8);
+    assert_eq!(
+        answer.message["tool_calls"][0]["extra_content"]["google"]["thought_signature"],
+        "sig"
+    );
+}
+
+#[test]
+fn model_pages_capabilities_retrieval_and_pause() {
+    with_engine(async |engine, dir| {
+        let server = Mock::new(vec![
+            ok(json!({"data":[{"id":"other"}],"has_more":true,"last_id":"a+b"})),
+            ok(
+                json!({"data":[{"id":"claude-opus-5-5","display_name":"Opus","max_tokens":4096,"capabilities":{"thinking":{"types":{"adaptive":{"supported":false}}},"effort":{"supported":true}}}],"has_more":false}),
+            ),
+            ok(json!({"input_tokens":100001})),
+            reply(
+                vec![block(0, json!({"type":"text","text":"pause"}))],
+                "pause_turn",
+            ),
+            done(),
+        ]);
+        let ai = server.service(engine, dir);
+        let models = ai.models("anthropic").await.unwrap();
+        assert_eq!(models[0].id, "claude-opus-5-5");
+        assert!(server.take().request.contains("/v1/models "));
+        assert!(server.take().request.contains("?after_id=a%2Bb"));
+        let (doc, id) = open(&ai).await;
+        until(&send(&ai, &id, "read").1, "done");
+        assert!(server.take().body.to_string().contains("Station 2"));
+        let a = server.take().body;
+        assert_eq!(a["max_tokens"], 4096);
+        assert!(a.get("thinking").is_none());
+        assert_eq!(a["output_config"]["effort"], "medium");
+        assert!(!a.to_string().contains("Station 2"));
+        assert!(a.to_string().contains("<outline>"));
+        let b = server.take().body;
+        assert_eq!(a["messages"][0], b["messages"][0]);
+        assert_eq!(b["messages"][1]["content"][0]["text"], "pause");
+        engine.close(doc).await.unwrap();
+    })
+}
+
+#[test]
+fn form_comment_revision_and_close() {
+    with_engine(async |engine, dir| {
+        let file = PathBuf::from(fixture()).with_file_name("form.pdf");
+        let doc = engine
+            .open(file.to_string_lossy().into(), None)
+            .await
+            .unwrap()
+            .doc_id;
+        let field = engine
+            .list_form_fields(doc.clone(), 0)
+            .await
+            .unwrap()
+            .remove(0)
+            .id;
+        let fill = tool(
+            "fill",
+            "fill_form_field",
+            json!({"fieldId":field,"value":"Creek"}),
+        );
+        let comment = tool("note", "add_comment", json!({"page":1,"text":"Check this"}));
+        let note = reply(vec![block(0, comment.clone())], "tool_use");
+        let server = Mock::new(vec![
+            count(),
+            reply(vec![block(0, fill), block(1, comment)], "tool_use"),
+            done(),
+            note.clone(),
+            done(),
+            note,
+        ]);
+        let ai = server.service(engine, dir);
+        let id = ai
+            .start(Some(doc.clone()), "anthropic".into(), "".into())
+            .await
+            .unwrap();
+        let (run, rx) = send(&ai, &id, "edit");
+        until(&rx, "toolCall");
+        ai.resolve(&run, "fill", true).unwrap();
+        let events = until(&rx, "toolCall");
+        assert!(events.iter().any(|e| e["kind"] == "edit"));
+        assert_eq!(
+            engine.list_form_fields(doc.clone(), 0).await.unwrap()[0].value,
+            "Creek"
+        );
+        ai.resolve(&run, "note", true).unwrap();
+        assert!(until(&rx, "done").iter().any(|e| e["kind"] == "edit"));
+        assert!(
+            engine
+                .list_annotations(doc.clone(), 0)
+                .await
+                .unwrap()
+                .iter()
+                .any(|a| a.contents == "Check this")
+        );
+        let (run, rx) = send(&ai, &id, "another");
+        until(&rx, "toolCall");
+        engine.undo(doc.clone()).await.unwrap();
+        ai.resolve(&run, "note", true).unwrap();
+        let events = until(&rx, "done");
+        assert!(events.iter().any(|e| e["kind"] == "toolResult"
+            && e["ok"] == false
+            && e["summary"].as_str().unwrap().contains("documentChanged")));
+        for _ in 0..3 {
+            server.take();
+        }
+        let request = server.take().body;
+        assert!(request.to_string().contains("The PDF changed."));
+        let (_, rx) = send(&ai, &id, "close");
+        until(&rx, "toolCall");
+        engine.close_document(doc, true).await.unwrap();
+        assert_eq!(
+            until(&rx, "done").last().unwrap()["stopReason"],
+            "cancelled"
+        );
+        assert!(ai.usage(&id).is_err());
+    })
+}
+
+#[test]
+fn compatible_chat_mock_without_key_or_tools() {
+    with_engine(async |engine, dir| {
+        let server = Mock::new(vec![
+            ok(json!({"data":[{"id":"local"}]})),
+            "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 5\r\n\r\n".into(),
+            ok(format!(
+                "{}data: [DONE]\n\n",
+                events(vec![
+                    json!({"choices":[{"delta":{"content":"Hello"},"finish_reason":"stop"}]})
+                ])
+            )),
+        ]);
+        let ai = server.service(engine, dir);
+        let mut settings = ai.settings().unwrap();
+        settings.providers.last_mut().unwrap().base_url = format!("{}/v1", server.url);
+        ai.configure(settings).unwrap();
+        ai.models("custom").await.unwrap();
+        let id = ai.start(None, "custom".into(), "".into()).await.unwrap();
+        let events = until(&send(&ai, &id, "hello").1, "done");
+        assert_eq!(events[0]["text"], "Hello");
+        assert!(server.take().request.contains("/v1/models "));
+        server.take();
+        let req = server.take();
+        assert!(req.request.contains("/v1/chat/completions"));
+        assert_eq!(req.body["stream_options"]["include_usage"], true);
+        assert!(req.body.get("tools").is_none());
+    })
+}
+
+#[test]
+fn page_image_is_bounded_and_conditional() {
+    with_engine(async |engine, _| {
+        let doc = engine.open(fixture(), None).await.unwrap().doc_id;
+        let pixels = engine.page_preview(doc.clone(), 0).await.unwrap();
+        assert_eq!(pixels.height.max(pixels.width), 1568);
+        let mut p = Settings::default().providers.remove(1);
+        assert!(
+            !tools::definitions(&p, true)
+                .to_string()
+                .contains("view_page")
+        );
+        p.images = true;
+        assert!(
+            tools::definitions(&p, true)
+                .to_string()
+                .contains("view_page")
+        );
+        engine.close(doc).await.unwrap();
+    })
+}

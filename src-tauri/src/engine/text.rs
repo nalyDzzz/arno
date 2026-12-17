@@ -145,7 +145,7 @@ pub(super) fn selection(
             }
         }
     }
-    let mut result = Selection::default();
+    let result = Selection::default();
     if nearest[0].0.is_infinite() {
         #[cfg(windows)]
         if let Some(page) = doc.recognized(index) {
@@ -154,7 +154,64 @@ pub(super) fn selection(
         return Ok(result);
     }
     let [(_, a), (_, b)] = nearest;
-    for run in runs(&text, display, a.min(b)..=a.max(b), true).runs {
+    Ok(selected(runs(&text, display, a.min(b)..=a.max(b), true)))
+}
+
+pub(super) fn quote(
+    doc: &super::document::Document,
+    index: u32,
+    quote: &str,
+    occurrence: usize,
+) -> Result<Vec<Quad>, AppError> {
+    let page = doc.page(index)?;
+    let display = doc.display(index, &page)?;
+    let text = page.text().map_err(AppError::internal)?;
+    let mut raw = String::new();
+    let mut offsets = Vec::new();
+    for (i, glyph) in text.chars().iter().enumerate() {
+        if let Some(ch) = glyph.unicode_char().filter(|c| !matches!(c, '\0' | '\r')) {
+            offsets.push((raw.len(), i));
+            raw.push(if ch == '\u{2}' { '-' } else { ch });
+        }
+    }
+    if let Some((start, _)) = raw.match_indices(quote).nth(occurrence - 1) {
+        let a = offsets.partition_point(|(at, _)| *at < start);
+        let b = offsets.partition_point(|(at, _)| *at < start + quote.len());
+        return Ok(selected(runs(&text, display, offsets[a].1..=offsets[b - 1].1, true)).quads);
+    }
+    #[cfg(windows)]
+    if raw.is_empty()
+        && let Some(page) = doc.recognized(index)
+    {
+        let mut hits = vec![];
+        page.search(
+            quote,
+            &super::SearchOptions {
+                match_case: true,
+                whole_word: false,
+            },
+            &mut hits,
+            occurrence,
+        );
+        if let Some(hit) = hits.get(occurrence - 1)
+            && let (Some(a), Some(b)) = (hit.rects.first(), hit.rects.last())
+        {
+            let center = |r: &Rect| Point {
+                x: r.x + r.width / 2.,
+                y: r.y + r.height / 2.,
+            };
+            let selection = page.selection(center(a), center(b));
+            if selection.text == quote {
+                return Ok(selection.quads);
+            }
+        }
+    }
+    Ok(vec![])
+}
+
+fn selected(page: PageText) -> Selection {
+    let mut result = Selection::default();
+    for run in page.runs {
         let (sin, cos) = run.angle.to_radians().sin_cos();
         let point = |u: f32, v: f32| Point {
             x: run.x + u * cos - v * sin,
@@ -174,7 +231,7 @@ pub(super) fn selection(
     if result.text.ends_with('\n') {
         result.text.pop();
     }
-    Ok(result)
+    result
 }
 
 fn runs(
