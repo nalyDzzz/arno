@@ -44,6 +44,7 @@ export const fetchBitmap: Fetcher<ImageBitmap> = (call, signal) =>
       generation: call.generation,
       view: call.view,
       tile: call.tile,
+      revision: call.revision,
     },
     signal,
   );

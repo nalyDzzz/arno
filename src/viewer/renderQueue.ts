@@ -10,6 +10,8 @@ export interface RenderJob {
   pageIndex: number;
   scale: number;
   tile?: Rect;
+  /** Page revision; part of the key, so an edited page renders again. */
+  revision?: number;
   /** "preview" renders are quick low-resolution passes shown first. */
   kind: "page" | "preview" | "tile";
 }
@@ -23,6 +25,7 @@ export interface RenderCall {
   generation: number;
   view?: ViewName;
   tile?: Rect;
+  revision?: number;
 }
 
 export type Fetcher<B extends Bitmap> = (call: RenderCall, signal: AbortSignal) => Promise<B>;
@@ -196,6 +199,7 @@ export class RenderQueue<B extends Bitmap> {
       generation: generations.current,
       view: this.options.view,
       tile: job.tile,
+      revision: job.revision,
     };
     fetcher(call, flight.controller.signal).then(
       (bitmap) => {
@@ -206,7 +210,7 @@ export class RenderQueue<B extends Bitmap> {
         }
         this.flights.delete(job.key);
         if (job.kind !== "tile") this.record(bitmap, now() - flight.started);
-        const entry = cache.set(job.key, job.group, bitmap, job.scale);
+        const entry = cache.set(job.key, job.group, bitmap, job.scale, job.revision ?? 0);
         this.options.onReady?.(job, entry);
         this.pump();
       },

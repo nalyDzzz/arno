@@ -15,6 +15,7 @@ import type { DocumentInfo, PageLink } from "../lib/api/types";
 import { useUi } from "../app/ui";
 import { useRecents } from "../stores/recents";
 import { useSettings } from "../stores/settings";
+import { pageRevision, useEdits } from "../stores/edits";
 import { rotate, useViews, type ViewState } from "../stores/views";
 import { cx } from "../components/controls";
 import { handleDocumentError } from "../app/documentErrors";
@@ -88,6 +89,7 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
     () =>
       new ViewRenderer(doc.docId, {
         isBroken: (index) => isPageBroken(doc, index),
+        revisionOf: (index) => pageRevision(doc.docId, index),
         onFailure: (index, error) => {
           if (!handleDocumentError(doc.docId, error, index)) {
             console.warn(`Page ${index + 1} could not be rendered`, error);
@@ -261,6 +263,12 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
     },
     [],
   );
+
+  // An edit changed page revisions: plan again so changed pages re-render.
+  const editVersion = useEdits((state) => state.docs[doc.docId]?.version ?? 0);
+  useEffect(() => {
+    if (editVersion > 0) scheduleSync();
+  }, [editVersion, scheduleSync]);
 
   // Viewport size.
   useLayoutEffect(() => {

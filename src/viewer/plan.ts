@@ -36,12 +36,17 @@ export function tileGroup(prefix: string, pageIndex: number) {
   return `${prefix}/${pageIndex}/tiles`;
 }
 
-export function pageKey(prefix: string, pageIndex: number, scale: number) {
-  return `${prefix}/${pageIndex}@${scaleKey(scale)}`;
+/** Revision 0 (an unedited page) adds nothing, so keys stay as before. */
+function revisionKey(revision: number) {
+  return revision > 0 ? `~r${revision}` : "";
 }
 
-export function tileKey(prefix: string, pageIndex: number, scale: number, tile: string) {
-  return `${prefix}/${pageIndex}@${scaleKey(scale)}#${tile}`;
+export function pageKey(prefix: string, pageIndex: number, scale: number, revision = 0) {
+  return `${prefix}/${pageIndex}@${scaleKey(scale)}${revisionKey(revision)}`;
+}
+
+export function tileKey(prefix: string, pageIndex: number, scale: number, tile: string, revision = 0) {
+  return `${prefix}/${pageIndex}@${scaleKey(scale)}${revisionKey(revision)}#${tile}`;
 }
 
 export interface PagePlan {
@@ -71,6 +76,8 @@ export interface MainPlanInput {
   hasAny: (pageIndex: number) => boolean;
   /** Pages the engine cannot load; they show a placeholder and are never requested. */
   isBroken?: (pageIndex: number) => boolean;
+  /** Current revision of a page after edits (0 when unedited). */
+  revisionOf?: (pageIndex: number) => number;
   msPerMegapixel: number;
 }
 
@@ -150,13 +157,18 @@ export function planMain(input: MainPlanInput): { plans: PagePlan[]; jobs: Rende
   const wanted = input.isBroken ? plans.filter((plan) => !input.isBroken!(plan.pageIndex)) : plans;
 
   const cost = input.msPerMegapixel || DEFAULT_MS_PER_MEGAPIXEL;
-  const wholePage = (plan: PagePlan, scale: number, kind: RenderJob["kind"]): RenderJob => ({
-    key: pageKey(prefix, plan.pageIndex, scale),
-    group: pageGroup(prefix, plan.pageIndex),
-    pageIndex: plan.pageIndex,
-    scale,
-    kind,
-  });
+  const revisionOf = input.revisionOf ?? (() => 0);
+  const wholePage = (plan: PagePlan, scale: number, kind: RenderJob["kind"]): RenderJob => {
+    const revision = revisionOf(plan.pageIndex);
+    return {
+      key: pageKey(prefix, plan.pageIndex, scale, revision),
+      group: pageGroup(prefix, plan.pageIndex),
+      pageIndex: plan.pageIndex,
+      scale,
+      kind,
+      ...(revision ? { revision } : {}),
+    };
+  };
 
   // 1. Quick previews for visible pages that show nothing yet.
   for (const plan of wanted) {
@@ -176,14 +188,16 @@ export function planMain(input: MainPlanInput): { plans: PagePlan[]; jobs: Rende
       jobs.push(wholePage(plan, plan.scale, "page"));
       continue;
     }
+    const revision = revisionOf(plan.pageIndex);
     for (const tile of plan.tiles) {
       jobs.push({
-        key: tileKey(prefix, plan.pageIndex, plan.scale, tile.key),
+        key: tileKey(prefix, plan.pageIndex, plan.scale, tile.key, revision),
         group: tileGroup(prefix, plan.pageIndex),
         pageIndex: plan.pageIndex,
         scale: plan.scale,
         tile: { x: tile.x, y: tile.y, width: tile.width, height: tile.height },
         kind: "tile",
+        ...(revision ? { revision } : {}),
       });
     }
   }
@@ -212,17 +226,20 @@ export function planThumbnails(
   dpr: number,
   focus: number,
   isBroken?: (pageIndex: number) => boolean,
+  revisionOf: (pageIndex: number) => number = () => 0,
 ): RenderJob[] {
   const jobs: RenderJob[] = [];
   for (let i = range[0]; i <= range[1]; i++) {
     if (isBroken?.(i)) continue;
     const scale = thumbnailScale(pages[i]!, rotation, boxWidth, dpr);
+    const revision = revisionOf(i);
     jobs.push({
-      key: pageKey(prefix, i, scale),
+      key: pageKey(prefix, i, scale, revision),
       group: pageGroup(prefix, i),
       pageIndex: i,
       scale,
       kind: "page",
+      ...(revision ? { revision } : {}),
     });
   }
   return jobs.sort((a, b) => Math.abs(a.pageIndex - focus) - Math.abs(b.pageIndex - focus));

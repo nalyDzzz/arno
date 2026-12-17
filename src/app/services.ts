@@ -18,6 +18,7 @@ import {
   type DocTab,
 } from "../stores/tabs";
 import { useViews } from "../stores/views";
+import { useEdits } from "../stores/edits";
 import { forgetDocument, generationFor } from "../viewer/engine";
 import { forgetHistory } from "../viewer/history";
 import { forgetFind } from "../find/findSession";
@@ -282,6 +283,7 @@ async function captureThumbnail(doc: DocumentInfo) {
 
 function documents(): Cleanup {
   const stopOpened = onDocumentOpened((tab, doc) => {
+    useEdits.getState().open(doc.docId, doc.dirty);
     const recents = useRecents.getState();
     // A tab that reopened its lost document keeps its view as it was.
     if (!useViews.getState().views[tab.id]) {
@@ -296,13 +298,19 @@ function documents(): Cleanup {
     }
     recents.recordOpen(doc.path, doc.pageCount);
   });
-  const stopLost = onDocumentLost((_tab, docId) => forgetDocument(docId));
+  const stopLost = onDocumentLost((_tab, docId) => {
+    forgetDocument(docId);
+    useEdits.getState().forget(docId);
+  });
   const stopClosed = onTabClosed((tab) => {
     useViews.getState().remove(tab.id);
     forgetHistory(tab.id);
     forgetFind(tab.id);
     forgetOutline(tab.id);
-    if (tab.kind === "doc" && tab.doc) forgetDocument(tab.doc.docId);
+    if (tab.kind === "doc" && tab.doc) {
+      forgetDocument(tab.doc.docId);
+      useEdits.getState().forget(tab.doc.docId);
+    }
   });
   // A file that could not be found is marked missing in the recent list.
   const stopMissing = useTabs.subscribe((state, previous) => {
