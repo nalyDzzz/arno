@@ -239,7 +239,7 @@ uses the MIT-licensed lopdf object reader/writer without default features to
 address indirect objects, write self-contained normal appearances and serialize
 incremental revisions. This keeps the reader open path lazy. Record inverse
 object changes per action and open the proposed revision with PDFium before
-publishing it. No PDF objects or file handles cross the engine boundary.
+publishing it. No PDFium handles leave the engine thread. No PDF objects or file handles cross IPC.
 
 - Both listing commands use PDFium, including on view-only files. IDs are opaque and stable for the open document. The first edit loads the source bytes and object table, freezing ordinal IDs before insertions or removals. PDFium exposes choice labels and sometimes omits an unchecked export state. Accept the returned label or On token and resolve it to the stored value at edit time. An edit preview serves reads from the locked file plus an in-memory incremental suffix. Only changed objects are serialized for the preview. Geometry stays valid because these edits preserve page boxes and rotation.
 - Each document keeps at most 100 undo and redo actions combined, capped at 32 MiB of estimated object storage. Private appearance streams are reused and Flate-compressed when beneficial. Unreachable new objects are omitted. History entries swap previous indirect objects with replacements, preserving foreign dictionary entries and appearance references. Undo and redo each advance page revisions. Branching after undo gets a fresh state ID, so returning to the same stack depth cannot incorrectly mark a document clean.
@@ -306,6 +306,43 @@ page references and deleted targets redirect to a surviving page. Stamps use
 WinAnsi text, {n} (selection ordinal starting at start, default 1), {total}
 (selection count), clockwise rotation in degrees and opacity 0–1. removeStamps
 removes Recto content stamps only.
+
+### Page graph and output jobs
+
+- The engine freezes each initial page's opaque ID against its verified
+  indirect object. New leaves use fresh object numbers. A history step swaps
+  the object replacements and leaf order together. Structural publication
+  resets geometry, cancels the old search and returns revisions for the full
+  order. Stamps retain the order. Page edits require PDF assembly permission,
+  while stamps require content modification permission.
+- Reordering materializes inherited resources, boxes and rotation before
+  reparenting leaves. Explicit destinations in outlines, links, actions and
+  name trees retain their page objects. A deleted destination becomes Fit on
+  the first surviving page. Deletion prunes affected field branches, tagged
+  content and ParentTree and IDTree entries. Surviving tags keep their logical
+  reading order. Copies are untagged, with source structure keys removed.
+- Merge and extraction copy the selected pages and their reachable objects,
+  resolving local destination names to explicit arrays. A link outside the
+  selection targets the first copied page. Duplication keeps links to the
+  other original pages. The destination keeps its own catalog and bookmarks.
+  Copy only selected widgets and their ancestors. Rename colliding field
+  roots and default font names. Signature widgets become empty fields. XFA
+  and malformed field trees are unsupported.
+- The job channel reports 0 of 0 at registration, then page, image or split
+  part counts. Await the command result for publication. Source reads include
+  unsaved revisions. Parsing, graph copy, codecs and staging run on blocking
+  workers. PDFium probes, export strips, output verification and the single
+  incremental merge commit run on the engine thread behind main-view renders.
+  A changed destination aborts the merge. Stage and sync every file before publishing with
+  no-overwrite moves. On cancellation or failure, discard the staged batch
+  and roll back files already published by this job.
+- PNG, JPEG, BMP, GIF and WebP inputs use the first frame. Fit uses one
+  point per pixel plus margins. Margins are in points. JPEG keeps its DCT
+  stream and EXIF orientation is applied at placement. The engine limits
+  inputs to 128 MiB each and images to 64 Mi pixels. Export includes visible
+  annotations and form fields and writes DPI metadata. Reopen every staged
+  PDF with lopdf and PDFium without repair and decode staged image outputs
+  before publication.
 
 ## UI
 

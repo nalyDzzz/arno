@@ -221,7 +221,7 @@ impl Engine {
         f: impl FnOnce(&'static Pdfium) -> Result<T> + Send + 'static,
     ) -> Result<T> {
         self.request(|reply| {
-            Request::Document(Box::new(move |worker| {
+            Request::JobSlice(Box::new(move |worker| {
                 let result = worker.guarded(None, |worker| f(worker.pdfium));
                 let _ = reply.send(result);
             }))
@@ -292,7 +292,7 @@ impl Engine {
             } => {
                 let (version, destination) = self
                     .document(doc_id.clone(), move |doc| {
-                        doc.allow_organize(allow)?;
+                        doc.allow_organize(allow, false)?;
                         let e = doc.editor()?;
                         if target > e.pages.len() {
                             return Err(invalid("Invalid insert index"));
@@ -318,7 +318,7 @@ impl Engine {
                 })
                 .await?;
                 let edit = self
-                    .document(doc_id, move |doc| {
+                    .queued_document(doc_id, Request::JobSlice, move |doc| {
                         progress.check()?;
                         let e = doc.editor()?;
                         if version != e.version() {
@@ -393,11 +393,18 @@ impl Engine {
     ) -> Result<Staged> {
         let staged = background(move || {
             let mut temp = temporary(&path)?;
+            let expected: Vec<_> = pdf.get_pages().into_values().collect();
             pdf.save_to(temp.as_file_mut())?;
             temp.as_file().sync_all()?;
             drop(pdf);
             let bytes = read_source(&mut temp.reopen()?)?;
-            Editor::parse(bytes, None, count)?;
+            let (_, pages) = Editor::parse(bytes, None, count)?;
+            if pages != expected {
+                return Err(AppError::new(
+                    ErrorCode::SaveFailed,
+                    "Output page tree changed during serialization",
+                ));
+            }
             Ok(Staged {
                 temp: temp.into_temp_path(),
                 path,

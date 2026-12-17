@@ -69,8 +69,12 @@ impl Engine {
     }
 }
 impl Document {
-    pub(super) fn allow_organize(&mut self, allow: bool) -> Result<()> {
-        require(self.permissions.modify)?;
+    pub(super) fn allow_organize(&mut self, allow: bool, content: bool) -> Result<()> {
+        require(if content {
+            self.permissions.modify
+        } else {
+            self.can_assemble
+        })?;
         let signed = self.signed;
         let editor = self.editor()?;
         // Also catch signatures outside the AcroForm field tree.
@@ -91,7 +95,13 @@ impl Document {
     }
 
     fn organize(&mut self, edit: OrganizeEdit) -> Result<EditResult> {
-        self.allow_organize(edit.allow_invalidating_signatures)?;
+        self.allow_organize(
+            edit.allow_invalidating_signatures,
+            matches!(
+                edit.operation,
+                Operation::Stamp { .. } | Operation::RemoveStamps { .. }
+            ),
+        )?;
         let editor = self.editor.as_ref().unwrap();
         let mut order = editor.pages.clone();
         let count = order.len();
@@ -280,6 +290,7 @@ impl Editor {
                 self.set_form(c, form)?;
             }
         }
+        self.prune_tags(c, indexes, deleted)?;
         // Explicit destinations may live in a link, action, outline, name tree,
         // OpenAction, or an indirect array. They all have the same syntax.
         let keys: BTreeSet<_> = self

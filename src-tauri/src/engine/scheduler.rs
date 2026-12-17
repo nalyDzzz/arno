@@ -49,7 +49,9 @@ impl Scheduler {
                 },
                 ..
             } => self.interactive.push(request),
-            Request::SearchPage(_) | Request::Render { .. } => self.background.push_back(request),
+            Request::JobSlice(_) | Request::SearchPage(_) | Request::Render { .. } => {
+                self.background.push_back(request)
+            }
             _ => self.control.push_back(request),
         }
     }

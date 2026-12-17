@@ -132,6 +132,7 @@ fn needs_repair(file: &File, password: Option<&str>) -> bool {
 pub(super) struct Document {
     pub signed: bool,
     pub can_copy: bool,
+    pub can_assemble: bool,
     pub page_epoch: u64,
     pub needs_repair: bool,
     pub permissions: Permissions,
@@ -348,6 +349,13 @@ pub(super) fn open(
         Document {
             signed,
             can_copy: bits & 16 != 0,
+            // Security handler revision 2 predates the assembly bit.
+            // Read effective permissions for revisions 5/6 too.
+            can_assemble: policy == 4
+                && match doc.permissions().security_handler_revision() {
+                    Ok(PdfSecurityHandlerRevision::Revision2) => bits & 8 != 0,
+                    _ => bits & 1024 != 0,
+                },
             page_epoch: 0,
             pdfium,
             needs_repair: info.needs_repair,

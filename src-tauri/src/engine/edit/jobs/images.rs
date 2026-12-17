@@ -269,7 +269,7 @@ impl Engine {
                     }),
                 };
                 let pixels = self
-                    .document(doc_id.clone(), move |doc| {
+                    .queued_document(doc_id.clone(), Request::JobSlice, move |doc| {
                         unchanged(doc, state)?;
                         render::render(doc, &req)
                     })

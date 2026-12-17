@@ -125,6 +125,7 @@ impl Editor {
         let mut copy = Copier {
             src: self,
             duplicate,
+            fallback: None,
             map: BTreeMap::new(),
             queue: Vec::new(),
             max: target.max,
@@ -175,10 +176,14 @@ impl Editor {
                 copy.fields.extend(chain);
             }
         }
-        for &id in &self.pages {
-            copy.map
-                .entry(id)
-                .or_insert(if duplicate { id } else { pages[0] });
+        if duplicate {
+            for &id in &self.pages {
+                copy.map.entry(id).or_insert(id);
+            }
+        } else {
+            // A snapshot's initial map contains every source page. Avoid
+            // scanning the entire page tree once per split output.
+            copy.fallback = Some(pages[0]);
         }
         let form = self.form()?;
         let mut fields = target
@@ -296,6 +301,7 @@ impl Editor {
 struct Copier<'a> {
     src: &'a Editor,
     duplicate: bool,
+    fallback: Option<ObjectId>,
     map: BTreeMap<ObjectId, ObjectId>,
     queue: Vec<ObjectId>,
     fields: BTreeSet<ObjectId>,
@@ -315,6 +321,11 @@ impl Copier<'_> {
     fn reference(&mut self, id: ObjectId) -> Result<ObjectId> {
         if let Some(&key) = self.map.get(&id) {
             return Ok(key);
+        }
+        if let Some(fallback) = self.fallback
+            && self.src.initial.contains_key(&id)
+        {
+            return Ok(fallback);
         }
         // Lazy image streams in a duplicate already belong to this file.
         if self.duplicate && self.src.object(id).is_none() {
@@ -340,8 +351,11 @@ impl Copier<'_> {
         Ok(())
     }
     fn visit(&mut self, d: &mut Dictionary) -> Result<()> {
-        d.remove(b"StructParents");
-        d.remove(b"StructParent");
+        for key in ["StructParents", "StructParent"] {
+            if matches!(self.src.get(d, key.as_bytes()), Some(Object::Integer(_))) {
+                d.remove(key.as_bytes());
+            }
+        }
         for attr in ["Dest", "D"] {
             if attr == "D" && self.src.get(d, b"S").and_then(|v| v.as_name().ok()) != Some(b"GoTo")
             {

@@ -38,8 +38,10 @@ use tokio::sync::oneshot;
 pub type DocId = String;
 type Reply<T> = oneshot::Sender<Result<T, AppError>>;
 
+type Operation = Box<dyn FnOnce(&mut Worker<'_>) + Send>;
 enum Request {
-    Document(Box<dyn FnOnce(&mut Worker<'_>) + Send>),
+    Document(Operation),
+    JobSlice(Operation),
     CloseAll,
     #[cfg(test)]
     Panic {
@@ -158,8 +160,18 @@ impl Engine {
         id: DocId,
         operation: impl FnOnce(&mut document::Document) -> Result<T, AppError> + Send + 'static,
     ) -> Result<T, AppError> {
+        self.queued_document(id, Request::Document, operation).await
+    }
+
+    // Job work that can span many pages yields to main-view renders.
+    async fn queued_document<T: Send + 'static>(
+        &self,
+        id: DocId,
+        queue: fn(Operation) -> Request,
+        operation: impl FnOnce(&mut document::Document) -> Result<T, AppError> + Send + 'static,
+    ) -> Result<T, AppError> {
         self.request(|reply| {
-            Request::Document(Box::new(move |worker| {
+            queue(Box::new(move |worker| {
                 let result = worker.guarded(Some(&id), |worker| {
                     let doc = worker
                         .documents
@@ -407,7 +419,7 @@ impl Worker<'_> {
 
     fn dispatch(&mut self, request: Request) {
         match request {
-            Request::Document(run) => run(self),
+            Request::Document(run) | Request::JobSlice(run) => run(self),
             Request::Open {
                 path,
                 password,

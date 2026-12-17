@@ -19,6 +19,7 @@ pub use organize::OrganizeEdit;
 mod preview;
 mod save;
 mod stamps;
+mod tags;
 pub use annotations::{Annotation, AnnotationPatch, NewAnnotation};
 pub use save::{SaveOptions, SaveResult};
 
@@ -529,6 +530,9 @@ impl Document {
                 editor.published = editor.state;
                 self.pdf = pdf;
                 if structural {
+                    // Imported appearances can have multiple owners. Only later
+                    // private AP streams qualify for in-place reuse.
+                    editor.original_max = editor.original_max.max(change.max_id);
                     editor.published_pages.clone_from(&editor.pages);
                 }
                 pages

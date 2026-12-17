@@ -424,10 +424,27 @@ fn large_merge_serves_renders_and_split() {
         let id = doc.doc_id;
         let mut pdf = lopdf::Document::with_version("1.7");
         let tree = pdf.new_object_id();
-        let kids:Vec<Object>=(0..1000).map(|_|pdf.add_object(dictionary!{"Type"=>"Page","Parent"=>tree,"MediaBox"=>vec![0.into(),0.into(),612.into(),792.into()],"Resources"=>lopdf::Dictionary::new()}).into()).collect();
+        let font =
+            pdf.add_object(dictionary! {"Type"=>"Font","Subtype"=>"Type1","BaseFont"=>"Helvetica"});
+        let resources = pdf.add_object(dictionary! {"Font"=>dictionary!{"F"=>font}});
+        let mut kids = Vec::new();
+        for n in 1..=1000 {
+            let ops = format!("BT /F 12 Tf 40 700 Td (Station {n}) Tj ET");
+            let contents = pdf.add_object(lopdf::Stream::new(
+                lopdf::Dictionary::new(),
+                ops.into_bytes(),
+            ));
+            let page =
+                pdf.add_object(dictionary! {"Type"=>"Page","Parent"=>tree,"Contents"=>contents});
+            kids.push(Object::Reference(page));
+        }
         pdf.set_object(
             tree,
-            dictionary! {"Type"=>"Pages","Kids"=>kids,"Count"=>1000},
+            dictionary! {
+                "Type"=>"Pages","Kids"=>kids,"Count"=>1000,
+                "MediaBox"=>vec![0.into(),0.into(),612.into(),792.into()],
+                "Resources"=>resources
+            },
         );
         let root = pdf.add_object(dictionary! {"Type"=>"Catalog","Pages"=>tree});
         pdf.trailer.set("Root", root);
@@ -436,6 +453,12 @@ fn large_merge_serves_renders_and_split() {
         check(path.to_str().unwrap(), "", false);
         let op = json!({"kind":"insertFile","docId":id,"target":1,"path":path});
         let (tx, rx) = std::sync::mpsc::channel();
+        // A concurrent test can delay the next engine command past commit.
+        // Hold the copy worker at its last progress event until we have
+        // observed the render against the old revision. A blocked engine
+        // would time out here.
+        let (done, wait) = std::sync::mpsc::channel();
+        let wait = std::sync::Mutex::new(wait);
         let now = Instant::now();
         let handle = tauri::async_runtime::spawn(async move {
             engine()
@@ -445,6 +468,12 @@ fn large_merge_serves_renders_and_split() {
                     move |p| {
                         if p.completed == 0 && p.total == 1000 {
                             let _ = tx.send(());
+                        }
+                        if p.completed == 1000 {
+                            wait.lock()
+                                .unwrap()
+                                .recv_timeout(std::time::Duration::from_secs(10))
+                                .unwrap();
                         }
                         true
                     },
@@ -457,6 +486,7 @@ fn large_merge_serves_renders_and_split() {
         assert_eq!(render(&id, 0).await.width, 612);
         let render_time = t.elapsed();
         assert!(!engine().get_edit_state(id.clone()).await.unwrap().dirty);
+        done.send(()).unwrap();
         let result = handle.await.unwrap();
         eprintln!(
             "1000-page insert {:?}, concurrent render {:?}",
@@ -464,6 +494,8 @@ fn large_merge_serves_renders_and_split() {
             render_time
         );
         assert_eq!(result.edit.unwrap().pages.unwrap().len(), 1003);
+        let text = engine().page_text(id.clone(), 1000, None).await.unwrap();
+        assert!(text.runs.iter().any(|r| r.text.contains("1000")));
         save(&id).await;
         let now = Instant::now();
         let result=job(json!({"kind":"split","docId":id,"directory":dir.path(),"pattern":"large-{n}","split":{"mode":"every","count":250}})).await.unwrap();
@@ -554,6 +586,171 @@ fn image_export_uses_display_size_and_dpi() {
                 );
             }
         }
+        engine().close(doc.doc_id).await.unwrap();
+    })
+}
+
+#[test]
+fn named_destinations_and_structure_indexes_survive_page_edits() {
+    use lopdf::{Object, dictionary};
+    block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("named.pdf");
+        let mut pdf = lopdf::Document::load(fixture("links.pdf")).unwrap();
+        let pages = pdf.get_pages();
+        let (a, b) = (pages[&1], pages[&2]);
+        let link = pdf
+            .get_dictionary(a)
+            .unwrap()
+            .get(b"Annots")
+            .unwrap()
+            .as_array()
+            .unwrap()[0]
+            .as_reference()
+            .unwrap();
+        let name = Object::string_literal("target");
+        pdf.get_dictionary_mut(link)
+            .unwrap()
+            .set("Dest", name.clone());
+        let dest = pdf.add_object(vec![Object::Reference(b), Object::Name(b"Fit".to_vec())]);
+        let names = pdf.add_object(dictionary! {"Names"=>vec![name,dest.into()]});
+        let tree = pdf.new_object_id();
+        let mut kids = vec![];
+        let mut nums = vec![];
+        for (i, key) in [a, b].into_iter().enumerate() {
+            pdf.get_dictionary_mut(key)
+                .unwrap()
+                .set("StructParents", i as i64);
+            let tag = pdf
+                .add_object(dictionary! {"Type"=>"StructElem","S"=>"P","P"=>tree,"Pg"=>key,"K"=>0});
+            kids.push(Object::Reference(tag));
+            nums.push(Object::Integer(i as i64));
+            nums.push(Object::Array(vec![tag.into()]));
+        }
+        let parents = pdf.add_object(dictionary! {"Nums"=>nums});
+        pdf.set_object(
+            tree,
+            dictionary! {"Type"=>"StructTreeRoot","K"=>kids,"ParentTree"=>parents},
+        );
+        pdf.catalog_mut()
+            .unwrap()
+            .set("Names", dictionary! {"Dests"=>names});
+        pdf.catalog_mut().unwrap().set("StructTreeRoot", tree);
+        pdf.save(&path).unwrap();
+        check(path.to_str().unwrap(), "", false);
+        let id = engine()
+            .open(path.to_string_lossy().into(), None)
+            .await
+            .unwrap()
+            .doc_id;
+        let target = |index| {
+            let id = id.clone();
+            async move {
+                engine().page_links(id, index, None).await.unwrap()[0]
+                    .dest
+                    .as_ref()
+                    .unwrap()
+                    .page_index
+            }
+        };
+        assert_eq!(target(0).await, 1);
+        edit(&id, json!({"kind":"move","pages":[1],"target":0}))
+            .await
+            .unwrap();
+        assert_eq!(target(1).await, 0);
+        edit(&id, json!({"kind":"delete","pages":[0]}))
+            .await
+            .unwrap();
+        assert_eq!(target(0).await, 0);
+        save(&id).await;
+        let pdf = lopdf::Document::load(&path).unwrap();
+        let root = pdf.get_dictionary(tree).unwrap();
+        assert_eq!(root.get(b"K").unwrap().as_array().unwrap().len(), 1);
+        let parents = root
+            .get_deref(b"ParentTree", &pdf)
+            .unwrap()
+            .as_dict()
+            .unwrap();
+        assert_eq!(parents.get(b"Nums").unwrap().as_array().unwrap().len(), 2);
+        assert_eq!(
+            pdf.get_object(dest).unwrap().as_array().unwrap()[0]
+                .as_reference()
+                .unwrap(),
+            a
+        );
+        engine().undo(id.clone()).await.unwrap();
+        assert_eq!(target(1).await, 0);
+        save(&id).await;
+        engine().close(id).await.unwrap();
+    })
+}
+
+#[test]
+fn assembly_and_content_permissions_are_distinct() {
+    block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("assembly.pdf");
+        fs::copy(fixture("password.pdf"), &path).unwrap();
+        let path = path.to_string_lossy().to_string();
+        let doc = engine()
+            .open(path.clone(), Some("recto".into()))
+            .await
+            .unwrap();
+        assert!(doc.permissions.modify);
+        let op = json!({"kind":"rotate","pages":[1],"degrees":180});
+        assert_eq!(
+            edit(&doc.doc_id, op.clone()).await.unwrap_err().code,
+            ErrorCode::Restricted
+        );
+        let out = dir.path().join("extract.pdf");
+        job(json!({"kind":"extract","docId":doc.doc_id,"pages":[2],"path":out}))
+            .await
+            .unwrap();
+        check(out.to_str().unwrap(), "", false);
+        engine().close(doc.doc_id).await.unwrap();
+        let doc = engine().open(path, Some("owner".into())).await.unwrap();
+        edit(&doc.doc_id, op).await.unwrap();
+        let result = engine().save_document(doc.doc_id.clone()).await.unwrap();
+        check(&result.path, "recto", false);
+        engine().close(doc.doc_id).await.unwrap();
+    })
+}
+
+#[test]
+fn imported_image_and_annotation_survive_saving_undone_history() {
+    block_on(async {
+        let (dir, doc) = open("annotation.pdf").await;
+        let id = doc.doc_id;
+        let images = dir.path().join("source.pdf");
+        job(json!({"kind":"imagesToPdf","paths":[fixture("cmyk.jpg")],"path":images,"size":"letter","margin":25,"orientation":"landscape"})).await.unwrap();
+        check(images.to_str().unwrap(), "", false);
+        let annotated = engine().list_annotations(id.clone(), 0).await.unwrap();
+        let op = json!({"kind":"insertFile","docId":id,"path":images,"target":0});
+        let result = job(op).await.unwrap();
+        let pages = result.edit.unwrap().pages.unwrap();
+        assert_eq!((pages[0].width, pages[0].height), (792., 612.));
+        assert_eq!(
+            engine().list_annotations(id.clone(), 1).await.unwrap()[0].id,
+            annotated[0].id
+        );
+        let before = render(&id, 0).await;
+        engine().undo(id.clone()).await.unwrap();
+        edit(&id, json!({"kind":"rotate","degrees":90,"pages":[0]}))
+            .await
+            .unwrap();
+        let op = json!({"kind":"insertFile","docId":id,"path":images,"target":0});
+        let inserted = job(op).await.unwrap().edit.unwrap().pages.unwrap();
+        assert_ne!(inserted[0].id, pages[0].id);
+        engine().undo(id.clone()).await.unwrap();
+        save(&id).await;
+        assert_eq!(
+            ids(&engine().redo(id.clone()).await.unwrap().pages.unwrap()),
+            ids(&inserted)
+        );
+        let path = save(&id).await;
+        engine().close(id).await.unwrap();
+        let doc = engine().open(path, None).await.unwrap();
+        assert!(render(&doc.doc_id, 0).await.rgba == before.rgba);
         engine().close(doc.doc_id).await.unwrap();
     })
 }
