@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use tauri::Manager;
 mod commands;
 mod startup;
 
@@ -25,12 +26,28 @@ fn main() {
         .plugin(startup::main_webview())
         .setup(|app| {
             startup::initialize(app).unwrap_or_else(|message| startup::fatal(&message));
+            app.manage(recto::ai::Assistant::new(
+                app.state::<recto::engine::Engine>().inner().clone(),
+                app.path().app_config_dir()?.join("ai.json"),
+            ));
             Ok(())
         })
         .on_window_event(commands::edit::guard_close)
         .register_asynchronous_uri_scheme_protocol("recto", commands::render::handle)
         .invoke_handler(tauri::generate_handler![
             commands::launch::take_launch_paths,
+            commands::ai::get_settings,
+            commands::ai::set_settings,
+            commands::ai::set_provider_key,
+            commands::ai::delete_provider_key,
+            commands::ai::has_provider_key,
+            commands::ai::list_models,
+            commands::ai::start_conversation,
+            commands::ai::send,
+            commands::ai::cancel,
+            commands::ai::resolve_action,
+            commands::ai::get_usage,
+            commands::ai::close_conversation,
             commands::open_document,
             commands::close_document,
             commands::edit::confirm_window_close,
