@@ -9,13 +9,13 @@ import {
   getSelection,
   updateAnnotation,
 } from "../lib/api";
-import type { Annotation, AnnotationPatch, AppError, DocId, NewAnnotation, Quad } from "../lib/api/types";
+import type { Annotation, AnnotationPatch, AppError, DocId, NewAnnotation, Quad, Rect } from "../lib/api/types";
 import { runEdit } from "../document/edit";
 import { existingPageEdits } from "../document/pageEdits";
 import { showToast } from "../stores/toasts";
 import { markupAnnotation } from "./build";
 import { selectedPageRanges, type PageRange } from "./textRange";
-import { useAnnotate } from "./store";
+import { useAnnotate, type AnnotationRef } from "./store";
 import type { MarkupTool } from "./tools";
 
 /** Why an annotation can't be changed, in the reader's words; null if it can. */
@@ -102,13 +102,13 @@ export async function quadsFor(docId: DocId, range: PageRange): Promise<Quad[]> 
 /**
  * Marks up the text selected in the viewer (Annotate tools, the quick bar and
  * the selection menu): one annotation per page the selection touches.
- * Returns false when nothing selectable was selected.
+ * Returns what it made; nothing when no text was selected.
  */
-export async function markupSelection(docId: DocId, tool: MarkupTool): Promise<boolean> {
+export async function markupSelection(docId: DocId, tool: MarkupTool): Promise<(AnnotationRef & { rect: Rect })[]> {
   const ranges = selectedPageRanges();
-  if (ranges.length === 0) return false;
+  const made: (AnnotationRef & { rect: Rect })[] = [];
+  if (ranges.length === 0) return made;
   const style = useAnnotate.getState().styles[tool];
-  let made = false;
   for (const range of ranges) {
     let quads: Quad[];
     try {
@@ -120,10 +120,25 @@ export async function markupSelection(docId: DocId, tool: MarkupTool): Promise<b
     if (!annotation) continue;
     const result = await addAnnotation(docId, range.pageIndex, annotation);
     if (!result) break;
-    made = true;
+    if (result.annotationId) made.push({ page: range.pageIndex, id: result.annotationId, rect: annotation.rect });
   }
-  if (made) window.getSelection()?.removeAllRanges();
+  if (made.length) window.getSelection()?.removeAllRanges();
   return made;
+}
+
+/**
+ * Highlights the selected text and opens a comment on it (Add note on a
+ * selection, as in the quick-annotate bar).
+ */
+export async function noteOnSelection(tabId: string, docId: DocId) {
+  const [first] = await markupSelection(docId, "highlight");
+  if (!first) return;
+  useAnnotate.getState().setEditing(tabId, {
+    kind: "note",
+    page: first.page,
+    at: { x: first.rect.x + first.rect.width / 2, y: first.rect.y },
+    id: first.id,
+  });
 }
 
 /** The cached annotation, if its page is loaded. */

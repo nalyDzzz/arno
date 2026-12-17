@@ -51,6 +51,8 @@ import {
   type Layout,
 } from "./layout";
 import { PageLayers } from "./PageLayers";
+import { QuickAnnotateBar } from "../annotate/QuickAnnotateBar";
+import { annotationAt, annotationMenu } from "../annotate/menus";
 import { PageView, type PageOverlay } from "./PageView";
 import { ViewRenderer } from "./renderers";
 import { installTextSelection } from "./textSelection";
@@ -106,6 +108,26 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
     above: boolean;
   } | null>(null);
   const tipTimer = useRef<number | undefined>(undefined);
+  // No link tooltips while a button is down (drag-selecting across a link).
+  const buttonDown = useRef(false);
+  useEffect(() => {
+    const down = () => {
+      buttonDown.current = true;
+      window.clearTimeout(tipTimer.current);
+      setLinkTip(null);
+    };
+    const up = () => {
+      buttonDown.current = false;
+    };
+    window.addEventListener("pointerdown", down, true);
+    window.addEventListener("pointerup", up, true);
+    window.addEventListener("pointercancel", up, true);
+    return () => {
+      window.removeEventListener("pointerdown", down, true);
+      window.removeEventListener("pointerup", up, true);
+      window.removeEventListener("pointercancel", up, true);
+    };
+  }, []);
   const layerActions = useMemo<LayerActions>(() => {
     const describeLink = (link: PageLink) =>
       link.dest ? describeDestination(link.dest, doc.pages) : (link.uri ?? "");
@@ -123,8 +145,9 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
       },
       hoverLink: (link, element) => {
         hide();
-        if (!link || !element) return;
+        if (!link || !element || buttonDown.current) return;
         tipTimer.current = window.setTimeout(() => {
+          if (buttonDown.current) return;
           const rect = element.getBoundingClientRect();
           const above = rect.bottom + 40 > window.innerHeight;
           setLinkTip({
@@ -434,8 +457,20 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
   const onContextMenu = (event: ReactMouseEvent) => {
     const page = (event.target as HTMLElement).closest<HTMLElement>("[data-page]");
     const pageIndex = page ? Number(page.dataset.page) : live.current.view.page;
-    if (selectedPageText().trim()) openContextMenu(event, "Selection", selectionMenu(pageIndex));
-    else openContextMenu(event, "Page", pageMenu(tabId, pageIndex, live.current.view));
+    const { view } = live.current;
+    if (selectedPageText().trim()) {
+      const canAnnotate = doc.permissions.annotate && !doc.needsRepair;
+      openContextMenu(event, "Selection", selectionMenu(pageIndex, { tabId, docId: doc.docId, canAnnotate }));
+      return;
+    }
+    // Read mode: markup under the pointer gets its own menu (Annotate mode's
+    // layer handles its targets itself).
+    const hit =
+      page && view.mode === "read"
+        ? annotationAt(doc, page, pageIndex, { x: event.clientX, y: event.clientY }, view.rotation)
+        : undefined;
+    if (hit) openContextMenu(event, "Annotation", annotationMenu(tabId, doc, pageIndex, hit));
+    else openContextMenu(event, "Page", pageMenu(tabId, pageIndex, view));
   };
 
   const onPointerDown = (event: ReactPointerEvent) => {
@@ -732,6 +767,7 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
           </LayerContext.Provider>
         )}
       </div>
+      <QuickAnnotateBar tabId={tabId} doc={doc} scroller={scroller} enabled={ready && view.mode === "read" && !handTool} />
       {ready && (
         <FindTicks
           tabId={tabId}

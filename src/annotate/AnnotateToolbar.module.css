@@ -130,3 +130,14 @@
     display: none;
   }
 }
+
+/* Quick annotate (DESIGN.md 2.3): a compact toolbar above selected text. */
+.quickBar {
+  padding: var(--space-1);
+}
+
+.quickButtons {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}

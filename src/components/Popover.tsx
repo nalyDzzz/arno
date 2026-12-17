@@ -40,9 +40,11 @@ export function Popover({
 }: PopoverProps) {
   const panel = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
-  const latest = useRef({ anchor, onClose, keepOpenFor, side });
+  const latest = useRef({ anchor, onClose, keepOpenFor, side, place: () => {} });
   useLayoutEffect(() => {
-    latest.current = { anchor, onClose, keepOpenFor, side };
+    latest.current = { ...latest.current, anchor, onClose, keepOpenFor, side };
+    // The anchor can move with the content (a list that loaded): follow it.
+    latest.current.place();
   });
 
   useLayoutEffect(() => {
@@ -67,6 +69,7 @@ export function Popover({
     const schedule = () => {
       if (!frame) frame = requestAnimationFrame(place);
     };
+    latest.current.place = schedule;
     place();
     const observer = new ResizeObserver(schedule);
     if (panel.current) observer.observe(panel.current);

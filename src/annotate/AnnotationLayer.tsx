@@ -423,7 +423,7 @@ export function AnnotationLayer({ tabId, doc, pageIndex, width, height, scale, r
   const editing = tab.editing?.page === pageIndex ? tab.editing : null;
   const noteRect = (target: Editing): Rect => {
     const annotation = target.id ? annotations.find((item) => item.id === target.id) : undefined;
-    return annotation?.rect ?? { x: target.at.x - 10, y: target.at.y - 10, width: 20, height: 20 };
+    return annotation?.rect ?? { x: target.at.x - 10, y: target.at.y, width: 20, height: 12 };
   };
   const interactive = annotate && tool === "select";
 

@@ -2,9 +2,12 @@
 // The annotation context menu (DESIGN.md 2.11: Edit / Open note, Color,
 // Properties, Delete) and opening an annotation for editing.
 import type { MenuEntry } from "../components/Menu";
+import { existingPageEdits } from "../document/pageEdits";
 import type { Annotation, DocumentInfo } from "../lib/api/types";
 import { useViews } from "../stores/views";
+import type { Rotation } from "../viewer/layout";
 import { changeAnnotation, flattenOne, removeAnnotation } from "./actions";
+import { clientToPage, hitAnnotation } from "./hit";
 import { isLocked, useAnnotate } from "./store";
 import { hexToColor, sameColor, toolForAnnotation, TOOLS } from "./tools";
 
@@ -99,3 +102,22 @@ export function annotationMenu(
   return items;
 }
 
+/**
+ * The annotation under a client point on a mounted page, from the page's
+ * loaded list: the Read-mode canvas menu offers its items (DESIGN.md 2.11).
+ */
+export function annotationAt(
+  doc: Pick<DocumentInfo, "docId" | "pages">,
+  pageElement: HTMLElement,
+  pageIndex: number,
+  client: { x: number; y: number },
+  rotation: Rotation,
+): Annotation | undefined {
+  const list = existingPageEdits(doc.docId)?.annotations.get(pageIndex);
+  const page = doc.pages[pageIndex];
+  if (!list?.length || !page || page.width <= 0) return undefined;
+  const box = pageElement.getBoundingClientRect();
+  const quarter = rotation === 90 || rotation === 270;
+  const scale = (quarter ? box.height : box.width) / page.width;
+  return hitAnnotation(list, clientToPage(pageElement, client.x, client.y, rotation, scale));
+}
