@@ -2,28 +2,19 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
-
-use recto::engine::Engine;
-use tauri::Manager;
+mod startup;
 
 fn main() {
-    tauri::Builder::default()
+    let result = tauri::Builder::default()
         .manage(commands::launch::LaunchPaths::startup())
         .plugin(tauri_plugin_single_instance::init(
             commands::launch::second_instance,
         ))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(startup::main_webview())
         .setup(|app| {
-            app.manage(Engine::start(app.path().resource_dir()?)?);
+            startup::initialize(app).unwrap_or_else(|message| startup::fatal(&message));
             Ok(())
-        })
-        .on_page_load(|webview, payload| {
-            if webview.label() == "main"
-                && payload.event() == tauri::webview::PageLoadEvent::Started
-                && let Some(engine) = webview.try_state::<Engine>()
-            {
-                let _ = engine.close_all();
-            }
         })
         .register_asynchronous_uri_scheme_protocol("recto", commands::render::handle)
         .invoke_handler(tauri::generate_handler![
@@ -38,6 +29,8 @@ fn main() {
             #[cfg(feature = "transport-bench")]
             commands::benchmark::record_samples
         ])
-        .run(tauri::generate_context!())
-        .expect("could not run Recto");
+        .run(tauri::generate_context!());
+    if let Err(error) = result {
+        startup::fatal(&format!("Recto could not start.\n\n{error}"));
+    }
 }

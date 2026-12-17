@@ -43,6 +43,8 @@ If one engine thread is ever too slow, the planned extension is N engine threads
 
 ### Rendering transport
 
+The main webview permits navigation only within its own origin. Rust derives it from Tauri's development URL or the webview's platform-specific `tauri` protocol URL. The render handler requires exactly one matching `Origin` header from the main webview before submitting work. Foreign or missing origins receive HTTP 403 without CORS permission.
+
 Page pixels do not go through JSON IPC. A custom URI scheme handler (`recto://`, which WebView2 sees as `http://recto.localhost/`) answers render requests asynchronously:
 
 ```
@@ -138,8 +140,8 @@ searchDocument(docId: DocId, query: string, opts: { matchCase: boolean; wholeWor
 cancelSearch(searchId: SearchId): Promise<void>
 
 // Launching with files (file association, "Open with", command line) and single instance:
-takeLaunchPaths(): Promise<string[]>   // PDF paths given at startup; returns them once, then []
-event "open-paths": { paths: string[] } // a second launch forwarded its PDF paths to this window
+takeLaunchPaths(): Promise<string[]>   // existing file paths given at startup; returns them once, then []
+event "open-paths": { paths: string[] } // a second launch forwarded its file paths to this window
 ```
 
 Streaming results use `tauri::ipc::Channel`. Later phases extend this contract here first, then in code.
@@ -148,7 +150,7 @@ Search IDs are opaque strings. The engine processes starts, cancellations and cl
 
 Ownership while phase 1 is built in parallel: the engine work owns `src-tauri/src/engine/`, `src-tauri/src/commands/`, and `src/lib/api/index.ts` + `types.ts` (wrappers for every command above). The UI work owns the rest of `src/`, and adds new API helpers only as new files under `src/lib/api/` (for example the launch-paths listener).
 
-Register the main window's `open-paths` listener **before** calling `takeLaunchPaths`. Until that first call, Rust queues early second launches alongside startup arguments to avoid losing files while the WebView loads. Relative PDF paths resolve against each launching process's working directory.
+Register the main window's `open-paths` listener **before** calling `takeLaunchPaths`. Until that first call, Rust queues early second launches alongside startup arguments to avoid losing files while the WebView loads. The queue re-arms when a main page load starts. Relative paths resolve against each launching process's working directory. Every existing file is forwarded, including extensionless and leading-dash names. `openDocument` reports invalid PDFs.
 
 ## Editing and saving (phases 2 to 4)
 
@@ -167,7 +169,7 @@ Register the main window's `open-paths` listener **before** calling `takeLaunchP
 
 ## Packaging
 
-- `pnpm tauri build` produces an NSIS installer. MSI is deferred. WebView2 must already be installed (Windows 11). PDFium is shipped as a Tauri resource next to the binary.
+- `pnpm tauri build` produces an NSIS installer. MSI is deferred. The installer downloads the WebView2 bootstrapper if needed. The main window is built explicitly from its configuration so startup can report WebView2 and PDFium errors in a native Windows message box. PDFium is shipped as a Tauri resource next to the binary.
 - `scripts/fetch-pdfium.ps1` downloads a pinned release from bblanchon/pdfium-binaries, verifies its SHA-256, and extracts it to `src-tauri/vendor/pdfium/`. The pinned version must match the `pdfium-render` feature flag for that PDFium API version.
 - File association for `.pdf`, single-instance (a second launch opens the file as a new tab in the running window).
 

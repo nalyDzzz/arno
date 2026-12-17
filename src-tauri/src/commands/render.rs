@@ -6,7 +6,10 @@ use recto::{
 use serde::Deserialize;
 use tauri::{
     Manager, UriSchemeContext, UriSchemeResponder, Wry,
-    http::{Method, Request, Response},
+    http::{
+        HeaderValue, Method, Request, Response,
+        header::{ACCESS_CONTROL_ALLOW_ORIGIN, ORIGIN},
+    },
 };
 
 #[derive(Deserialize)]
@@ -66,15 +69,41 @@ fn parse(request: &Request<Vec<u8>>) -> Result<RenderRequest, AppError> {
     })
 }
 
+fn trusted_origin(request: &Request<Vec<u8>>, trusted: &str) -> Option<HeaderValue> {
+    let mut origins = request.headers().get_all(ORIGIN).iter();
+    let value = origins.next()?;
+    (value == trusted && origins.next().is_none()).then(|| value.clone())
+}
+
 pub fn handle(
     context: UriSchemeContext<'_, Wry>,
     request: Request<Vec<u8>>,
     responder: UriSchemeResponder,
 ) {
-    let engine = context.app_handle().state::<Engine>().inner().clone();
+    let app = context.app_handle();
+    let allowed = app
+        .get_webview_window("main")
+        .and_then(|webview| crate::startup::app_origin(webview.as_ref()));
+    let Some(origin) = allowed
+        .filter(|_| context.webview_label() == "main")
+        .and_then(|origin| trusted_origin(&request, &origin))
+    else {
+        let mut denied = failure(AppError::new(
+            ErrorCode::Unsupported,
+            "Forbidden render origin",
+        ));
+        *denied.status_mut() = tauri::http::StatusCode::FORBIDDEN;
+        responder.respond(denied);
+        return;
+    };
+    let engine = app.state::<Engine>().inner().clone();
     tauri::async_runtime::spawn(async move {
         let result = serve(&engine, &request).await;
-        responder.respond(result.unwrap_or_else(failure));
+        let mut response = result.unwrap_or_else(failure);
+        response
+            .headers_mut()
+            .insert(ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+        responder.respond(response);
     });
 }
 
@@ -96,14 +125,7 @@ async fn serve(engine: &Engine, request: &Request<Vec<u8>>) -> Result<Response<V
 }
 
 pub(super) fn response() -> tauri::http::response::Builder {
-    let origin = if tauri::is_dev() {
-        "http://localhost:1420"
-    } else {
-        "http://tauri.localhost"
-    };
-    Response::builder()
-        .header("Access-Control-Allow-Origin", origin)
-        .header("Cache-Control", "no-store")
+    Response::builder().header("Cache-Control", "no-store")
 }
 
 fn png(pixels: &Pixels) -> Result<Vec<u8>, png::EncodingError> {
@@ -149,6 +171,26 @@ fn failure(error: AppError) -> Response<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn require_one_exact_origin() {
+        let origin = "https://tauri.localhost";
+        let mut req = request("/render/1/0?scale=1&gen=1");
+        assert!(trusted_origin(&req, origin).is_none());
+        for invalid in [
+            "null",
+            "https://example.org",
+            "http://tauri.localhost",
+            "https://tauri.localhost.example",
+        ] {
+            req.headers_mut().insert(ORIGIN, invalid.parse().unwrap());
+            assert!(trusted_origin(&req, origin).is_none());
+        }
+        req.headers_mut().insert(ORIGIN, origin.parse().unwrap());
+        assert_eq!(trusted_origin(&req, origin).unwrap(), origin);
+        req.headers_mut().append(ORIGIN, origin.parse().unwrap());
+        assert!(trusted_origin(&req, origin).is_none());
+    }
 
     #[test]
     fn error_status_and_body_are_stable() {

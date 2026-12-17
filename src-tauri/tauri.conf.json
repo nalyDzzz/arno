@@ -12,6 +12,7 @@
   "app": {
     "windows": [
       {
+        "create": false,
         "title": "Recto",
         "width": 960,
         "height": 800
@@ -46,7 +47,7 @@
     },
     "windows": {
       "webviewInstallMode": {
-        "type": "skip"
+        "type": "downloadBootstrapper"
       }
     }
   }
