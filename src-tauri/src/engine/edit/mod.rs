@@ -9,6 +9,9 @@ mod layout;
 mod listing;
 pub use forms::{FieldKind, FormField, FormOption};
 mod copy;
+mod jobs;
+pub(super) use jobs::Jobs;
+pub use jobs::{JobProgress, JobResult, OrganizeJob, SplitMode};
 mod organize;
 pub use organize::OrganizeEdit;
 mod preview;
@@ -194,21 +197,33 @@ impl Editor {
         password: Option<&str>,
         count: usize,
     ) -> Result<(IncrementalDocument, Vec<ObjectId>)> {
+        Self::parse_objects(bytes, password, count, false)
+    }
+    fn parse_objects(
+        bytes: Vec<u8>,
+        password: Option<&str>,
+        count: usize,
+        images: bool,
+    ) -> Result<(IncrementalDocument, Vec<ObjectId>)> {
         let pdf = lopdf::Document::load_mem_with_options(
             &bytes,
             lopdf::LoadOptions {
                 // Page images stay on disk. They are referenced by ID and never
                 // changed, flattened or decoded by the object editor.
-                filter: Some(|id, obj| {
-                    if obj.as_stream().is_ok_and(|s| {
-                        s.dict.get(b"Subtype").and_then(Object::as_name).ok()
-                            == Some(b"Image".as_slice())
-                    }) {
-                        None
-                    } else {
-                        Some((id, obj.clone()))
-                    }
-                }),
+                filter: if images {
+                    None
+                } else {
+                    Some(|id, obj| {
+                        if obj.as_stream().is_ok_and(|s| {
+                            s.dict.get(b"Subtype").and_then(Object::as_name).ok()
+                                == Some(b"Image".as_slice())
+                        }) {
+                            None
+                        } else {
+                            Some((id, obj.clone()))
+                        }
+                    })
+                },
                 ..lopdf::LoadOptions::with_password(password.unwrap_or_default())
             },
         )
@@ -265,24 +280,8 @@ impl Editor {
             doc.password.as_deref(),
             doc.pdf.pages().len() as usize,
         )?;
-        let mut editor = Self {
-            original_max: file.get_prev_documents().max_id,
-            file,
-            ids: BTreeMap::new(),
-            initial: pages.iter().enumerate().map(|(i, &k)| (k, i)).collect(),
-            published_pages: pages.clone(),
-            pages,
-            lock: Some(lock),
-            suffix: Default::default(),
-            published: 0,
-            undo: vec![],
-            redo: vec![],
-            revisions: BTreeMap::new(),
-            state: 0,
-            saved: 0,
-            next: 0,
-        };
-        editor.verify_pages(doc)?;
+        let mut editor = Self::from_source(file, pages, Some(lock));
+        editor.verify_pages(doc.pdfium, doc.password.as_deref())?;
         // Freeze the original ordinal before any insertions or removals.
         let mut ids = BTreeMap::new();
         for page in 0..editor.pages.len() as u32 {
@@ -309,7 +308,31 @@ impl Editor {
         Ok(editor)
     }
 
-    fn verify_pages(&mut self, doc: &Document) -> Result<()> {
+    fn from_source(file: IncrementalDocument, pages: Vec<ObjectId>, lock: Option<File>) -> Self {
+        Self {
+            original_max: file.get_prev_documents().max_id,
+            file,
+            ids: BTreeMap::new(),
+            initial: pages.iter().enumerate().map(|(i, &k)| (k, i)).collect(),
+            published_pages: pages.clone(),
+            pages,
+            lock,
+            suffix: Default::default(),
+            published: 0,
+            undo: vec![],
+            redo: vec![],
+            revisions: BTreeMap::new(),
+            state: 0,
+            saved: 0,
+            next: 0,
+        }
+    }
+
+    fn verify_pages(
+        &mut self,
+        pdfium: &'static pdfium_render::prelude::Pdfium,
+        password: Option<&str>,
+    ) -> Result<()> {
         // PDFium exposes no public page object number. In a throwaway
         // revision give each leaf a unique size, even for identical pages.
         // Reading those sizes by index proves both engines address the same
@@ -324,7 +347,7 @@ impl Editor {
             page.set("Rotate", 0);
             self.file.new_document.set_object(key, page);
         }
-        let (probe, _) = self.preview(doc.pdfium, doc.password.as_deref())?;
+        let (probe, _) = self.preview(pdfium, password)?;
         self.file.new_document.objects.clear();
         if probe.pages().len() as usize != self.pages.len()
             || (0..self.pages.len()).any(|i| {
@@ -438,7 +461,7 @@ impl Document {
     }
 
     fn commit(&mut self, change: Change) -> Result<EditResult> {
-        self.apply(change, Step::Edit)
+        self.apply(change, Step::Edit, None)
     }
     fn history(&mut self, step: Step) -> Result<EditResult> {
         let change = self
@@ -450,9 +473,14 @@ impl Document {
                 Step::Edit => None,
             })
             .ok_or_else(|| invalid("No history in this direction"))?;
-        self.apply(change, step)
+        self.apply(change, step, None)
     }
-    fn apply(&mut self, mut change: Change, step: Step) -> Result<EditResult> {
+    fn apply(
+        &mut self,
+        mut change: Change,
+        step: Step,
+        cancelled: Option<&std::sync::atomic::AtomicBool>,
+    ) -> Result<EditResult> {
         let editor = self.editor.as_mut().unwrap();
         if change.pages.is_empty() && change.order.is_none() {
             return Ok(editor.status([]));
@@ -487,6 +515,9 @@ impl Document {
                     .is_some_and(|list| list.iter().any(|p| p.broken))
                 {
                     return Err(invalid("Could not verify page sizes"));
+                }
+                if cancelled.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire)) {
+                    return Err(AppError::new(ErrorCode::Cancelled, "Job cancelled"));
                 }
                 Ok((pdf, bytes, pages))
             });

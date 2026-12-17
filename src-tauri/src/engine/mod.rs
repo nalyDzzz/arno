@@ -2,8 +2,9 @@
 mod document;
 mod edit;
 pub use edit::{
-    Annotation, AnnotationPatch, EditResult, FieldKind, FormField, FormOption, NewAnnotation,
-    OrganizeEdit, PageRevision, SaveOptions, SaveResult,
+    Annotation, AnnotationPatch, EditResult, FieldKind, FormField, FormOption, JobProgress,
+    JobResult, NewAnnotation, OrganizeEdit, OrganizeJob, PageRevision, SaveOptions, SaveResult,
+    SplitMode,
 };
 mod lifecycle;
 pub use lifecycle::CloseRequest;
@@ -91,6 +92,7 @@ enum Request {
 
 #[derive(Clone)]
 pub struct Engine {
+    jobs: edit::Jobs,
     sender: mpsc::Sender<Request>,
     generations: Arc<Generations>,
 }
@@ -135,6 +137,7 @@ impl Engine {
             })?;
         ready.recv().map_err(AppError::internal)??;
         Ok(Self {
+            jobs: Default::default(),
             sender,
             generations,
         })
@@ -276,6 +279,7 @@ impl Engine {
     // Enqueue synchronously from the page-load callback before the new UI
     // can submit commands. The engine owns and drops the actual documents.
     pub fn close_all(&self) -> Result<(), AppError> {
+        self.jobs.cancel_all();
         self.sender
             .send(Request::CloseAll)
             .map_err(|_| AppError::engine_unavailable())
@@ -546,6 +550,7 @@ mod tests {
         let (sender, rx) = mpsc::channel();
         drop(rx);
         let engine = Engine {
+            jobs: Default::default(),
             sender,
             generations: Arc::default(),
         };

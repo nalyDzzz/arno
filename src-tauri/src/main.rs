@@ -39,6 +39,8 @@ fn main() {
             commands::edit::delete_annotation,
             commands::edit::flatten_annotation,
             commands::organize::organize,
+            commands::organize::run_organize_job,
+            commands::organize::cancel_organize_job,
             commands::search_document,
             commands::cancel_search,
             commands::get_page_text,

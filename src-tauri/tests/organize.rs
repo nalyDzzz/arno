@@ -249,3 +249,229 @@ fn duplicate_fields_are_independent() {
         engine().close(id).await.unwrap();
     })
 }
+
+async fn job(v: Value) -> Result<JobResult, AppError> {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+    engine()
+        .run_organize_job(
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                .to_string(),
+            serde_json::from_value(v).unwrap(),
+            |_| true,
+        )
+        .await
+}
+
+#[test]
+fn merge_form_signature_and_encrypted_pages() {
+    block_on(async {
+        let (_dir, doc) = open("form.pdf").await;
+        let id = doc.doc_id;
+        let before = engine().list_form_fields(id.clone(), 0).await.unwrap();
+        let op = json!({"kind":"insertFile","docId":id,"path":fixture("form.pdf"),"target":1,"pages":[0]});
+        let pages = job(op).await.unwrap().edit.unwrap().pages.unwrap();
+        let names = engine().list_form_fields(id.clone(), 1).await.unwrap();
+        assert_eq!(before.len(), names.len());
+        assert!(
+            names
+                .iter()
+                .all(|f| before.iter().all(|old| old.name != f.name))
+        );
+        assert_eq!(
+            ids(&engine().undo(id.clone()).await.unwrap().pages.unwrap()),
+            ids(&doc.pages)
+        );
+        assert_eq!(
+            ids(&engine().redo(id.clone()).await.unwrap().pages.unwrap()),
+            ids(&pages)
+        );
+        save(&id).await;
+        let op = json!({"kind":"insertFile","docId":id,"path":fixture("signed.pdf"),"target":0});
+        job(op).await.unwrap();
+        let mut op =
+            json!({"kind":"insertFile","docId":id,"path":fixture("password.pdf"),"target":1});
+        assert_eq!(
+            job(op.clone()).await.unwrap_err().code,
+            ErrorCode::PasswordRequired
+        );
+        op["password"] = json!("recto");
+        job(op).await.unwrap();
+        let path = save(&id).await;
+        engine().close(id).await.unwrap();
+        let pdf = lopdf::Document::load(&path).unwrap();
+        assert!(
+            !pdf.objects
+                .values()
+                .any(|v| v.as_dict().is_ok_and(|d| d.has(b"ByteRange")))
+        );
+        let doc = engine().open(path, None).await.unwrap();
+        assert_eq!(doc.page_count, 6);
+        assert_eq!(
+            engine()
+                .list_form_fields(doc.doc_id.clone(), 5)
+                .await
+                .unwrap()[0]
+                .name,
+            names[0].name
+        );
+        engine().close(doc.doc_id).await.unwrap();
+    })
+}
+
+#[test]
+fn extract_and_split_unsaved_pages() {
+    block_on(async {
+        let (dir, doc) = open("outline.pdf").await;
+        let id = doc.doc_id;
+        edit(&id, json!({"kind":"rotate","pages":[1],"degrees":90}))
+            .await
+            .unwrap();
+        let path = dir.path().join("subset.pdf");
+        let result = job(json!({"kind":"extract","docId":id,"pages":[1],"path":path}))
+            .await
+            .unwrap();
+        check(&result.paths[0], "", false);
+        let subset = engine().open(result.paths[0].clone(), None).await.unwrap();
+        assert_eq!(subset.pages[0].width, doc.pages[1].height);
+        engine().close(subset.doc_id).await.unwrap();
+        for split in [
+            json!({"mode":"ranges","ranges":[[0],[1,2]]}),
+            json!({"mode":"every","count":2}),
+            json!({"mode":"bookmarks"}),
+        ] {
+            let result=job(json!({"kind":"split","docId":id,"directory":dir.path(),"pattern":format!("{}-{{n}}-{{start}}-{{end}}",split["mode"].as_str().unwrap()),"split":split})).await.unwrap();
+            assert_eq!(result.paths.len(), 2);
+            for file in result.paths {
+                check(&file, "", false);
+            }
+        }
+        assert!(engine().get_edit_state(id.clone()).await.unwrap().dirty);
+        engine().close_document(id, true).await.unwrap();
+    })
+}
+
+async fn cancel_during(v: Value) {
+    let id = v["kind"].as_str().unwrap().to_owned();
+    let result = engine()
+        .run_organize_job(id.clone(), serde_json::from_value(v).unwrap(), move |p| {
+            if p.completed > 0 {
+                engine().cancel_organize_job(&id);
+            }
+            true
+        })
+        .await;
+    assert_eq!(result.unwrap_err().code, ErrorCode::Cancelled);
+}
+#[test]
+fn cancel_or_collide_without_partial_files() {
+    block_on(async {
+        let (dir, doc) = open("mixed.pdf").await;
+        let id = doc.doc_id;
+        cancel_during(
+            json!({"kind":"insertFile","docId":id,"target":0,"path":fixture("form.pdf")}),
+        )
+        .await;
+        let split = json!({"kind":"split","docId":id,"directory":dir.path(),"pattern":"part-{n}","split":{"mode":"every","count":1}});
+        cancel_during(split.clone()).await;
+        cancel_during(
+            json!({"kind":"extract","docId":id,"pages":[0,1],"path":dir.path().join("new.pdf")}),
+        )
+        .await;
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        let collision = dir.path().join("part-2.pdf");
+        fs::write(&collision, b"original").unwrap();
+        assert!(job(split).await.is_err());
+        assert_eq!(fs::read(collision).unwrap(), b"original");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+        assert!(!engine().get_edit_state(id.clone()).await.unwrap().dirty);
+        engine().close(id).await.unwrap();
+    })
+}
+
+#[test]
+fn copy_permission_is_required() {
+    block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let mut pdf = lopdf::Document::load(fixture("text.pdf")).unwrap();
+        let state = lopdf::EncryptionState::try_from(lopdf::EncryptionVersion::V2 {
+            document: &pdf,
+            owner_password: "owner",
+            user_password: "user",
+            key_length: 128,
+            permissions: lopdf::Permissions::PRINTABLE,
+        })
+        .unwrap();
+        pdf.encrypt(&state).unwrap();
+        let path = dir.path().join("restricted.pdf");
+        pdf.save(&path).unwrap();
+        check(path.to_str().unwrap(), "user", false);
+        let doc = engine()
+            .open(path.to_string_lossy().into(), Some("user".into()))
+            .await
+            .unwrap();
+        let op = json!({"kind":"extract","docId":doc.doc_id,"pages":[0],"path":dir.path().join("plain.pdf")});
+        assert_eq!(job(op).await.unwrap_err().code, ErrorCode::Restricted);
+        engine().close(doc.doc_id).await.unwrap();
+    })
+}
+
+#[test]
+fn large_merge_serves_renders_and_split() {
+    use lopdf::{Object, dictionary};
+    use std::time::Instant;
+    block_on(async {
+        let (dir, doc) = open("text.pdf").await;
+        let id = doc.doc_id;
+        let mut pdf = lopdf::Document::with_version("1.7");
+        let tree = pdf.new_object_id();
+        let kids:Vec<Object>=(0..1000).map(|_|pdf.add_object(dictionary!{"Type"=>"Page","Parent"=>tree,"MediaBox"=>vec![0.into(),0.into(),612.into(),792.into()],"Resources"=>lopdf::Dictionary::new()}).into()).collect();
+        pdf.set_object(
+            tree,
+            dictionary! {"Type"=>"Pages","Kids"=>kids,"Count"=>1000},
+        );
+        let root = pdf.add_object(dictionary! {"Type"=>"Catalog","Pages"=>tree});
+        pdf.trailer.set("Root", root);
+        let path = dir.path().join("large.pdf");
+        pdf.save(&path).unwrap();
+        check(path.to_str().unwrap(), "", false);
+        let op = json!({"kind":"insertFile","docId":id,"target":1,"path":path});
+        let (tx, rx) = std::sync::mpsc::channel();
+        let now = Instant::now();
+        let handle = tauri::async_runtime::spawn(async move {
+            engine()
+                .run_organize_job(
+                    "large".into(),
+                    serde_json::from_value(op).unwrap(),
+                    move |p| {
+                        if p.completed == 0 && p.total == 1000 {
+                            let _ = tx.send(());
+                        }
+                        true
+                    },
+                )
+                .await
+                .unwrap()
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(15)).unwrap();
+        let t = Instant::now();
+        assert_eq!(render(&id, 0).await.width, 612);
+        let render_time = t.elapsed();
+        assert!(!engine().get_edit_state(id.clone()).await.unwrap().dirty);
+        let result = handle.await.unwrap();
+        eprintln!(
+            "1000-page insert {:?}, concurrent render {:?}",
+            now.elapsed(),
+            render_time
+        );
+        assert_eq!(result.edit.unwrap().pages.unwrap().len(), 1003);
+        save(&id).await;
+        let now = Instant::now();
+        let result=job(json!({"kind":"split","docId":id,"directory":dir.path(),"pattern":"large-{n}","split":{"mode":"every","count":250}})).await.unwrap();
+        eprintln!("1003-page split {:?}", now.elapsed());
+        assert_eq!(result.paths.len(), 5);
+        for path in result.paths {
+            check(&path, "", false);
+        }
+        engine().close(id).await.unwrap();
+    })
+}
