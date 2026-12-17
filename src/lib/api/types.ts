@@ -81,3 +81,13 @@ export interface PageLink {
   dest?: Destination;
   uri?: string;
 }
+
+export interface TextRun extends Rect {
+  text: string;
+  fontSize: number;
+  angle: number;
+  eol: boolean;
+}
+export interface PageText {
+  runs: TextRun[];
+}

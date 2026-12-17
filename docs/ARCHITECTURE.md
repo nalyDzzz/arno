@@ -72,6 +72,10 @@ All geometry that crosses IPC is in **PDF points with a top-left origin, in the 
 
 For each visible page the UI asks for its text runs (text, bounding box, font size, angle), drawn as transparent, absolutely positioned spans over the page canvas, scaled to match the glyph run width. This gives native selection, Ctrl+C, find highlighting, and screen-reader text. Character-level boxes are fetched on demand when a tool needs exact quads (highlight annotations, redaction).
 
+The engine walks PDFium's character stream in extraction order, including generated spaces and line separators. It unions tight glyph boxes in the run's local axes and splits at changes in effective size, baseline direction, large gaps, and CR/LF. A line's last span has `eol`, including at end of page. For a rotated span, `x,y` is its local top-left **after** rotation, and `width,height` are measured **along** its axes. Use CSS `transform-origin: 0 0` and rotate clockwise by `angle`. Link and search rectangles are axis-aligned in display space.
+
+This is a selection overlay. Embedded Unicode maps and PDFium determine ligatures, line breaks and reading order. Complex bidi and vertical writing may need further shaping, and oblique glyph boxes are conservative.
+
 ## IPC contract (phase 1)
 
 Commands are `async`, return `Result<T, AppError>`, and are wrapped one-to-one in `src/lib/api/`. Field names below are as the UI sees them (camelCase).

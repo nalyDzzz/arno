@@ -6,6 +6,7 @@ import type {
   DocumentInfo,
   OutlineItem,
   PageLink,
+  PageText,
   RenderRequest,
 } from "./types";
 
@@ -58,4 +59,8 @@ export function getOutline(docId: DocId) {
 
 export function getPageLinks(docId: DocId, pageIndex: number) {
   return invoke<PageLink[]>("getPageLinks", { docId, pageIndex });
+}
+
+export function getPageText(docId: DocId, pageIndex: number) {
+  return invoke<PageText>("getPageText", { docId, pageIndex });
 }

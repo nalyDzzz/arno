@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use recto::{
-    engine::{DocId, DocumentInfo, Engine, OutlineItem, PageLink},
+    engine::{DocId, DocumentInfo, Engine, OutlineItem, PageLink, PageText},
     error::AppError,
 };
 use tauri::State;
@@ -39,4 +39,13 @@ pub async fn get_page_links(
     page_index: u32,
 ) -> Result<Vec<PageLink>, AppError> {
     engine.page_links(doc_id, page_index).await
+}
+
+#[tauri::command(rename = "getPageText")]
+pub async fn get_page_text(
+    engine: State<'_, Engine>,
+    doc_id: DocId,
+    page_index: u32,
+) -> Result<PageText, AppError> {
+    engine.page_text(doc_id, page_index).await
 }

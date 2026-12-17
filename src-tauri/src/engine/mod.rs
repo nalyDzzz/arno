@@ -6,10 +6,12 @@ pub use geometry::Rect;
 pub use navigation::{Destination, OutlineItem, PageLink};
 mod render;
 mod scheduler;
+mod text;
 pub use render::{Pixels, RenderRequest, Tile, View};
 pub use scheduler::Priority;
 use scheduler::{Generations, Scheduler};
 use std::sync::Arc;
+pub use text::{PageText, TextRun};
 
 use crate::error::AppError;
 pub use document::{DocumentInfo, Metadata, PageInfo};
@@ -21,6 +23,11 @@ pub type DocId = String;
 type Reply<T> = oneshot::Sender<Result<T, AppError>>;
 
 enum Request {
+    PageText {
+        doc_id: DocId,
+        page_index: u32,
+        reply: Reply<PageText>,
+    },
     PageLinks {
         doc_id: DocId,
         page_index: u32,
@@ -137,6 +144,15 @@ impl Engine {
         .await
     }
 
+    pub async fn page_text(&self, doc_id: DocId, page_index: u32) -> Result<PageText, AppError> {
+        self.request(|reply| Request::PageText {
+            doc_id,
+            page_index,
+            reply,
+        })
+        .await
+    }
+
     pub async fn close(&self, doc_id: DocId) -> Result<(), AppError> {
         self.request(|reply| Request::Close { doc_id, reply }).await
     }
@@ -148,6 +164,19 @@ fn run(pdfium: &'static Pdfium, receiver: mpsc::Receiver<Request>, generations: 
     let mut scheduler = Scheduler::default();
     while let Some(request) = scheduler.next(&receiver) {
         match request {
+            Request::PageText {
+                doc_id,
+                page_index,
+                reply,
+            } => {
+                if !reply.is_closed() {
+                    let result = documents
+                        .get(&doc_id)
+                        .ok_or_else(AppError::missing_document)
+                        .and_then(|doc| text::extract(doc, page_index));
+                    let _ = reply.send(result);
+                }
+            }
             Request::PageLinks {
                 doc_id,
                 page_index,

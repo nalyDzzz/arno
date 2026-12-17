@@ -39,6 +39,18 @@ for width, height, angle in [(612, 792, 0), (400, 600, 90), (360, 240, 180), (32
     # ReportLab swaps the media box axes for quarter turns.
     user_height = width if angle in (90, 270) else height
     pdf.drawString(30, user_height - 40, f"{width} x {height}, rotated {angle} degrees")
+    if angle == 0:
+        line = pdf.beginText(30, 650)
+        line.setFont("Helvetica", 12)
+        line.textOut("Small ")
+        line.setFont("Helvetica", 18)
+        line.textOut("large")
+        pdf.drawText(line)
+        pdf.saveState()
+        pdf.translate(200, 500)
+        pdf.rotate(90)
+        pdf.drawString(0, 0, "Sideways")
+        pdf.restoreState()
     if angle == 90:
         pdf.bookmarkPage("rotated", fit="XYZ", left=30, top=360, zoom=2)
         pdf.linkRect("", "rotated", (30, 356, 150, 372))

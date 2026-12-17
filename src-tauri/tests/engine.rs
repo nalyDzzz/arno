@@ -278,3 +278,98 @@ fn internal_and_uri_links() {
         engine().close(doc.doc_id).await.unwrap();
     });
 }
+
+#[test]
+fn text_lines_and_image_only_page() {
+    block_on(async {
+        let doc = engine().open(fixture("text.pdf"), None).await.unwrap();
+        let runs = engine()
+            .page_text(doc.doc_id.clone(), 0)
+            .await
+            .unwrap()
+            .runs;
+        assert_eq!(runs.len(), 49);
+        assert_eq!(runs[0].text, "Field notes / Station 1");
+        assert_eq!(runs[0].font_size, 20.);
+        assert_eq!(runs[1].font_size, 11.);
+        assert_eq!(
+            runs[1].text,
+            "01. The morning survey recorded 0 birds by the water. Wind from the west at 1 knots. Visibility clear."
+        );
+        assert!(runs[48].text.starts_with("48. The morning"));
+        for run in runs {
+            assert!(run.eol && run.angle == 0.);
+            assert!(run.x >= 48. && run.x + run.width <= 612. && run.width > 100.);
+            assert!(
+                run.y >= 0.
+                    && run.y + run.height <= 792.
+                    && run.height > 6.
+                    && run.height <= run.font_size * 1.2
+            );
+        }
+        assert_eq!(
+            engine()
+                .page_text(doc.doc_id.clone(), 3)
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::PageOutOfRange
+        );
+        engine().close(doc.doc_id).await.unwrap();
+        let scan = engine().open(fixture("scan.pdf"), None).await.unwrap();
+        assert!(
+            engine()
+                .page_text(scan.doc_id.clone(), 0)
+                .await
+                .unwrap()
+                .runs
+                .is_empty()
+        );
+        engine().close(scan.doc_id).await.unwrap();
+    });
+}
+
+#[test]
+fn text_rotates_around_the_span_origin() {
+    block_on(async {
+        let doc = engine().open(fixture("mixed.pdf"), None).await.unwrap();
+        for (index, angle, x, y) in [
+            (1, 90., 369., 30.),
+            (2, 180., 330., 209.),
+            (3, 270., 31., 450.),
+        ] {
+            let runs = engine()
+                .page_text(doc.doc_id.clone(), index)
+                .await
+                .unwrap()
+                .runs;
+            assert_eq!(runs.len(), 1);
+            let run = &runs[0];
+            assert_eq!(run.angle, angle);
+            assert!(run.text.contains(&format!("rotated {angle} degrees")));
+            assert!((run.x - x).abs() < 2. && (run.y - y).abs() < 2., "{run:?}");
+            assert!(run.width > 130. && run.height < 14.);
+        }
+        engine().close(doc.doc_id).await.unwrap();
+    });
+}
+
+#[test]
+fn font_changes_preserve_spaces_without_inserting_line_breaks() {
+    block_on(async {
+        let doc = engine().open(fixture("mixed.pdf"), None).await.unwrap();
+        let runs = engine()
+            .page_text(doc.doc_id.clone(), 0)
+            .await
+            .unwrap()
+            .runs;
+        assert_eq!(runs.len(), 4, "{runs:?}");
+        assert_eq!(runs[1].text, "Small ");
+        assert!(!runs[1].eol && runs[1].font_size == 12.);
+        assert_eq!(runs[2].text, "large");
+        assert!(runs[2].eol && runs[2].font_size == 18.);
+        assert_eq!(runs[3].text, "Sideways");
+        assert_eq!(runs[3].angle, 270.);
+        engine().close(doc.doc_id).await.unwrap();
+    });
+}
