@@ -70,25 +70,34 @@ pub fn handle(
 ) {
     let engine = context.app_handle().state::<Engine>().inner().clone();
     tauri::async_runtime::spawn(async move {
-        let response = match render(&engine, &request).await {
-            Ok(pixels) => success(pixels),
-            Err(error) => failure(error),
-        };
-        responder.respond(response);
+        let result = serve(&engine, &request).await;
+        responder.respond(result.unwrap_or_else(failure));
     });
 }
 
-async fn render(engine: &Engine, request: &Request<Vec<u8>>) -> Result<Pixels, AppError> {
+async fn serve(engine: &Engine, request: &Request<Vec<u8>>) -> Result<Response<Vec<u8>>, AppError> {
     let job = parse(request)?;
     let priority = if job.scale <= 0.35 {
         Priority::Background
     } else {
         Priority::Interactive
     };
-    engine.render(job, priority).await
+    let pixels = engine.render(job, priority).await?;
+    #[cfg(feature = "transport-bench")]
+    if request
+        .headers()
+        .get("Accept")
+        .is_some_and(|v| v == "application/octet-stream")
+    {
+        return Ok(super::benchmark::raw(pixels));
+    }
+    // Encoding neither touches PDFium nor occupies an async runtime worker.
+    tauri::async_runtime::spawn_blocking(move || encode(pixels))
+        .await
+        .map_err(AppError::internal)?
 }
 
-fn response() -> tauri::http::response::Builder {
+pub(super) fn response() -> tauri::http::response::Builder {
     let origin = if tauri::is_dev() {
         "http://localhost:1420"
     } else {
@@ -96,17 +105,31 @@ fn response() -> tauri::http::response::Builder {
     };
     Response::builder()
         .header("Access-Control-Allow-Origin", origin)
-        .header("Access-Control-Expose-Headers", "X-Width, X-Height")
         .header("Cache-Control", "no-store")
 }
 
-fn success(pixels: Pixels) -> Response<Vec<u8>> {
-    response()
-        .header("Content-Type", "application/octet-stream")
-        .header("X-Width", pixels.width)
-        .header("X-Height", pixels.height)
-        .body(pixels.rgba)
-        .unwrap()
+fn png(pixels: &Pixels) -> Result<Vec<u8>, png::EncodingError> {
+    let mut bytes = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut bytes, pixels.width as u32, pixels.height as u32);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_compression(png::Compression::Fastest);
+        let mut writer = encoder.write_header()?;
+        writer.write_image_data(&pixels.rgba)?;
+        writer.finish()?;
+    }
+    Ok(bytes)
+}
+
+fn encode(pixels: Pixels) -> Result<Response<Vec<u8>>, AppError> {
+    #[cfg(feature = "transport-bench")]
+    let start = std::time::Instant::now();
+    let bytes = png(&pixels).map_err(AppError::internal)?;
+    let builder = response().header("Content-Type", "image/png");
+    #[cfg(feature = "transport-bench")]
+    let builder = super::benchmark::timings(builder, pixels.elapsed, start.elapsed(), bytes.len());
+    Ok(builder.body(bytes).unwrap())
 }
 
 fn failure(error: AppError) -> Response<Vec<u8>> {
@@ -126,6 +149,25 @@ fn failure(error: AppError) -> Response<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn encodes_rgba_as_png() {
+        let pixels = Pixels {
+            width: 2,
+            height: 1,
+            rgba: vec![255, 0, 0, 255, 0, 0, 255, 255],
+            #[cfg(feature = "transport-bench")]
+            elapsed: std::time::Duration::ZERO,
+        };
+        let bytes = png(&pixels).unwrap();
+        let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes))
+            .read_info()
+            .unwrap();
+        let mut decoded = [0; 8];
+        let frame = decoder.next_frame(&mut decoded).unwrap();
+        assert_eq!((frame.width, frame.height), (2, 1));
+        assert_eq!(pixels.rgba, decoded);
+    }
 
     fn request(path: &str) -> Request<Vec<u8>> {
         Request::get(format!("recto://localhost{path}"))

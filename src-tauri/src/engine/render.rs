@@ -29,6 +29,8 @@ pub struct Pixels {
     pub width: i32,
     pub height: i32,
     pub rgba: Vec<u8>,
+    #[cfg(feature = "transport-bench")]
+    pub elapsed: std::time::Duration,
 }
 
 fn invalid() -> AppError {
@@ -44,6 +46,8 @@ fn dimension(points: f32, scale: f64) -> Result<i32, AppError> {
 }
 
 pub(super) fn render(doc: &PdfDocument<'_>, job: &RenderRequest) -> Result<Pixels, AppError> {
+    #[cfg(feature = "transport-bench")]
+    let start = std::time::Instant::now();
     let out_of_range = || AppError::new(ErrorCode::PageOutOfRange, "Page does not exist");
     let index = i32::try_from(job.page_index).map_err(|_| out_of_range())?;
     if index >= doc.pages().len() {
@@ -83,5 +87,7 @@ pub(super) fn render(doc: &PdfDocument<'_>, job: &RenderRequest) -> Result<Pixel
         width: tile.width,
         height: tile.height,
         rgba: bitmap.as_rgba_bytes(),
+        #[cfg(feature = "transport-bench")]
+        elapsed: start.elapsed(),
     })
 }

@@ -20,3 +20,6 @@ pub async fn close_document(engine: State<'_, Engine>, doc_id: DocId) -> Result<
 }
 
 pub mod render;
+
+#[cfg(feature = "transport-bench")]
+pub mod benchmark;

@@ -143,3 +143,5 @@ function App() {
 }
 
 createRoot(document.getElementById("root")!).render(<App />);
+
+if (import.meta.env.VITE_RECTO_BENCH) void import("./lib/api/benchmark");

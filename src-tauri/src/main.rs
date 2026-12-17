@@ -16,7 +16,9 @@ fn main() {
         .register_asynchronous_uri_scheme_protocol("recto", commands::render::handle)
         .invoke_handler(tauri::generate_handler![
             commands::open_document,
-            commands::close_document
+            commands::close_document,
+            #[cfg(feature = "transport-bench")]
+            commands::benchmark::record_samples
         ])
         .run(tauri::generate_context!())
         .expect("could not run Recto");

@@ -38,15 +38,8 @@ export function renderUrl({
   return `${convertFileSrc("render", "recto")}/${encodeURIComponent(docId)}/${pageIndex}?${params}`;
 }
 
-export async function decodeRgba(response: Response) {
-  const width = Number(response.headers.get("X-Width"));
-  const height = Number(response.headers.get("X-Height"));
-  const bytes = new Uint8ClampedArray(await response.arrayBuffer());
-  return createImageBitmap(new ImageData(bytes, width, height));
-}
-
 export async function renderPage(request: RenderRequest, signal?: AbortSignal) {
   const response = await fetch(renderUrl(request), { signal });
   if (!response.ok) throw await response.json();
-  return decodeRgba(response);
+  return createImageBitmap(await response.blob());
 }

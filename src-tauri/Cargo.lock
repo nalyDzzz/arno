@@ -2271,6 +2271,7 @@ name = "recto"
 version = "0.1.0"
 dependencies = [
  "pdfium-render",
+ "png",
  "serde",
  "serde_json",
  "serde_urlencoded",
