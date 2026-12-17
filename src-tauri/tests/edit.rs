@@ -891,3 +891,60 @@ fn untyped_same_size_pages_are_checked_individually() {
         e.close_document(id, true).await.unwrap();
     })
 }
+
+#[cfg(windows)]
+#[test]
+fn replacement_preserves_streams_attributes_and_long_unicode_paths() {
+    use std::{
+        os::windows::fs::{MetadataExt, OpenOptionsExt},
+        time::Duration,
+    };
+    block_on(async {
+        let e = engine();
+        let (dir, src) = copy("classic.pdf");
+        let folder = dir.path().join("long-directory-name/".repeat(15));
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder
+            .join("Résumé 日本語.pdf")
+            .to_string_lossy()
+            .into_owned();
+        fs::copy(src, &path).unwrap();
+        let zone = format!("{path}:Zone.Identifier");
+        fs::write(&zone, "[ZoneTransfer]\r\nZoneId=3").unwrap();
+        let hidden = fs::File::options()
+            .write(true)
+            .create_new(true)
+            .attributes(2)
+            .open(folder.join("hidden.pdf"))
+            .unwrap();
+        drop(hidden);
+        let before = fs::metadata(&path).unwrap().creation_time();
+        let id = open(&path).await;
+        e.create_annotation(id.clone(), 0, annotation("Square"))
+            .await
+            .unwrap();
+        let blocker = fs::File::options()
+            .read(true)
+            .share_mode(1)
+            .open(&path)
+            .unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(90));
+            drop(blocker)
+        });
+        save(e, &id, "").await;
+        release.join().unwrap();
+        assert_eq!(fs::metadata(&path).unwrap().creation_time(), before);
+        assert_eq!(
+            fs::read_to_string(zone).unwrap(),
+            "[ZoneTransfer]\r\nZoneId=3"
+        );
+        let target = folder.join("hidden.pdf").to_string_lossy().into_owned();
+        e.save_document_as(id.clone(), target.clone(), SaveOptions::default())
+            .await
+            .unwrap();
+        check(&target, "", false);
+        assert_ne!(fs::metadata(&target).unwrap().file_attributes() & 2, 0);
+        e.close(id).await.unwrap();
+    })
+}

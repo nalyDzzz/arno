@@ -1,10 +1,159 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use super::*;
+use sha2::{Digest, Sha256};
 use std::{
     io::{self, Write},
     path::Path,
 };
 use tempfile::NamedTempFile;
+
+const PREFIX: &str = ".recto-save-";
+const EXT: &str = ".tmp";
+
+fn temporary(target: &Path) -> Result<NamedTempFile> {
+    let dir = target
+        .parent()
+        .filter(|s| !s.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    // Only remove old regular files in our exact random namespace.
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for item in entries.flatten() {
+            let name = item.file_name();
+            let Some(token) = name
+                .to_str()
+                .and_then(|n| n.strip_prefix(PREFIX))
+                .and_then(|n| n.strip_suffix(EXT))
+            else {
+                continue;
+            };
+            if token.len() == 16
+                && token.bytes().all(|c| c.is_ascii_alphanumeric())
+                && item.file_type().is_ok_and(|t| t.is_file())
+                && item.path() != target
+                && item
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|m| m.elapsed().ok())
+                    .is_some_and(|age| age.as_secs() > 86400)
+            {
+                let _ = std::fs::remove_file(item.path());
+            }
+        }
+    }
+    let file = tempfile::Builder::new()
+        .prefix(PREFIX)
+        .rand_bytes(16)
+        .suffix(EXT)
+        .tempfile_in(dir)
+        .map_err(io_error)?;
+    #[cfg(windows)]
+    windows::attributes(
+        file.path(),
+        windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_HIDDEN,
+    )
+    .map_err(io_error)?;
+    Ok(file)
+}
+
+#[cfg(windows)]
+mod windows {
+    use super::*;
+    use std::{
+        os::windows::{ffi::OsStrExt, fs::MetadataExt},
+        ptr::null,
+    };
+    use windows_sys::Win32::Storage::FileSystem::*;
+
+    fn wide(path: &Path) -> io::Result<Vec<u16>> {
+        let mut absolute = std::path::absolute(path)?;
+        // Canonicalize just the parent for verbatim drive and UNC paths,
+        // including Save As targets that do not yet exist.
+        if let (Some(dir), Some(name)) = (absolute.parent(), absolute.file_name()) {
+            absolute = dir.canonicalize()?.join(name);
+        }
+        Ok(absolute.as_os_str().encode_wide().chain([0]).collect())
+    }
+    pub(super) fn attributes(path: &Path, flags: u32) -> io::Result<()> {
+        let path = wide(path)?;
+        // SAFETY: NUL terminated, live UTF-16 buffer.
+        if unsafe { SetFileAttributesW(path.as_ptr(), flags) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+    pub(super) fn replace(temp: &Path, target: &Path) -> io::Result<()> {
+        let old = match target.metadata() {
+            Ok(m) => Some(m.file_attributes()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e),
+        };
+        let attrs = old.unwrap_or_default()
+            & (FILE_ATTRIBUTE_HIDDEN
+                | FILE_ATTRIBUTE_ARCHIVE
+                | FILE_ATTRIBUTE_SYSTEM
+                | FILE_ATTRIBUTE_NOT_CONTENT_INDEXED);
+        attributes(
+            temp,
+            if attrs == 0 {
+                FILE_ATTRIBUTE_NORMAL
+            } else {
+                attrs
+            },
+        )?;
+        let src = wide(temp)?;
+        let dst = wide(target)?;
+        retry(|| {
+            // SAFETY: both paths stay live. Do not suppress stream/ACL merge
+            // errors or overwrite a file created during a Save As race.
+            let ok = unsafe {
+                if old.is_some() {
+                    ReplaceFileW(dst.as_ptr(), src.as_ptr(), null(), 0, null(), null())
+                } else {
+                    MoveFileExW(src.as_ptr(), dst.as_ptr(), MOVEFILE_WRITE_THROUGH)
+                }
+            };
+            if ok == 0 {
+                Err(io::Error::last_os_error())
+            } else {
+                Ok(())
+            }
+        })
+    }
+}
+
+fn retry<T>(mut op: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    for ms in [15, 35, 75, 150] {
+        match op() {
+            Err(e) if matches!(e.raw_os_error(), Some(32 | 33 | 5)) => {
+                std::thread::sleep(std::time::Duration::from_millis(ms))
+            }
+            result => return result,
+        }
+    }
+    op()
+}
+
+fn relock(path: &str, expected: &[u8]) -> Result<File> {
+    let mut file = retry(|| locked(path)).map_err(failed)?;
+    let mut digest = Sha256::new();
+    let mut buffer = [0; 64 * 1024];
+    loop {
+        let count = file.read(&mut buffer).map_err(failed)?;
+        if count == 0 {
+            break;
+        }
+        digest.update(&buffer[..count]);
+    }
+    if file.metadata().map_err(failed)?.len() != expected.len() as u64
+        || digest.finalize() != Sha256::digest(expected)
+    {
+        return Err(failed(
+            "File changed during replacement. Use Save As to a different file.",
+        ));
+    }
+    Ok(file)
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -114,8 +263,7 @@ impl Document {
         }
         self.editor()?;
         let editor = self.editor.as_mut().unwrap();
-        let mut temp =
-            NamedTempFile::new_in(target.parent().unwrap_or(Path::new("."))).map_err(io_error)?;
+        let mut temp = temporary(target)?;
         editor.write_candidate(temp.as_file_mut())?;
         let bytes = std::fs::read(temp.path()).map_err(io_error)?;
         let file_size = bytes.len() as u64;
@@ -134,28 +282,36 @@ impl Document {
         if editor.lock.is_none() && target == Path::new(&self.path) {
             return Err(failed("Source lock lost. Use Save As to another file."));
         }
-        // The verified reader shares delete access, so it survives atomic
-        // replacement or temp cleanup on failure. Release both original handles.
-        self.pdf = pdf;
+        // ReplaceFileW requires exclusive access to the replacement. Keep
+        // the live preview backed by the old source with delete sharing.
+        drop(pdf);
+        if editor.lock.is_some() {
+            let editor = self.editor.as_ref().unwrap();
+            self.pdf = editor.shared_reader(self)?;
+        }
+        let editor = self.editor.as_mut().unwrap();
         drop(editor.lock.take());
-        match temp.persist(target) {
-            Ok(handle) => drop(handle),
-            Err(err) => {
-                editor.lock = locked(&self.path).ok();
-                return Err(failed(format!(
-                    "Could not replace the destination: {}",
-                    err.error
-                )));
-            }
+        let temp = temp.into_temp_path();
+        #[cfg(windows)]
+        let result = windows::replace(&temp, target);
+        #[cfg(not(windows))]
+        let result = std::fs::rename(&temp, target);
+        if let Err(err) = result {
+            editor.lock = relock(&self.path, editor.file.get_prev_documents_bytes()).ok();
+            return Err(failed(format!("Could not replace the destination: {err}")));
         }
-        // The rename committed. Never report a retryable save failure after this point.
-        // If another process wins the reopen race, retain the verified reader.
-        editor.lock = locked(&path).ok();
-        if let Ok(handle) = locked(&path)
-            && let Ok(pdf) = self.pdfium.load_pdf_from_reader(handle, password)
-        {
-            self.pdf = pdf;
-        }
+        // Keep the last good preview and dirty state if the destination was
+        // changed or became inaccessible during the unlocked interval.
+        let lock = relock(&path, file.get_prev_documents_bytes()).map_err(|e| {
+            failed(format!(
+                "Replacement completed but verification failed: {e}. Use Save As."
+            ))
+        })?;
+        self.pdf = self
+            .pdfium
+            .load_pdf_from_reader(lock.try_clone().map_err(failed)?, password)
+            .map_err(failed)?;
+        editor.lock = Some(lock);
         editor.file = file;
         editor.file.new_document.max_id = editor.file.new_document.max_id.max(
             editor

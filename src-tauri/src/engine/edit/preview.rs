@@ -64,6 +64,20 @@ impl Read for Revision {
 }
 
 impl Editor {
+    pub(super) fn shared_reader(&self, doc: &Document) -> Result<PdfDocument<'static>> {
+        let source = File::open(&doc.path)
+            .map_err(|e| AppError::new(ErrorCode::SaveFailed, e.to_string()))?;
+        let reader = Revision {
+            source,
+            prefix: self.file.get_prev_documents_bytes().len() as u64,
+            suffix: self.suffix.clone(),
+            pos: 0,
+        };
+        doc.pdfium
+            .load_pdf_from_reader(reader, doc.password.as_deref())
+            .map_err(|e| AppError::new(ErrorCode::SaveFailed, e.to_string()))
+    }
+
     pub(super) fn preview(
         &mut self,
         pdfium: &'static Pdfium,
