@@ -57,6 +57,39 @@ function refusal(docId: DocId, id: string | undefined) {
   };
 }
 
+/**
+ * Resolves once a mounted page's list includes a new annotation, so selecting
+ * it then doesn't look like a selection that went away. Gives up after
+ * `timeout`; an unmounted page resolves at once.
+ */
+export function whenListed(docId: DocId, page: number, id: string, timeout = 2000): Promise<void> {
+  const source = existingPageEdits(docId)?.annotations;
+  if (!source) return Promise.resolve();
+  const listed = () => {
+    const list = source.get(page);
+    return list === undefined || list.some((annotation) => annotation.id === id);
+  };
+  if (listed()) return Promise.resolve();
+  return new Promise((resolve) => {
+    // Both callbacks run later, after `timer` and `stop` are set.
+    const finish = () => {
+      window.clearTimeout(timer);
+      stop();
+      resolve();
+    };
+    const timer = window.setTimeout(finish, timeout);
+    const stop = source.subscribe(() => {
+      if (listed()) finish();
+    });
+  });
+}
+
+/** Selects an annotation once its page lists it. */
+export async function selectWhenListed(tabId: string, ref: AnnotationRef & { docId: DocId }, properties?: boolean) {
+  await whenListed(ref.docId, ref.page, ref.id);
+  useAnnotate.getState().select(tabId, { page: ref.page, id: ref.id }, properties);
+}
+
 /** Adds an annotation; selects it in `tabId` when asked. */
 export async function addAnnotation(
   docId: DocId,
@@ -66,7 +99,7 @@ export async function addAnnotation(
 ) {
   const result = await runEdit(docId, () => createAnnotation(docId, page, annotation), { action: "annotate" });
   if (result?.annotationId && select) {
-    useAnnotate.getState().select(select.tabId, { page, id: result.annotationId }, select.properties);
+    await selectWhenListed(select.tabId, { docId, page, id: result.annotationId }, select.properties);
   }
   return result;
 }
