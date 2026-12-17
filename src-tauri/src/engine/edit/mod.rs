@@ -32,6 +32,21 @@ fn invalid(message: impl Into<String>) -> AppError {
 fn unsupported(message: impl Into<String>) -> AppError {
     AppError::new(ErrorCode::Unsupported, message)
 }
+fn repair() -> AppError {
+    AppError::new(
+        ErrorCode::NeedsRepair,
+        "This PDF requires cross-reference repair before editing",
+    )
+}
+fn require(allowed: bool) -> Result<()> {
+    if !allowed {
+        return Err(AppError::new(
+            ErrorCode::Restricted,
+            "The PDF owner does not allow this change",
+        ));
+    }
+    Ok(())
+}
 fn object_id(id: ObjectId) -> String {
     format!("{}.{}", id.0, id.1)
 }
@@ -101,6 +116,7 @@ pub(super) struct Editor {
     file: IncrementalDocument,
     pages: Vec<ObjectId>,
     lock: Option<File>,
+    suffix: std::sync::Arc<[u8]>,
     undo: Vec<Change>,
     redo: Vec<Change>,
     revisions: BTreeMap<u32, u64>,
@@ -117,10 +133,61 @@ impl Editor {
     ) -> Result<(IncrementalDocument, Vec<ObjectId>)> {
         let pdf = lopdf::Document::load_mem_with_options(
             &bytes,
-            lopdf::LoadOptions::with_password(password.unwrap_or_default()),
+            lopdf::LoadOptions {
+                // Page images stay on disk. They are referenced by ID and never
+                // changed, flattened or decoded by the object editor.
+                filter: Some(|id, obj| {
+                    if obj.as_stream().is_ok_and(|s| {
+                        s.dict.get(b"Subtype").and_then(Object::as_name).ok()
+                            == Some(b"Image".as_slice())
+                    }) {
+                        None
+                    } else {
+                        Some((id, obj.clone()))
+                    }
+                }),
+                ..lopdf::LoadOptions::with_password(password.unwrap_or_default())
+            },
         )
         .map_err(|e| unsupported(format!("Cannot edit this PDF: {e}")))?;
-        let pages: Vec<_> = pdf.page_iter().take(count + 1).collect();
+        if !bytes.starts_with(b"%PDF-") || pdf.xref_recovery.is_some() || pdf.xref_start == 0 {
+            return Err(repair());
+        }
+        // Follow Kids in order. Some producers omit Type on leaf pages.
+        // Reject duplicate objects, cycles and ambiguous/direct nodes.
+        let mut stack = vec![
+            pdf.catalog()
+                .and_then(|c| c.get(b"Pages"))
+                .and_then(Object::as_reference)
+                .map_err(|_| invalid("Missing page tree"))?,
+        ];
+        let mut seen = BTreeSet::new();
+        let mut pages = Vec::new();
+        while let Some(key) = stack.pop() {
+            if !seen.insert(key) || pages.len() > count {
+                return Err(unsupported("Ambiguous page tree"));
+            }
+            let node = pdf
+                .get_dictionary(key)
+                .map_err(|_| invalid("Missing page dictionary"))?;
+            if node.has(b"Kids") {
+                let kids = node
+                    .get_deref(b"Kids", &pdf)
+                    .and_then(Object::as_array)
+                    .map_err(|_| invalid("Invalid page tree"))?;
+                for child in kids.iter().rev() {
+                    stack.push(
+                        child
+                            .as_reference()
+                            .map_err(|_| unsupported("Direct page object"))?,
+                    );
+                }
+            } else if !node.has(b"Type") || node.has_type(b"Page") {
+                pages.push(key);
+            } else {
+                return Err(invalid("Invalid page leaf"));
+            }
+        }
         if pages.len() != count || pdf.is_encrypted() || pdf.max_id > i32::MAX as u32 {
             return Err(unsupported("Cannot safely identify PDF objects"));
         }
@@ -136,17 +203,51 @@ impl Editor {
             doc.password.as_deref(),
             doc.pdf.pages().len() as usize,
         )?;
-        Ok(Self {
+        let mut editor = Self {
             file,
             pages,
             lock: Some(lock),
+            suffix: Default::default(),
             undo: vec![],
             redo: vec![],
             revisions: BTreeMap::new(),
             state: 0,
             saved: 0,
             next: 0,
-        })
+        };
+        editor.verify_pages(doc)?;
+        Ok(editor)
+    }
+
+    fn verify_pages(&mut self, doc: &Document) -> Result<()> {
+        // PDFium exposes no public page object number. In a throwaway
+        // revision give each leaf a unique size, even for identical pages.
+        // Reading those sizes by index proves both engines address the same
+        // indirect objects. Never publish the probe or put it in history.
+        let size = |i: usize| (100 + (i % 10000) as i64, 100 + (i / 10000) as i64);
+        for (i, &key) in self.pages.iter().enumerate() {
+            let (w, h) = size(i);
+            let mut page = self.dict(key)?.clone();
+            for name in ["MediaBox", "CropBox"] {
+                page.set(name, vec![0.into(), 0.into(), w.into(), h.into()]);
+            }
+            page.set("Rotate", 0);
+            self.file.new_document.set_object(key, page);
+        }
+        let (probe, _) = self.preview(doc.pdfium, doc.password.as_deref())?;
+        self.file.new_document.objects.clear();
+        if probe.pages().len() as usize != self.pages.len()
+            || (0..self.pages.len()).any(|i| {
+                let (w, h) = size(i);
+                !probe
+                    .pages()
+                    .page_size(i as i32)
+                    .is_ok_and(|r| r.width().value == w as f32 && r.height().value == h as f32)
+            })
+        {
+            return Err(unsupported("PDF readers disagree on page identity"));
+        }
+        Ok(())
     }
 
     fn change(&self, label: impl Into<String>) -> Change {
@@ -216,6 +317,9 @@ impl Editor {
 
 impl Document {
     fn editor(&mut self) -> Result<&Editor> {
+        if self.needs_repair {
+            return Err(repair());
+        }
         if self.editor.is_none() {
             self.editor = Some(Editor::new(self)?);
         }
@@ -254,7 +358,7 @@ impl Document {
         // Publish the whole action or restore the previous objects and history.
         let preview = editor
             .preview(self.pdfium, self.password.as_deref())
-            .and_then(|pdf| {
+            .and_then(|(pdf, bytes)| {
                 if pdf.pages().len() as usize != editor.pages.len()
                     || change
                         .pages
@@ -263,10 +367,11 @@ impl Document {
                 {
                     return Err(invalid("Could not reopen edited pages"));
                 }
-                Ok(pdf)
+                Ok((pdf, bytes))
             });
         match preview {
-            Ok(pdf) => {
+            Ok((pdf, bytes)) => {
+                editor.suffix = bytes;
                 self.pdf = pdf;
             }
             Err(error) => {

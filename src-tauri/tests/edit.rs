@@ -300,7 +300,7 @@ fn read_only_error_save_as_and_signature_flatten() {
             .save_document_as(id.clone(), target.clone(), SaveOptions::default())
             .await
             .unwrap();
-        assert!(!saved.edit.can_undo && !saved.edit.dirty);
+        assert!(saved.edit.can_undo && !saved.edit.dirty);
         assert_eq!(saved.path, target);
         check(&target, "", false);
         e.close(id).await.unwrap();
@@ -774,4 +774,120 @@ fn updating_an_imported_stamp_keeps_its_image() {
         assert!(after[p] < after[p + 2]);
         e.close_document(id, true).await.unwrap();
     });
+}
+
+#[test]
+fn clean_revisions_cross_reader_matrix_and_signed_save_as() {
+    block_on(async {
+        let e = engine();
+        for name in [
+            "classic.pdf",
+            "objstm.pdf",
+            "linearized.pdf",
+            "hybrid.pdf",
+            "prior_update.pdf",
+            "signed.pdf",
+        ] {
+            let (dir, path) = copy(name);
+            let original = fs::read(&path).unwrap();
+            let id = open(&path).await;
+            let time = fs::metadata(&path).unwrap().modified().unwrap();
+            let result = e.save_document(id.clone()).await.unwrap();
+            assert_eq!(result.file_size, original.len() as u64);
+            assert_eq!(time, fs::metadata(&path).unwrap().modified().unwrap());
+            e.create_annotation(id.clone(), 0, annotation("Square"))
+                .await
+                .unwrap();
+            let target = dir.path().join("copy.pdf").to_string_lossy().into_owned();
+            assert_eq!(
+                e.save_document_as(
+                    id.clone(),
+                    target.clone(),
+                    SaveOptions { incremental: false }
+                )
+                .await
+                .unwrap_err()
+                .code,
+                ErrorCode::Unsupported
+            );
+            assert!(!Path::new(&target).exists());
+            e.save_document_as(id.clone(), target.clone(), SaveOptions::default())
+                .await
+                .unwrap();
+            check(&target, "", name == "signed.pdf");
+            assert!(fs::read(&target).unwrap().starts_with(&original));
+            assert_eq!(fs::read(&path).unwrap(), original);
+            e.create_annotation(id.clone(), 0, annotation("Circle"))
+                .await
+                .unwrap();
+            save(e, &id, "").await;
+            e.close(id).await.unwrap();
+        }
+    })
+}
+
+#[test]
+fn unsafe_sources_and_owner_restrictions_fail_before_mutation() {
+    block_on(async {
+        let e = engine();
+        for name in ["prefixed.pdf", "broken_xref.pdf", "aes256_owner_only.pdf"] {
+            let (_dir, path) = copy(name);
+            let original = fs::read(&path).unwrap();
+            let doc = e.open(path.clone(), None).await.unwrap();
+            let expected = if name.starts_with("aes") {
+                assert!(
+                    !doc.permissions.annotate
+                        && !doc.permissions.fill_forms
+                        && !doc.permissions.modify
+                );
+                ErrorCode::Restricted
+            } else {
+                assert!(doc.needs_repair);
+                ErrorCode::NeedsRepair
+            };
+            let id = doc.doc_id;
+            assert_eq!(
+                e.create_annotation(id.clone(), 0, annotation("Square"))
+                    .await
+                    .unwrap_err()
+                    .code,
+                expected
+            );
+            assert_eq!(e.reset_form(id.clone()).await.unwrap_err().code, expected);
+            assert!(!e.get_edit_state(id.clone()).await.unwrap().dirty);
+            e.close(id).await.unwrap();
+            assert_eq!(original, fs::read(&path).unwrap());
+            if expected == ErrorCode::Restricted {
+                let owner = e.open(path, Some("owner".into())).await.unwrap();
+                assert!(owner.permissions.annotate);
+                e.create_annotation(owner.doc_id.clone(), 0, annotation("Square"))
+                    .await
+                    .unwrap();
+                e.close_document(owner.doc_id, true).await.unwrap();
+            }
+        }
+    })
+}
+
+#[test]
+fn untyped_same_size_pages_are_checked_individually() {
+    block_on(async {
+        let e = engine();
+        let (_dir, path) = copy("classic.pdf");
+        let mut pdf = lopdf::Document::load(&path).unwrap();
+        let pages = pdf.get_pages();
+        pdf.get_object_mut(pages[&2])
+            .unwrap()
+            .as_dict_mut()
+            .unwrap()
+            .remove(b"Type");
+        pdf.save(&path).unwrap();
+        let id = open(&path).await;
+        e.create_annotation(id.clone(), 1, annotation("Square"))
+            .await
+            .unwrap();
+        assert!(annotations(&id, 0).await.is_empty());
+        assert_eq!(annotations(&id, 1).await.len(), 1);
+        e.close_document(id, true).await.unwrap();
+    })
 }

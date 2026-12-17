@@ -386,6 +386,7 @@ impl Widget {
 
 impl Document {
     fn fill(&mut self, target: Option<(u32, String, String)>) -> Result<EditResult> {
+        require(self.permissions.fill_forms)?;
         if let Some((page, _, _)) = &target {
             self.page(*page)?;
         }
@@ -512,6 +513,7 @@ fn detach(
 }
 impl Document {
     fn flatten_form(&mut self, page: Option<u32>) -> Result<EditResult> {
+        require(self.permissions.modify && self.permissions.fill_forms)?;
         if let Some(index) = page {
             self.page(index)?;
         }

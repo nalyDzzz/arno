@@ -6,10 +6,17 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[serde(default)]
 pub struct SaveOptions {
     pub incremental: bool,
+}
+
+impl Default for SaveOptions {
+    fn default() -> Self {
+        Self { incremental: true }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -51,38 +58,49 @@ impl Editor {
         }
         self.file.save_to(out).map_err(failed)
     }
-    pub(super) fn bytes(&mut self, incremental: bool) -> Result<Vec<u8>> {
-        let mut out = Vec::new();
-        if incremental {
-            self.write_incremental(&mut out)?;
-            if !out.starts_with(self.file.get_prev_documents_bytes()) {
-                return Err(failed("Invalid incremental PDF"));
+    fn write_candidate(&self, out: &mut File) -> Result<()> {
+        use std::io::Seek;
+        let base = self.file.get_prev_documents_bytes();
+        if let Some(mut lock) = self.lock.as_ref() {
+            lock.rewind().map_err(io_error)?;
+            if io::copy(&mut lock, out).map_err(io_error)? != base.len() as u64 {
+                return Err(failed("Source length changed"));
             }
         } else {
-            let base = self.file.get_prev_documents();
-            if base.was_encrypted() {
-                return Err(unsupported("Use incremental save to retain encryption"));
-            }
-            let mut pdf = base.clone();
-            pdf.objects.extend(self.file.new_document.objects.clone());
-            pdf.max_id = self.file.new_document.max_id;
-            pdf.trailer.remove(b"Prev");
-            pdf.trailer.remove(b"XRefStm");
-            pdf.prune_objects();
-            pdf.save_to(&mut out).map_err(failed)?;
+            out.write_all(base).map_err(io_error)?;
         }
-        Ok(out)
+        if self.state != self.saved {
+            out.write_all(&self.suffix).map_err(io_error)?;
+        }
+        out.sync_all().map_err(io_error)
     }
 }
 
 impl Document {
     fn save(&mut self, path: String, incremental: bool) -> Result<SaveResult> {
+        if !incremental {
+            return Err(unsupported(
+                "Full rewrite is disabled to protect signatures and encryption. Use incremental Save As.",
+            ));
+        }
         let target = Path::new(&path);
         let file_name = target
             .file_name()
             .ok_or_else(|| failed("Missing target filename"))?
             .to_string_lossy()
             .into_owned();
+        if !self.dirty() && path == self.path {
+            return Ok(SaveResult {
+                edit: self
+                    .editor
+                    .as_ref()
+                    .map(|e| e.status([]))
+                    .unwrap_or_default(),
+                file_size: target.metadata().map_err(io_error)?.len(),
+                path,
+                file_name,
+            });
+        }
         match target.metadata() {
             Ok(m) if !m.is_file() => return Err(failed("Target is not a file")),
             Ok(m) if m.permissions().readonly() => {
@@ -96,12 +114,11 @@ impl Document {
         }
         self.editor()?;
         let editor = self.editor.as_mut().unwrap();
-        let bytes = editor.bytes(incremental)?;
-        let file_size = bytes.len() as u64;
         let mut temp =
             NamedTempFile::new_in(target.parent().unwrap_or(Path::new("."))).map_err(io_error)?;
-        temp.write_all(&bytes).map_err(io_error)?;
-        temp.as_file().sync_all().map_err(io_error)?;
+        editor.write_candidate(temp.as_file_mut())?;
+        let bytes = std::fs::read(temp.path()).map_err(io_error)?;
+        let file_size = bytes.len() as u64;
         let password = self.password.as_deref();
         let (file, pages) = Editor::parse(bytes, password, editor.pages.len()).map_err(failed)?;
         if pages != editor.pages {
@@ -111,7 +128,7 @@ impl Document {
             .pdfium
             .load_pdf_from_reader(File::open(temp.path()).map_err(io_error)?, password)
             .map_err(failed)?;
-        if pdf.pages().len() as usize != pages.len() {
+        if !super::super::document::valid_xref(&pdf) || pdf.pages().len() as usize != pages.len() {
             return Err(failed("Failed to verify saved pages"));
         }
         if editor.lock.is_none() && target == Path::new(&self.path) {
@@ -150,11 +167,7 @@ impl Document {
                 .unwrap_or_default(),
         );
         editor.saved = editor.state;
-        if !incremental {
-            // The optimized copy drops objects referenced only by past states.
-            editor.undo.clear();
-            editor.redo.clear();
-        }
+        editor.suffix = Default::default();
         self.path = path.clone();
         Ok(SaveResult {
             edit: editor.status([]),

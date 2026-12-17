@@ -8,6 +8,8 @@ use std::{cell::OnceCell, fs::File, path::Path};
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocumentInfo {
+    pub needs_repair: bool,
+    pub permissions: Permissions,
     pub dirty: bool,
     pub doc_id: DocId,
     pub path: String,
@@ -89,7 +91,46 @@ fn open_error(error: PdfiumError, supplied: bool) -> AppError {
     }
 }
 
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Permissions {
+    pub annotate: bool,
+    pub fill_forms: bool,
+    pub modify: bool,
+}
+
+pub(super) fn valid_xref(pdf: &PdfDocument<'_>) -> bool {
+    let api = pdf.bindings();
+    // SAFETY: the document is live on the engine thread.
+    unsafe { api.FPDF_DocumentHasValidCrossReferenceTable(api.get_handle_from_document(pdf)) != 0 }
+}
+
+fn needs_repair(file: &File, password: Option<&str>) -> bool {
+    #[cfg(windows)]
+    // SAFETY: locked() denies writes and deletion until this read-only map is dropped.
+    let Ok(bytes) = (unsafe { memmap2::Mmap::map(file) }) else {
+        return true;
+    };
+    #[cfg(not(windows))]
+    let bytes = {
+        use std::io::{Read, Seek};
+        let mut reader = file;
+        let mut bytes = Vec::new();
+        if reader.read_to_end(&mut bytes).is_err() || reader.rewind().is_err() {
+            return true;
+        }
+        bytes
+    };
+    // lopdf counts offsets from %PDF-, but its incremental writer counts
+    // from byte zero. Never mix both conventions in the same revision chain.
+    !bytes.starts_with(b"%PDF-")
+        || lopdf::Document::load_metadata_mem_with_password(&bytes, password.unwrap_or_default())
+            .is_ok_and(|meta| meta.xref_recovery.is_some())
+}
+
 pub(super) struct Document {
+    pub needs_repair: bool,
+    pub permissions: Permissions,
     pub pdfium: &'static Pdfium,
     pub path: String,
     pub password: Option<String>,
@@ -186,7 +227,7 @@ pub(super) fn open(
         ));
     }
     let doc = pdfium
-        .load_pdf_from_reader(file, password)
+        .load_pdf_from_reader(file.try_clone()?, password)
         .map_err(|e| open_error(e, password.is_some()))?;
     let mut pages = Vec::new();
     for index in 0..doc.pages().len() {
@@ -213,7 +254,18 @@ pub(super) fn open(
             .get(kind)
             .map(|value| value.value().to_owned())
     };
+    let api = doc.bindings();
+    let handle = api.get_handle_from_document(&doc);
+    // SAFETY: querying effective permissions with the current (possibly owner) password.
+    let bits = unsafe { api.FPDF_GetDocPermissions(handle) };
+    let annotate = bits & 32 != 0;
     let info = DocumentInfo {
+        needs_repair: !valid_xref(&doc) || needs_repair(&file, password),
+        permissions: Permissions {
+            annotate,
+            fill_forms: annotate || bits & 256 != 0,
+            modify: bits & 8 != 0,
+        },
         dirty: false,
         doc_id,
         file_name: Path::new(&path)
@@ -255,6 +307,8 @@ pub(super) fn open(
     Ok((
         Document {
             pdfium,
+            needs_repair: info.needs_repair,
+            permissions: info.permissions,
             path: info.path.clone(),
             password: password.map(str::to_owned),
             editor: None,

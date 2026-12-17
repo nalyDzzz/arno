@@ -27,6 +27,7 @@ tauri-plugin-dialog = "2.9"
 tauri-plugin-single-instance = "2"
 
 [target.'cfg(windows)'.dependencies]
+memmap2 = "0.9"
 windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
 
 [profile.release]

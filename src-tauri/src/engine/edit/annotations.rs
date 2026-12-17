@@ -407,6 +407,10 @@ enum Action {
 
 impl Document {
     fn annotation_action(&mut self, page: u32, action: Action) -> Result<EditResult> {
+        require(
+            self.permissions.annotate
+                && (!matches!(action, Action::Flatten(_)) || self.permissions.modify),
+        )?;
         let display = self.geometry(page)?;
         let editor = self.editor()?;
         let page_id = editor.pages[page as usize];

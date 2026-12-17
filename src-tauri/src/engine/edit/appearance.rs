@@ -248,7 +248,15 @@ pub(super) fn make(
                 dict.get(b"RectoImage")
                     .and_then(Object::as_reference)
                     .ok()
-                    .filter(|id| editor.object(*id).is_some())
+                    .filter(|id| {
+                        editor.object(*id).is_some()
+                            || editor
+                                .file
+                                .get_prev_documents()
+                                .reference_table
+                                .get(id.0)
+                                .is_some()
+                    })
                     .ok_or_else(|| invalid("A signature stamp needs a PNG image"))?
             };
             resources.set("XObject", dictionary! {"Sig"=>key});

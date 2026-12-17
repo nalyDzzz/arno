@@ -25,7 +25,7 @@ impl Write for Suffix {
 struct Revision {
     source: File,
     prefix: u64,
-    suffix: Vec<u8>,
+    suffix: std::sync::Arc<[u8]>,
     pos: u64,
 }
 
@@ -68,15 +68,7 @@ impl Editor {
         &mut self,
         pdfium: &'static Pdfium,
         password: Option<&str>,
-    ) -> Result<PdfDocument<'static>> {
-        let Some(lock) = self.lock.as_ref() else {
-            // A prior rename race lost the file lock. The editor still owns
-            // the original bytes and can export to another destination.
-            return pdfium
-                .load_pdf_from_byte_vec(self.bytes(true)?, password)
-                .map_err(AppError::internal);
-        };
-        let source = lock.try_clone()?;
+    ) -> Result<(PdfDocument<'static>, std::sync::Arc<[u8]>)> {
         let prefix = self.file.get_prev_documents_bytes().len();
         let mut suffix = Suffix {
             skip: prefix,
@@ -86,15 +78,26 @@ impl Editor {
         if suffix.skip != 0 || prefix + suffix.bytes.len() > u32::MAX as usize {
             return Err(unsupported("Invalid or oversized incremental revision"));
         }
+        let bytes: std::sync::Arc<[u8]> = suffix.bytes.into();
+        let bad = |e| invalid(format!("Cannot preview the proposed edit: {e}"));
+        let Some(lock) = self.lock.as_ref() else {
+            let mut full = self.file.get_prev_documents_bytes().to_vec();
+            full.extend_from_slice(&bytes);
+            return Ok((
+                pdfium.load_pdf_from_byte_vec(full, password).map_err(bad)?,
+                bytes,
+            ));
+        };
         let reader = Revision {
-            source,
+            source: lock.try_clone()?,
             prefix: prefix as u64,
-            suffix: suffix.bytes,
+            suffix: bytes.clone(),
             pos: 0,
         };
         pdfium
             .load_pdf_from_reader(reader, password)
-            .map_err(AppError::internal)
+            .map(|pdf| (pdf, bytes))
+            .map_err(bad)
     }
 }
 
@@ -114,7 +117,7 @@ mod tests {
         let mut reader = Revision {
             source,
             prefix: 4,
-            suffix: sink.bytes,
+            suffix: sink.bytes.into(),
             pos: 0,
         };
         reader.seek(SeekFrom::Start(1)).unwrap();

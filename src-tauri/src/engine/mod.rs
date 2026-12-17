@@ -12,7 +12,7 @@ mod scheduler;
 mod search;
 mod text;
 
-pub use document::{DocumentInfo, Metadata, PageInfo};
+pub use document::{DocumentInfo, Metadata, PageInfo, Permissions};
 pub use geometry::{Point, Quad, Rect};
 pub use navigation::{Destination, OutlineItem, PageLink};
 pub use render::{Pixels, RenderRequest, Tile, View};

@@ -10,6 +10,8 @@ pub enum ErrorCode {
     FileNotFound,
     InvalidPdf,
     Unsupported,
+    NeedsRepair,
+    Restricted,
     ReadOnlyFile,
     UnsupportedAnnotation,
     UnsupportedXfa,

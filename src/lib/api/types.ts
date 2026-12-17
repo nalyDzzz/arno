@@ -6,6 +6,8 @@ export const errorCodes = [
   "fileNotFound",
   "invalidPdf",
   "unsupported",
+  "needsRepair",
+  "restricted",
   "unsupportedAnnotation",
   "unsupportedXfa",
   "readOnlyFile",
@@ -51,6 +53,8 @@ export interface DocumentInfo {
     modDate?: string;
   };
   isEncrypted: boolean;
+  needsRepair: boolean;
+  permissions: { annotate: boolean; fillForms: boolean; modify: boolean };
   hasForm: boolean;
   hasOutline: boolean;
 }
