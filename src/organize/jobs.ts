@@ -107,12 +107,19 @@ export interface JobOutcome {
 
 class Cancelled extends Error {}
 
+/** A failure the flow has already put into words for the reader. */
+class JobFailure extends Error {}
+
 /** Thrown inside a job to stop it quietly (the user said no to a question). */
 export function stopJob(): never {
   throw new Cancelled();
 }
 
 function failureText(kind: JobKind, error: AppError) {
+  // These jobs read other files too, so a missing file may be one of them.
+  if (error.code === "fileNotFound" && (kind === "merge" || kind === "imagesToPdf" || kind === "insertImages")) {
+    return "Recto couldn't find one of the files. Check that they are still there and try again.";
+  }
   const action = kind === "insertFile" || kind === "insertImages" ? "import" : "output";
   return editErrorText(error, action);
 }
@@ -157,7 +164,8 @@ export async function runJob(
       else dismissToast(key);
     } else {
       dispatch({ type: "failed", id, error: appError.message });
-      updateToast({ key, kind: "error", text: failureText(kind, appError) });
+      const text = error instanceof JobFailure ? error.message : failureText(kind, appError);
+      updateToast({ key, kind: "error", text });
     }
     return null;
   } finally {
@@ -334,6 +342,10 @@ async function insertFileStep(
         allow = true;
         continue;
       }
+      // The file being added is checked first, so a missing file is it.
+      if (appError.code === "fileNotFound") {
+        throw new JobFailure(`Recto couldn't find ${fileName(source.path)}. Check that it is still there and try again.`);
+      }
       throw appError;
     }
   }
@@ -417,8 +429,12 @@ export async function mergeFiles(tabId: string, files: string[], output: string)
       });
       applyEditOutcome(current.doc.docId, edit, { step: "edit", hint: { kind: "other" }, reliable: false });
     }
-    if (files.length > 0 && !(await saveTab(merged.id))) {
-      return { paths: [path], text: `Files merged into ${fileName(path)}, but not saved yet. Save it with Ctrl+S.` };
+    if (files.length > 0) {
+      if (!(await saveTab(merged.id))) {
+        return { paths: [path], text: `Files merged into ${fileName(path)}, but not saved yet. Save it with Ctrl+S.` };
+      }
+      // The merge's own toast says it; one is enough.
+      dismissToast(`save-${merged.id}`);
     }
     return { paths: [path], action: folderAction(path) };
   });
