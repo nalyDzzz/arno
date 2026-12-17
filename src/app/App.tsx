@@ -7,6 +7,7 @@ import { TitleBar } from "../chrome/TitleBar";
 import { Toolbar } from "../chrome/Toolbar";
 import { AppDialogs } from "../dialogs/AppDialogs";
 import { ClosePromptDialog } from "../document/ClosePrompt";
+import { DocumentNotices } from "../document/DocumentNotices";
 import { OpenError } from "../dialogs/OpenError";
 import { PasswordDialog } from "../dialogs/PasswordDialog";
 import { Sidebar } from "../sidebar/Sidebar";
@@ -45,6 +46,7 @@ function DocumentTab({ tab }: { tab: DocTab }) {
   return (
     <div className={styles.tabBody}>
       {!fullscreen && <Toolbar tabId={tab.id} doc={doc} view={view} />}
+      {!fullscreen && <DocumentNotices tab={tab} doc={doc} />}
       <div className={styles.workspace}>
         {sidebar && <Sidebar tabId={tab.id} doc={doc} view={view} />}
         <main className={styles.stage} aria-label="Document">

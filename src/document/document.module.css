@@ -17,3 +17,57 @@
 .promptNote {
   color: var(--color-text-secondary);
 }
+
+/* ---------------------------------------------------------------- Notices */
+/* Under the toolbar, above the canvas: part of the chrome, so opening a
+   document with a notice never covers the page. */
+.notices {
+  display: flex;
+  flex-direction: column;
+  background: var(--color-chrome);
+}
+
+.notice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 36px;
+  padding: 2px var(--space-2) 2px var(--space-3);
+  border-bottom: 1px solid var(--color-border-subtle);
+  color: var(--color-text);
+}
+
+.noticeIcon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--color-icon-secondary);
+}
+
+.warning .noticeIcon {
+  color: var(--color-warning);
+}
+
+.noticeText {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-1) 0;
+}
+
+.noticeActions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.noticeClose {
+  flex: none;
+}
+
+@media (forced-colors: active) {
+  .notice {
+    border-bottom-color: CanvasText;
+  }
+}
