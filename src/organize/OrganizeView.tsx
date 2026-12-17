@@ -427,7 +427,10 @@ export function OrganizeView({ tabId, doc, view }: { tabId: string; doc: Documen
     const target = keyTarget(event.key, index, ids.length, layout.columns, rowsPerScreen(layout, viewport), event.ctrlKey);
     if (target !== null) {
       handled();
-      const mode = event.shiftKey ? "extend" : event.ctrlKey ? "focus" : "select";
+      // Ctrl with an arrow moves only the focus; Ctrl+Home and Ctrl+End mean
+      // the whole grid and select like Home and End.
+      const focusOnly = event.ctrlKey && event.key !== "Home" && event.key !== "End";
+      const mode = event.shiftKey ? "extend" : focusOnly ? "focus" : "select";
       focusPage(current < 0 ? moveTo(selection, ids, 0, mode) : moveTo(selection, ids, target, mode));
       return;
     }
@@ -633,8 +636,9 @@ export function OrganizeView({ tabId, doc, view }: { tabId: string; doc: Documen
   // Rows on screen, plus the focused page's row so focus is never lost.
   const rows: number[] = [];
   if (layout.count && range[1] >= range[0]) {
-    const firstRow = Math.floor(range[0] / layout.columns);
-    const lastRow = Math.floor(range[1] / layout.columns);
+    // The range lags a page list or width change by one render: clamp it.
+    const lastRow = Math.min(layout.rows - 1, Math.floor(range[1] / layout.columns));
+    const firstRow = Math.min(lastRow, Math.floor(range[0] / layout.columns));
     const focusRow = focusIndex >= 0 ? Math.floor(focusIndex / layout.columns) : -1;
     if (focusRow >= 0 && focusRow < firstRow) rows.push(focusRow);
     for (let row = firstRow; row <= lastRow; row++) rows.push(row);
