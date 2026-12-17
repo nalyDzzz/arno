@@ -161,9 +161,21 @@ async fn background<T: Send + 'static>(
         .map_err(AppError::internal)?
 }
 
+const MAX_SOURCE: u64 = 384 * 1024 * 1024;
+
+pub(super) fn budget(bytes: u64) -> Result<()> {
+    if bytes > MAX_SOURCE {
+        return Err(AppError::new(
+            ErrorCode::TooLarge,
+            "Organize supports up to 384 MiB of PDF input including unsaved changes and the merge destination. Use a smaller source or destination.",
+        ));
+    }
+    Ok(())
+}
+
 struct Source {
     file: File,
-    suffix: Arc<[u8]>,
+    suffix: preview::Tail,
     password: Option<String>,
     count: usize,
     bookmarks: Vec<usize>,
@@ -203,15 +215,33 @@ impl Source {
 
     async fn load(mut self, engine: &Engine, progress: &Progress) -> Result<Editor> {
         let (mut editor, password) = background(move || {
-            let mut bytes = read_source(&mut self.file)?;
-            bytes
-                .try_reserve(self.suffix.len())
-                .map_err(|_| unsupported("Not enough memory"))?;
-            bytes.extend_from_slice(&self.suffix);
-            let (file, pages) =
-                Editor::parse_objects(bytes, self.password.as_deref(), self.count, true)?;
-            let lock = self.suffix.is_empty().then_some(self.file);
-            Ok((Editor::from_source(file, pages, lock), self.password))
+            use std::io::Seek;
+            budget(
+                self.file
+                    .metadata()?
+                    .len()
+                    .saturating_add(self.suffix.len as u64),
+            )?;
+            // Page probes need a seekable prefix. Materialize dirty inputs
+            // on disk instead of building a second full Vec for PDFium.
+            if self.suffix.len != 0 {
+                let mut snapshot = tempfile::tempfile()?;
+                std::io::copy(&mut self.file, &mut snapshot)?;
+                self.suffix.copy_to(&mut snapshot)?;
+                snapshot.rewind()?;
+                self.file = snapshot;
+            }
+            let bytes = read_source(&mut self.file)?;
+            let mut ranges = ImageRanges::new();
+            let (file, pages) = Editor::parse_objects(
+                bytes,
+                self.password.as_deref(),
+                self.count,
+                Some(&mut ranges),
+            )?;
+            let mut editor = Editor::from_source(file, pages, Some(self.file));
+            editor.deferred_images = ranges;
+            Ok((editor, self.password))
         })
         .await?;
         progress.check()?;
@@ -325,18 +355,26 @@ impl Engine {
                 target,
                 allow_invalidating_signatures: allow,
             } => {
-                let (version, destination) = self
+                let source_size = std::fs::metadata(&path)?.len();
+                budget(source_size)?;
+                let (version, destination, current_size) = self
                     .document(doc_id.clone(), move |doc| {
+                        let current_size = std::fs::metadata(&doc.path)?
+                            .len()
+                            .saturating_add(doc.editor.as_ref().map_or(0, |e| e.suffix.len as u64));
+                        budget(current_size.saturating_add(source_size))?;
                         doc.allow_organize(allow, false)?;
                         let e = doc.editor()?;
                         if target > e.pages.len() {
                             return Err(invalid("Invalid insert index"));
                         }
-                        Ok((e.version(), e.target()?))
+                        Ok((e.version(), e.target()?, current_size))
                     })
                     .await?;
                 let source = self
                     .pdfium_op(move |pdfium| {
+                        let guard = locked(&path)?;
+                        budget(current_size.saturating_add(guard.metadata()?.len()))?;
                         let (doc, _) =
                             document::open(pdfium, String::new(), path, password.as_deref())?;
                         Source::snapshot(&doc, false)

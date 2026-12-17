@@ -358,8 +358,8 @@ incremental revisions. This keeps the reader open path lazy. Record inverse
 object changes per action and open the proposed revision with PDFium before
 publishing it. No PDFium handles leave the engine thread. No PDF objects or file handles cross IPC.
 
-- Both listing commands use PDFium, including on view-only files. IDs are opaque and stable for the open document. The first edit loads the source bytes and object table, freezing ordinal IDs before insertions or removals. PDFium exposes choice labels and sometimes omits an unchecked export state. Accept the returned label or On token and resolve it to the stored value at edit time. An edit preview serves reads from the locked file plus an in-memory incremental suffix. Only changed objects are serialized for the preview. Geometry stays valid because these edits preserve page boxes and rotation.
-- Each document keeps at most 100 undo and redo actions combined, capped at 32 MiB of estimated object storage. Private appearance streams are reused and Flate-compressed when beneficial. Unreachable new objects are omitted. History entries swap previous indirect objects with replacements, preserving foreign dictionary entries and appearance references. Undo and redo each advance page revisions. Branching after undo gets a fresh state ID, so returning to the same stack depth cannot incorrectly mark a document clean.
+- Both listing commands use PDFium, including on view-only files. IDs are opaque and stable for the open document. The first edit loads the source bytes and object table, freezing ordinal IDs before insertions or removals. PDFium exposes choice labels and sometimes omits an unchecked export state. Accept the returned label or On token and resolve it to the stored value at edit time. An edit preview serves reads from the locked file plus an incremental suffix streamed to an anonymous temporary file. Only changed objects are serialized for the preview. Geometry stays valid because these edits preserve page boxes and rotation.
+- Each document keeps at most 100 undo and redo actions combined, with a 32 MiB budget for estimated object storage. Always keep the newest entry, even if a single undo or redo exceeds that budget. Private appearance streams are reused and Flate-compressed when beneficial. Unreachable new objects are omitted. History entries swap previous indirect objects with replacements, preserving foreign dictionary entries and appearance references. Undo and redo each advance page revisions. Branching after undo gets a fresh state ID, so returning to the same stack depth cannot incorrectly mark a document clean.
 - Save writes and syncs a temporary file in the destination directory, checks the page tree and opens the candidate with PDFium. Windows uses a hidden .recto-save- temporary file, removes stale files older than a day, and uses ReplaceFileW for existing destinations or a non-overwriting move for new ones. Keep the preview on a delete-sharing source reader while releasing the locks. Retry transient sharing failures briefly. After replacement, reacquire the read lock and verify the length and SHA-256 before marking clean. A failed verification keeps the dirty preview for Save As. A failed replacement leaves the original path and save point unchanged. Incremental saves preserve history. Stream the locked prefix and reuse the exact preview suffix. Re-read the candidate with lopdf and PDFium before replacement. Reject xref recovery by either parser. On first edit a private throwaway revision assigns distinct page sizes to prove PDFium and lopdf agree on every page object, including untyped leaves.
 - Annotations have a normal Form XObject with local resources. Keep strokes and arrowheads inside the supplied rect. Text notes explicitly use NoRotate and NoZoom with a top-left anchor. PNG stamps use an RGB image and an optional grayscale soft mask. Inputs are limited to 8 MiB and 4,194,304 pixels.
 - FreeText and text/choice widget appearances use Helvetica with WinAnsi encoding. Unsupported glyphs return unsupportedCharacters with the offending code points. Form appearances use Helvetica advances, inherited DA and Q, rotation, auto size, wrapping and comb spacing. Refresh all affected widgets before clearing NeedAppearances. Flatten refuses clipped or unrepresentable values and skips signature fields. Comment strings can carry Unicode. Radio and checkbox widgets select existing named appearances or receive a fallback. Multi-select lists, pushbuttons and certificate fields are read-only. Form JavaScript is not run. Flattening paints normal appearances into page resources and removes the affected fields from the form hierarchy. Missing appearances that cannot be regenerated fail the operation.
@@ -476,10 +476,20 @@ removes Recto content stamps only.
   pathExists. Stage and sync every file using hidden save temporaries and
   the same long-path, retrying, no-overwrite moves as Save As. On cancellation or failure, discard the staged batch
   and roll back files already published by this job.
+- Before parsing, limit each organize input to 384 MiB including its
+  unsaved revision. For a merge the limit covers the source and destination
+  together. Oversize inputs return tooLarge. This bounds input bytes, not
+  process memory. lopdf constructs an owned object graph. Read-only snapshots
+  defer images of at least 64 KiB if the entire stream matches a range of the
+  immutable input. Materialize only the streams reached by each copy. Keep
+  encrypted or nonmatching streams owned. Stream the verified preview suffix
+  to temporary storage for PDFium, recovery and save. Release it on save or
+  replacement when no job still uses it. Dirty extraction uses a seekable
+  temporary snapshot. No serialized revision buffer remains in memory.
 - PNG, JPEG, BMP, GIF and WebP inputs use the first frame. Fit uses one
   point per pixel plus margins. Margins are in points. JPEG keeps its DCT
   stream and EXIF orientation is applied at placement. The engine limits
-  inputs to 128 MiB each and images to 64 Mi pixels. Export includes visible
+  inputs to 128 MiB each and images to 64 Mi pixels. The batch limit is 384 MiB each for input bytes and decoded RGBA. Export includes visible
   annotations and form fields and writes DPI metadata. Reopen every staged
   PDF with lopdf and PDFium without repair and decode staged image outputs
   before publication.

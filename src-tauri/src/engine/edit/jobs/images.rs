@@ -62,13 +62,17 @@ fn jpeg_info(mut data: &[u8]) -> Result<(u8, bool)> {
     Err(error())
 }
 
-fn add_image(pdf: &mut lopdf::Document, path: &str) -> Result<(ObjectId, f32, f32, u8)> {
+fn add_image(
+    pdf: &mut lopdf::Document,
+    path: &str,
+    decoded: &mut u64,
+) -> Result<(ObjectId, f32, f32, u8)> {
     let mut bytes = vec![];
     File::open(path)?
         .take(MAX_BYTES + 1)
         .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_BYTES {
-        return Err(unsupported("Image exceeds 128 MiB"));
+        return Err(AppError::new(ErrorCode::TooLarge, "Image exceeds 128 MiB"));
     }
     let mut reader = ImageReader::new(Cursor::new(&bytes)).with_guessed_format()?;
     let mut limits = image::Limits::default();
@@ -80,7 +84,17 @@ fn add_image(pdf: &mut lopdf::Document, path: &str) -> Result<(ObjectId, f32, f3
     let mut decoder = reader.into_decoder().map_err(bad)?;
     let (width, height) = decoder.dimensions();
     if width == 0 || height == 0 || u64::from(width) * u64::from(height) > MAX_PIXELS {
-        return Err(unsupported("Invalid or oversized image"));
+        return Err(AppError::new(
+            ErrorCode::TooLarge,
+            "Invalid or oversized image",
+        ));
+    }
+    *decoded += u64::from(width) * u64::from(height) * 4;
+    if *decoded > MAX_SOURCE {
+        return Err(AppError::new(
+            ErrorCode::TooLarge,
+            "Image batch exceeds 384 MiB decoded. Import fewer images at a time.",
+        ));
     }
     let orientation = decoder.orientation().map_err(bad)?.to_exif();
     let mut d = dictionary! {"Type"=>"XObject","Subtype"=>"Image","Width"=>width,"Height"=>height,"BitsPerComponent"=>8};
@@ -159,9 +173,24 @@ pub(super) fn create(
     if paths.is_empty() || !(0.0..=7200.).contains(&margin) {
         return Err(invalid("Select images and a valid margin"));
     }
+    let mut total = 0u64;
+    for path in &paths {
+        let bytes = std::fs::metadata(path)?.len();
+        if bytes > MAX_BYTES {
+            return Err(AppError::new(ErrorCode::TooLarge, "Image exceeds 128 MiB"));
+        }
+        total = total.saturating_add(bytes);
+        if total > MAX_SOURCE {
+            return Err(AppError::new(
+                ErrorCode::TooLarge,
+                "Image files exceed 384 MiB. Import fewer images at a time.",
+            ));
+        }
+    }
+    let mut decoded = 0;
     for (i, path) in paths.iter().enumerate() {
         progress.report(i, paths.len())?;
-        let (key, w, h, exif) = add_image(&mut pdf, path).map_err(source_error)?;
+        let (key, w, h, exif) = add_image(&mut pdf, path, &mut decoded).map_err(source_error)?;
         let landscape = match orientation {
             Orientation::Auto => w > h,
             Orientation::Portrait => false,
@@ -247,14 +276,17 @@ impl Engine {
                         || width.max(height) > 65535
                         || u64::from(width) * u64::from(height) > MAX_PIXELS
                     {
-                        return Err(unsupported("Image too large. Choose a lower DPI."));
+                        return Err(AppError::new(
+                            ErrorCode::TooLarge,
+                            "Image too large. Choose a lower DPI.",
+                        ));
                     }
                     Ok((width, height))
                 })
                 .await?;
             let mut rgb = vec![];
             rgb.try_reserve_exact((width * height * 3) as usize)
-                .map_err(|_| unsupported("Not enough memory for export"))?;
+                .map_err(|_| AppError::new(ErrorCode::TooLarge, "Not enough memory for export"))?;
             let rows = (4 * 1024 * 1024 / width).min(height);
             for y in (0..height).step_by(rows as usize) {
                 progress.check()?;

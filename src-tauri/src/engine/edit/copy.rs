@@ -238,6 +238,16 @@ impl Editor {
                 .object(id)
                 .ok_or_else(|| invalid("Missing source object"))?
                 .clone();
+            if let Object::Stream(stream) = &mut obj
+                && let Some(range) = self.deferred_images.get(&id)
+            {
+                // The range was checked against the entire image at load time.
+                let bytes = &self.file.get_prev_documents_bytes()[range.clone()];
+                stream.content.try_reserve_exact(bytes.len()).map_err(|_| {
+                    AppError::new(ErrorCode::TooLarge, "Not enough memory for copied image")
+                })?;
+                stream.content.extend_from_slice(bytes);
+            }
             if let Object::Dictionary(d) = &mut obj {
                 if d.has_type(b"Catalog")
                     || d.has_type(b"Pages")

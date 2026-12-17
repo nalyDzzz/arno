@@ -1162,3 +1162,155 @@ fn preflight_catches_batch_patterns_and_existing_names_before_work() {
         engine().close(id).await.unwrap();
     })
 }
+
+#[test]
+fn budget_is_checked_before_pdf_parsing_and_oversize_undo_stays_redoable() {
+    use lopdf::{Stream, dictionary};
+    block_on(async {
+        let (dir, doc) = open("classic.pdf").await;
+        let id = doc.doc_id;
+        let path = dir.path().join("big.pdf");
+        let op = json!({"kind":"insertFile","docId":id,"path":path,"target":0});
+        fs::File::create(&path)
+            .unwrap()
+            .set_len(384 * 1024 * 1024 + 1)
+            .unwrap();
+        assert_eq!(job(op.clone()).await.unwrap_err().code, ErrorCode::TooLarge);
+        assert!(!engine().get_edit_state(id.clone()).await.unwrap().dirty);
+
+        let mut pdf = lopdf::Document::load(fixture("classic.pdf")).unwrap();
+        let image=pdf.add_object(Stream::new(dictionary!{"Type"=>"XObject","Subtype"=>"Image","Width"=>4096,"Height"=>2816,"ColorSpace"=>"DeviceRGB","BitsPerComponent"=>8},vec![87;4096*2816*3]));
+        let key = pdf.get_pages()[&1];
+        pdf.get_dictionary_mut(key).unwrap().set("Thumb", image);
+        pdf.save(&path).unwrap();
+        drop(pdf);
+        check(path.to_str().unwrap(), "", false);
+        edit(&id, json!({"kind":"rotate","pages":[0],"degrees":90}))
+            .await
+            .unwrap();
+        job(op).await.unwrap();
+        assert!(engine().undo(id.clone()).await.unwrap().can_redo);
+        assert!(engine().redo(id.clone()).await.unwrap().can_undo);
+        let file = save(&id).await;
+        let pdf = lopdf::Document::load(file).unwrap();
+        let image = pdf
+            .get_dictionary(pdf.get_pages()[&1])
+            .unwrap()
+            .get_deref(b"Thumb", &pdf)
+            .unwrap()
+            .as_stream()
+            .unwrap();
+        assert_eq!(image.content.len(), 4096 * 2816 * 3);
+        assert!(image.content.iter().all(|&b| b == 87));
+        engine().close(id).await.unwrap();
+    })
+}
+
+#[test]
+fn assembly_allowed_on_encrypted_destination_with_user_password() {
+    block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("encrypted.pdf");
+        let mut pdf = lopdf::Document::load(fixture("text.pdf")).unwrap();
+        let state = lopdf::EncryptionState::try_from(lopdf::EncryptionVersion::V2 {
+            document: &pdf,
+            owner_password: "owner",
+            user_password: "user",
+            key_length: 128,
+            permissions: lopdf::Permissions::from_bits_retain(1024 | 16),
+        })
+        .unwrap();
+        pdf.encrypt(&state).unwrap();
+        pdf.save(&path).unwrap();
+        check(path.to_str().unwrap(), "user", false);
+        let doc = engine()
+            .open(path.to_string_lossy().into_owned(), Some("user".into()))
+            .await
+            .unwrap();
+        assert!(
+            doc.is_encrypted
+                && doc.permissions.assemble
+                && doc.permissions.copy
+                && !doc.permissions.modify
+        );
+        job(json!({"kind":"insertFile","path":fixture("ocg.pdf"),"docId":doc.doc_id,"target":1}))
+            .await
+            .unwrap();
+        let result = engine().save_document(doc.doc_id.clone()).await.unwrap();
+        check(&result.path, "user", false);
+        engine().close(doc.doc_id).await.unwrap();
+    })
+}
+
+#[test]
+fn mixed_history_across_multiple_save_points() {
+    block_on(async {
+        let (_dir, doc) = open("form.pdf").await;
+        let id = doc.doc_id;
+        let field = engine()
+            .list_form_fields(id.clone(), 0)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|f| f.kind == FieldKind::Text)
+            .unwrap();
+        engine()
+            .set_form_value(id.clone(), 0, field.id.clone(), "before-dup".into())
+            .await
+            .unwrap();
+        let pages = edit(&id, json!({"kind":"duplicate","pages":[0]}))
+            .await
+            .unwrap()
+            .pages
+            .unwrap();
+        let ann=serde_json::from_value(json!({"subtype":"Square","rect":{"x":50,"y":50,"width":100,"height":80},"color":[0,0,255]})).unwrap();
+        let a = engine()
+            .create_annotation(id.clone(), 1, ann)
+            .await
+            .unwrap()
+            .annotation_id
+            .unwrap();
+        edit(&id, json!({"kind":"delete","pages":[0]}))
+            .await
+            .unwrap();
+        save(&id).await;
+        assert!(!engine().get_edit_state(id.clone()).await.unwrap().dirty);
+        let undone = engine().undo(id.clone()).await.unwrap();
+        assert!(undone.dirty);
+        assert_eq!(ids(&undone.pages.unwrap()), ids(&pages));
+        engine().undo(id.clone()).await.unwrap();
+        save(&id).await;
+        engine().redo(id.clone()).await.unwrap();
+        engine().redo(id.clone()).await.unwrap();
+        assert!(
+            engine()
+                .list_annotations(id.clone(), 0)
+                .await
+                .unwrap()
+                .iter()
+                .any(|ann| ann.id == a)
+        );
+        assert!(
+            engine()
+                .list_form_fields(id.clone(), 0)
+                .await
+                .unwrap()
+                .iter()
+                .any(|f| f.value == "before-dup")
+        );
+        save(&id).await;
+        for _ in 0..4 {
+            engine().undo(id.clone()).await.unwrap();
+        }
+        assert!(
+            engine()
+                .list_form_fields(id.clone(), 0)
+                .await
+                .unwrap()
+                .iter()
+                .any(|f| f.id == field.id && f.value == field.value)
+        );
+        save(&id).await;
+        engine().close(id).await.unwrap();
+    })
+}

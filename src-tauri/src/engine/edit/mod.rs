@@ -171,7 +171,10 @@ impl Change {
     }
 }
 
+type ImageRanges = BTreeMap<ObjectId, std::ops::Range<usize>>;
+
 pub(super) struct Editor {
+    deferred_images: ImageRanges,
     removed_content_recoverable: bool,
     file: IncrementalDocument,
     ids: BTreeMap<(ObjectId, ObjectId), String>,
@@ -180,7 +183,7 @@ pub(super) struct Editor {
     original_max: u32,
     pages: Vec<ObjectId>,
     lock: Option<File>,
-    suffix: std::sync::Arc<[u8]>,
+    suffix: preview::Tail,
     published: u64,
     undo: Vec<Change>,
     redo: Vec<Change>,
@@ -194,14 +197,52 @@ fn read_source(file: &mut File) -> Result<Vec<u8>> {
     let len = u32::try_from(file.metadata()?.len())
         .map_err(|_| unsupported("PDF exceeds the incremental size limit"))? as usize;
     let mut bytes = Vec::new();
-    bytes
-        .try_reserve_exact(len)
-        .map_err(|_| unsupported("Insufficient memory for editing this PDF"))?;
+    bytes.try_reserve_exact(len).map_err(|_| {
+        AppError::new(
+            ErrorCode::TooLarge,
+            "Insufficient memory for editing this PDF",
+        )
+    })?;
     file.take(len as u64).read_to_end(&mut bytes)?;
     if bytes.len() != len {
         return Err(invalid("PDF size changed"));
     }
     Ok(bytes)
+}
+
+// lopdf owns each decoded object as well as the input buffer. In a read-only
+// job snapshot, release large image bodies when they exactly match a range of
+// that immutable buffer. Encrypted or unusual streams simply stay owned.
+fn defer_images(pdf: &mut lopdf::Document, bytes: &[u8], ranges: &mut ImageRanges) {
+    for (&key @ (id, _), obj) in &mut pdf.objects {
+        let Object::Stream(stream) = obj else {
+            continue;
+        };
+        if stream.content.len() < 64 * 1024
+            || stream.dict.get(b"Subtype").and_then(Object::as_name).ok() != Some(b"Image")
+            || stream.dict.get(b"Length").and_then(Object::as_i64).ok()
+                != Some(stream.content.len() as i64)
+        {
+            continue;
+        }
+        let Some(lopdf::xref::XrefEntry::Normal { offset, .. }) = pdf.reference_table.get(id)
+        else {
+            continue;
+        };
+        let start = *offset as usize;
+        let Some(slice) = bytes.get(start..) else {
+            continue;
+        };
+        // A short, bounded search for the start. Never rely on scanning PDF
+        // syntax to choose data: require equality of the entire stream.
+        let header = &slice[..slice.len().min(65536)];
+        if let Some(pos) = header.windows(16).position(|s| s == &stream.content[..16])
+            && slice[pos..].starts_with(&stream.content)
+        {
+            ranges.insert(key, start + pos..start + pos + stream.content.len());
+            stream.content = Vec::new();
+        }
+    }
 }
 
 impl Editor {
@@ -210,20 +251,20 @@ impl Editor {
         password: Option<&str>,
         count: usize,
     ) -> Result<(IncrementalDocument, Vec<ObjectId>)> {
-        Self::parse_objects(bytes, password, count, false)
+        Self::parse_objects(bytes, password, count, None)
     }
     fn parse_objects(
         bytes: Vec<u8>,
         password: Option<&str>,
         count: usize,
-        images: bool,
+        images: Option<&mut ImageRanges>,
     ) -> Result<(IncrementalDocument, Vec<ObjectId>)> {
-        let pdf = lopdf::Document::load_mem_with_options(
+        let mut pdf = lopdf::Document::load_mem_with_options(
             &bytes,
             lopdf::LoadOptions {
                 // Page images stay on disk. They are referenced by ID and never
                 // changed, flattened or decoded by the object editor.
-                filter: if images {
+                filter: if images.is_some() {
                     None
                 } else {
                     Some(|id, obj| {
@@ -296,6 +337,9 @@ impl Editor {
         if reserved >= i32::MAX as u32 {
             return Err(unsupported("PDF object numbers exhausted"));
         }
+        if let Some(ranges) = images {
+            defer_images(&mut pdf, &bytes, ranges);
+        }
         let mut file = IncrementalDocument::create_from(bytes, pdf);
         file.new_document.max_id = file.new_document.max_id.max(reserved);
         Ok((file, pages))
@@ -340,6 +384,7 @@ impl Editor {
     fn from_source(file: IncrementalDocument, pages: Vec<ObjectId>, lock: Option<File>) -> Self {
         Self {
             removed_content_recoverable: false,
+            deferred_images: Default::default(),
             original_max: file.get_prev_documents().max_id,
             file,
             ids: BTreeMap::new(),
@@ -631,8 +676,12 @@ impl Document {
             .chain(&editor.redo)
             .map(|c| c.bytes)
             .sum();
-        while total > HISTORY_BYTES || editor.undo.len() + editor.redo.len() > HISTORY_STEPS {
-            let oldest = if editor.undo.len() >= editor.redo.len() {
+        while editor.undo.len() + editor.redo.len() > 1
+            && (total > HISTORY_BYTES || editor.undo.len() + editor.redo.len() > HISTORY_STEPS)
+        {
+            let oldest = if editor.undo.len() > editor.redo.len()
+                || (editor.undo.len() == editor.redo.len() && matches!(step, Step::Undo))
+            {
                 editor.undo.remove(0)
             } else {
                 editor.redo.remove(0)

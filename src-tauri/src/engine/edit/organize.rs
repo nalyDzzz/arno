@@ -81,6 +81,9 @@ impl Document {
                 "Changing pages or content can invalidate digital signatures.",
             ));
         }
+        if self.editor.is_none() {
+            jobs::budget(std::fs::metadata(&self.path)?.len())?;
+        }
         self.editor()?.form()?;
         Ok(())
     }

@@ -296,7 +296,7 @@ impl Editor {
             out.write_all(base).map_err(io_error)?;
         }
         if self.published != self.saved {
-            out.write_all(&self.suffix).map_err(io_error)?;
+            self.suffix.copy_to(out).map_err(io_error)?;
         }
         out.sync_all().map_err(io_error)
     }
@@ -311,11 +311,11 @@ impl Document {
         let bytes = read_source(&mut File::open(path).map_err(io_error)?).map_err(failed)?;
         let base = editor.file.get_prev_documents_bytes();
         let suffix = if editor.published != editor.saved {
-            editor.suffix.as_ref()
+            editor.suffix.clone()
         } else {
-            &[]
+            preview::Tail::default()
         };
-        if !bytes.starts_with(base) || &bytes[base.len()..] != suffix {
+        if !bytes.starts_with(base) || !suffix.matches(&bytes[base.len()..]).map_err(io_error)? {
             return Err(failed("Candidate does not match the verified revision"));
         }
         let password = self.password.as_deref();
