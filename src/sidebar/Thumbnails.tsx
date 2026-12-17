@@ -199,7 +199,7 @@ export function Thumbnails({ tabId, doc, view }: { tabId: string; doc: DocumentI
   const goTo = useCallback(
     (index: number) => {
       setFocusIndex(index);
-      controllerFor(tabId)?.goToPage(index);
+      controllerFor(tabId)?.jumpToPage(index);
     },
     [tabId],
   );

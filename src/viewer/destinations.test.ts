@@ -7,6 +7,7 @@ import {
   destinationZoom,
   pageToBox,
   rectToBox,
+  revealScroll,
 } from "./destinations";
 
 const letter: PageSize = { width: 612, height: 792 };
@@ -90,5 +91,30 @@ describe("destinations", () => {
   test("describes the target with page labels", () => {
     expect(describeDestination({ pageIndex: 1 }, [{}, { label: "ii" }])).toBe("Go to page ii");
     expect(describeDestination({ pageIndex: 4 }, [])).toBe("Go to page 5");
+  });
+});
+
+describe("revealing a find hit", () => {
+  const view = { left: 0, top: 1000, width: 800, height: 600 };
+
+  test("a hit inside the comfortable area does not move the view", () => {
+    expect(revealScroll(view, { x: 100, y: 1300, width: 50, height: 12 })).toEqual({ left: 0, top: 1000 });
+  });
+
+  test("a hit below scrolls just far enough to leave a quarter of the viewport under it", () => {
+    const next = revealScroll(view, { x: 100, y: 2000, width: 50, height: 12 });
+    expect(next.top).toBe(2000 + 12 - 600 + 150);
+  });
+
+  test("a hit above scrolls to leave a quarter of the viewport over it", () => {
+    expect(revealScroll(view, { x: 100, y: 500, width: 50, height: 12 }).top).toBe(500 - 150);
+  });
+
+  test("a hit near the edge of the visible area still moves it into the comfortable area", () => {
+    expect(revealScroll(view, { x: 100, y: 1590, width: 50, height: 12 }).top).toBe(1590 + 12 - 450);
+  });
+
+  test("horizontal scrolling follows the same rule", () => {
+    expect(revealScroll(view, { x: 1200, y: 1300, width: 40, height: 12 }).left).toBe(1200 + 40 - 600);
   });
 });

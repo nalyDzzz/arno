@@ -148,6 +148,12 @@ export function runCommand(command: AppCommand, event: CommandEvent = {}): boole
   if (!controller) return false;
 
   switch (command) {
+    case "historyBack":
+      controller.back();
+      return true;
+    case "historyForward":
+      controller.forward();
+      return true;
     case "nextPage":
       controller.nextPage();
       return true;

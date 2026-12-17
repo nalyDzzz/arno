@@ -3,6 +3,7 @@
 // outside the Dark pages filter: find hits, the text layer and links.
 import type { CSSProperties } from "react";
 import { documentData, usePageData } from "./documentData";
+import { LinkLayer } from "./LinkLayer";
 import type { PageOverlayProps } from "./PageView";
 import { TextLayer } from "./TextLayer";
 import { TEXT_LAYER_FONT } from "./textMeasure";
@@ -24,6 +25,7 @@ interface PageLayersProps extends PageOverlayProps {
 export function PageLayers({ docId, pageIndex, scale }: PageLayersProps) {
   const data = documentData(docId);
   const text = usePageData(data.text, pageIndex);
+  const links = usePageData(data.links, pageIndex);
   return (
     <div
       className={styles.layers}
@@ -31,6 +33,7 @@ export function PageLayers({ docId, pageIndex, scale }: PageLayersProps) {
     >
       {/* Keyed by the data, so a refetched page gets fresh spans. */}
       {text && <TextLayer key={textKey(text)} text={text} />}
+      {links && links.length > 0 && <LinkLayer links={links} />}
     </div>
   );
 }

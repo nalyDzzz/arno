@@ -6,6 +6,8 @@ import { useUi } from "../app/ui";
 import { Button, Segmented } from "../components/controls";
 import { Dialog } from "../components/Dialog";
 import { appVersion } from "../lib/api/app";
+import { externalUrl, openExternal } from "../lib/api/links";
+import { showToast } from "../stores/toasts";
 import type { DocumentInfo } from "../lib/api/types";
 import { BINDINGS } from "../shortcuts/bindings";
 import { formatKeys } from "../shortcuts/keymap";
@@ -156,8 +158,45 @@ function AboutDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
+/** DESIGN.md 2.7: external links ask first, showing the full URL. */
+function OpenLinkDialog({ uri, onClose }: { uri: string; onClose: () => void }) {
+  const url = externalUrl(uri);
+  const mail = url?.startsWith("mailto:");
+  const open = () => {
+    onClose();
+    if (!url) return;
+    openExternal(url).catch(() =>
+      showToast({ kind: "error", text: mail ? "Recto couldn't start your email app." : "Recto couldn't open the link in your browser." }),
+    );
+  };
+  return (
+    <Dialog
+      title="Open this link?"
+      onClose={onClose}
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" disabled={!url} onClick={open}>
+            {mail ? "Write email" : "Open link"}
+          </Button>
+        </>
+      }
+    >
+      <p className={styles.text}>
+        {url
+          ? mail
+            ? "It opens a new message in your email app."
+            : "It opens in your web browser, outside Recto."
+          : "Recto opens only web and email links."}
+      </p>
+      <p className={styles.link}>{uri}</p>
+    </Dialog>
+  );
+}
+
 export function AppDialogs() {
   const dialog = useUi((state) => state.dialog);
+  const link = useUi((state) => state.link);
   const close = useUi((state) => state.closeDialog);
   const tab = useTabs((state) => activeTab(state));
   const doc = tab?.kind === "doc" ? tab.doc : undefined;
@@ -171,6 +210,8 @@ export function AppDialogs() {
       return <AboutDialog onClose={close} />;
     case "properties":
       return doc ? <PropertiesDialog doc={doc} onClose={close} /> : null;
+    case "openLink":
+      return link ? <OpenLinkDialog uri={link} onClose={close} /> : null;
     default:
       return null;
   }

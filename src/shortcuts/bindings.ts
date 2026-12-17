@@ -21,6 +21,8 @@ export type Command =
   | "lastTab"
   | "documentProperties"
   | "goToPage"
+  | "historyBack"
+  | "historyForward"
   | "nextPage"
   | "previousPage"
   | "nextPageIfFits"
@@ -69,6 +71,8 @@ export const BINDINGS: readonly Binding<Command>[] = [
   { command: "lastTab", keys: ["Ctrl+9"], label: "Go to last tab" },
   { command: "documentProperties", keys: ["Ctrl+D"], label: "Document properties" },
   { command: "goToPage", keys: ["Ctrl+G", "Ctrl+Shift+N"], label: "Go to page" },
+  { command: "historyBack", keys: ["Alt+Left"], label: "Back (after a jump)" },
+  { command: "historyForward", keys: ["Alt+Right"], label: "Forward" },
   { command: "nextPage", keys: ["PgDn"], scope: "view", label: "Next page" },
   { command: "previousPage", keys: ["PgUp"], scope: "view", label: "Previous page" },
   {

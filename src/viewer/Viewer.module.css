@@ -112,3 +112,38 @@
   inset: 0;
   z-index: var(--z-page-overlay);
 }
+
+/* Link target tooltip (DESIGN.md 2.7), styled like the chrome's tooltips. */
+.linkTip {
+  position: fixed;
+  z-index: var(--z-tooltip);
+  max-width: min(480px, calc(100vw - 16px));
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border-overlay);
+  border-radius: var(--radius-sm);
+  background: var(--color-overlay);
+  box-shadow: var(--shadow-tooltip);
+  color: var(--color-text);
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-caption);
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  transform: translateX(-50%);
+  animation: tip-in var(--duration-normal) var(--ease-decelerate);
+}
+
+.linkTip.above {
+  transform: translate(-50%, -100%);
+}
+
+@keyframes tip-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (forced-colors: active) {
+  .linkTip {
+    border-color: CanvasText;
+  }
+}

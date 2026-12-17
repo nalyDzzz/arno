@@ -69,7 +69,7 @@ function PageIndicator({ tabId, doc, page }: { tabId: string; doc: DocumentInfo;
     const target = parsePageInput(text, doc);
     setDraft(null);
     if (target === null) return;
-    controllerFor(tabId)?.goToPage(target);
+    controllerFor(tabId)?.jumpToPage(target);
     controllerFor(tabId)?.focus();
   };
 

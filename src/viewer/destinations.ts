@@ -98,4 +98,29 @@ export function describeDestination(dest: Destination, pages: readonly { label?:
   return `Go to page ${label}`;
 }
 
+/**
+ * Scroll position that shows `rect` (content coordinates) with `margin` of
+ * the viewport around it, moving as little as possible: a rectangle already
+ * inside the comfortable area leaves the view alone (DESIGN.md 2.5: find
+ * doesn't recenter on every step). Sideways, the view moves only when the
+ * rectangle is not fully visible, since most pages fit the width.
+ */
+export function revealScroll(
+  view: { left: number; top: number; width: number; height: number },
+  rect: Rect,
+  margin = 0.25,
+): { left: number; top: number } {
+  const axis = (start: number, size: number, from: number, length: number, lenient: boolean) => {
+    if (lenient && from >= start && from + length <= start + size) return start;
+    const pad = Math.min(size * margin, Math.max(0, (size - length) / 2));
+    if (from < start + pad) return from - pad;
+    if (from + length > start + size - pad) return from + length - size + pad;
+    return start;
+  };
+  return {
+    left: axis(view.left, view.width, rect.x, rect.width, true),
+    top: axis(view.top, view.height, rect.y, rect.height, false),
+  };
+}
+
 export type { Rotation };

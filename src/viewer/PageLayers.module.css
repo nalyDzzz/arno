@@ -57,6 +57,31 @@
   user-select: none;
 }
 
+/* ----------------------------------------------------------------- Links */
+.links {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.link {
+  position: absolute;
+  pointer-events: auto;
+  cursor: pointer;
+  border-radius: var(--radius-xs);
+}
+
+.link:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
+  box-shadow: 0 0 0 1px var(--color-focus-inner);
+}
+
+/* The hand tool pans everywhere; a click without a drag still follows. */
+[data-tool="hand"] .link {
+  cursor: inherit;
+}
+
 @media (forced-colors: active) {
   .text ::selection {
     background: Highlight;

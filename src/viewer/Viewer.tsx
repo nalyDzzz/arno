@@ -10,14 +10,28 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import type { DocumentInfo } from "../lib/api/types";
+import type { DocumentInfo, PageLink } from "../lib/api/types";
+import { useUi } from "../app/ui";
 import { useRecents } from "../stores/recents";
 import { useSettings } from "../stores/settings";
 import { rotate, useViews, type ViewState } from "../stores/views";
 import { cx } from "../components/controls";
 import { handleDocumentError } from "../app/documentErrors";
 import { isPageBroken, useBrokenPages } from "./brokenPages";
-import { registerController, type ViewerController } from "./controllers";
+import {
+  controllerFor,
+  registerController,
+  type ViewerController,
+} from "./controllers";
+import {
+  destinationScroll,
+  destinationZoom,
+  rectToBox,
+  revealScroll,
+} from "./destinations";
+import { historyFor, type ViewLocation } from "./history";
+import { describeDestination } from "./destinations";
+import { LayerContext, type LayerActions } from "./layerContext";
 import {
   CSS_PX_PER_POINT,
   anchoredScroll,
@@ -35,7 +49,14 @@ import { PageView, type PageOverlay } from "./PageView";
 import { ViewRenderer } from "./renderers";
 import { installTextSelection } from "./textSelection";
 import { useDevicePixelRatio } from "./useDevicePixelRatio";
-import { MIN_ZOOM, clampZoom, maxZoomFor, rotatedSize, stepZoom, wheelZoom } from "./zoom";
+import {
+  MIN_ZOOM,
+  clampZoom,
+  maxZoomFor,
+  rotatedSize,
+  stepZoom,
+  wheelZoom,
+} from "./zoom";
 import styles from "./Viewer.module.css";
 
 export const PAGE_GAP = 16;
@@ -71,6 +92,49 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
     [doc],
   );
   const brokenFound = useBrokenPages((state) => state.byDoc[doc.docId]);
+  const [linkTip, setLinkTip] = useState<{
+    text: string;
+    x: number;
+    y: number;
+    above: boolean;
+  } | null>(null);
+  const tipTimer = useRef<number | undefined>(undefined);
+  const layerActions = useMemo<LayerActions>(() => {
+    const describeLink = (link: PageLink) =>
+      link.dest ? describeDestination(link.dest, doc.pages) : (link.uri ?? "");
+    const hide = () => {
+      window.clearTimeout(tipTimer.current);
+      setLinkTip(null);
+    };
+    return {
+      tabId,
+      describeLink,
+      activateLink: (link) => {
+        hide();
+        if (link.dest) controllerFor(tabId)?.jumpToDestination(link.dest);
+        else if (link.uri) useUi.getState().confirmLink(link.uri);
+      },
+      hoverLink: (link, element) => {
+        hide();
+        if (!link || !element) return;
+        tipTimer.current = window.setTimeout(() => {
+          const rect = element.getBoundingClientRect();
+          const above = rect.bottom + 40 > window.innerHeight;
+          setLinkTip({
+            text: describeLink(link),
+            x: Math.min(
+              Math.max(8, rect.left + rect.width / 2),
+              window.innerWidth - 8,
+            ),
+            y: above ? rect.top - 8 : rect.bottom + 8,
+            above,
+          });
+        }, 500);
+      },
+    };
+  }, [tabId, doc.pages]);
+  useEffect(() => () => window.clearTimeout(tipTimer.current), []);
+
   const overlay = useCallback<PageOverlay>(
     (props) => <PageLayers tabId={tabId} docId={doc.docId} {...props} />,
     [tabId, doc.docId],
@@ -97,16 +161,22 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
 
   const maxZoom = useMemo(() => {
     let total = 0;
-    for (const page of pages) total += rotatedSize(page, view.rotation).height * CSS_PX_PER_POINT;
+    for (const page of pages)
+      total += rotatedSize(page, view.rotation).height * CSS_PX_PER_POINT;
     return maxZoomFor(total + pages.length * PAGE_GAP);
   }, [pages, view.rotation]);
 
   const ready = size.width > 0 && size.height > 0;
   let zoom = clampZoom(view.zoom, maxZoom);
   if (view.fit && ready) {
-    const byWidth = (size.width - 2 * CANVAS_PADDING) / (extents.width * CSS_PX_PER_POINT);
-    const byHeight = (size.height - 2 * CANVAS_PADDING) / (extents.height * CSS_PX_PER_POINT);
-    zoom = clampZoom(view.fit === "width" ? byWidth : Math.min(byWidth, byHeight), maxZoom);
+    const byWidth =
+      (size.width - 2 * CANVAS_PADDING) / (extents.width * CSS_PX_PER_POINT);
+    const byHeight =
+      (size.height - 2 * CANVAS_PADDING) / (extents.height * CSS_PX_PER_POINT);
+    zoom = clampZoom(
+      view.fit === "width" ? byWidth : Math.min(byWidth, byHeight),
+      maxZoom,
+    );
   }
   zoom = Math.max(MIN_ZOOM, zoom);
 
@@ -133,6 +203,8 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
   const [range, setRange] = useState<[number, number]>([0, -1]);
   const pendingAnchor = useRef<{ x: number; y: number } | null>(null);
   const pendingPage = useRef<number | null>(null);
+  /** Scroll to apply once a zoom change has been laid out (destinations, Back). */
+  const pendingTarget = useRef<((layout: Layout) => void) | null>(null);
   const settled = useRef(true);
   const settleTimer = useRef<number | undefined>(undefined);
   const frame = useRef<number | undefined>(undefined);
@@ -155,7 +227,9 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
     const width = element.clientWidth;
     const overscan = Math.min(Math.max(height, 400), 1600);
     const next = visibleRange(layout, top - overscan, top + height + overscan);
-    setRange((current) => (current[0] === next[0] && current[1] === next[1] ? current : next));
+    setRange((current) =>
+      current[0] === next[0] && current[1] === next[1] ? current : next,
+    );
     patch(tabId, { page: currentPageAt(layout, top, height) });
     lastAnchor.current = anchorAt(layout, left, top);
     renderer.update({
@@ -189,9 +263,11 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
     const measure = () => {
       const next = { width: element.clientWidth, height: element.clientHeight };
       setSize((current) => {
-        if (current.width === next.width && current.height === next.height) return current;
+        if (current.width === next.width && current.height === next.height)
+          return current;
         // On resize keep what is at the top center in place.
-        if (current.width > 0) pendingAnchor.current ??= { x: next.width / 2, y: 0 };
+        if (current.width > 0)
+          pendingAnchor.current ??= { x: next.width / 2, y: 0 };
         return next;
       });
     };
@@ -213,7 +289,9 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
         ? pointForAnchor(layout, view.anchor)
         : { x: 0, y: scrollTopForPage(layout, view.page) };
       element.scrollTop = position.y;
-      element.scrollLeft = view.anchor ? position.x : Math.max(0, (layout.contentWidth - element.clientWidth) / 2);
+      element.scrollLeft = view.anchor
+        ? position.x
+        : Math.max(0, (layout.contentWidth - element.clientWidth) / 2);
     } else if (before !== layout) {
       if (before.scale !== layout.scale) {
         settled.current = false;
@@ -241,6 +319,11 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
       element.scrollTop = scrollTopForPage(layout, pendingPage.current);
       pendingPage.current = null;
     }
+    if (pendingTarget.current) {
+      const apply = pendingTarget.current;
+      pendingTarget.current = null;
+      apply(layout);
+    }
     pendingAnchor.current = null;
     previous.current = layout;
     sync();
@@ -252,7 +335,8 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
     () => () => {
       // Leaving the tab: keep the exact position, even within a page.
       const { view } = live.current;
-      if (lastAnchor.current) useViews.getState().patch(tabId, { anchor: lastAnchor.current });
+      if (lastAnchor.current)
+        useViews.getState().patch(tabId, { anchor: lastAnchor.current });
       useRecents.getState().setView(doc.path, {
         lastPage: view.page,
         zoom: view.zoom,
@@ -267,7 +351,11 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
       const element = scroller.current;
       if (element && previous.current) {
         patch(tabId, {
-          anchor: anchorAt(previous.current, element.scrollLeft, element.scrollTop),
+          anchor: anchorAt(
+            previous.current,
+            element.scrollLeft,
+            element.scrollTop,
+          ),
         });
       }
       setView(doc.path, {
@@ -278,7 +366,16 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
       });
     }, 400);
     return () => window.clearTimeout(timer);
-  }, [view.page, view.zoom, view.fit, view.rotation, doc.path, patch, setView, tabId]);
+  }, [
+    view.page,
+    view.zoom,
+    view.fit,
+    view.rotation,
+    doc.path,
+    patch,
+    setView,
+    tabId,
+  ]);
 
   useEffect(() => installTextSelection(scroller.current!), []);
 
@@ -289,8 +386,16 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
       if (!event.ctrlKey) return;
       event.preventDefault();
       const rect = element.getBoundingClientRect();
-      pendingAnchor.current = { x: event.clientX - rect.left, y: event.clientY - rect.top };
-      const next = wheelZoom(live.current.zoom, event.deltaY, event.deltaMode, live.current.maxZoom);
+      pendingAnchor.current = {
+        x: event.clientX - rect.left,
+        y: event.clientY - rect.top,
+      };
+      const next = wheelZoom(
+        live.current.zoom,
+        event.deltaY,
+        event.deltaMode,
+        live.current.maxZoom,
+      );
       live.current.zoom = next;
       patch(tabId, { zoom: next, fit: null });
     };
@@ -306,26 +411,49 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
     shift: false,
     panned: false,
   });
-  const drag = useRef<{ x: number; y: number; id: number } | null>(null);
+  const drag = useRef<{
+    x: number;
+    y: number;
+    id: number;
+    moved: boolean;
+    link: HTMLElement | null;
+  } | null>(null);
   const onPointerDown = (event: ReactPointerEvent) => {
     const hand = live.current.view.tool === "hand" || space.current.held;
     if (!hand || event.button !== 0) return;
     event.preventDefault();
     scroller.current!.setPointerCapture(event.pointerId);
-    drag.current = { x: event.clientX, y: event.clientY, id: event.pointerId };
+    drag.current = {
+      x: event.clientX,
+      y: event.clientY,
+      id: event.pointerId,
+      moved: false,
+      link: (event.target as HTMLElement).closest<HTMLElement>("[data-link]"),
+    };
     space.current.panned = true;
     setDragging(true);
   };
   const onPointerMove = (event: ReactPointerEvent) => {
     const start = drag.current;
     if (!start || start.id !== event.pointerId) return;
-    scroller.current!.scrollBy(start.x - event.clientX, start.y - event.clientY);
-    drag.current = { ...start, x: event.clientX, y: event.clientY };
+    const dx = start.x - event.clientX;
+    const dy = start.y - event.clientY;
+    scroller.current!.scrollBy(dx, dy);
+    drag.current = {
+      ...start,
+      x: event.clientX,
+      y: event.clientY,
+      moved: start.moved || Math.abs(dx) + Math.abs(dy) > 3,
+    };
   };
   const endDrag = (event: ReactPointerEvent) => {
-    if (drag.current?.id !== event.pointerId) return;
+    const start = drag.current;
+    if (start?.id !== event.pointerId) return;
     drag.current = null;
     setDragging(false);
+    // With the hand, a click that did not pan still follows a link.
+    if (event.type === "pointerup" && !start.moved && start.link)
+      start.link.click();
   };
 
   useEffect(() => {
@@ -336,7 +464,10 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
       setSpaceHeld(false);
       const element = scroller.current;
       if (!panned && element) {
-        element.scrollBy({ top: (shift ? -1 : 1) * (element.clientHeight - LINE), behavior: "smooth" });
+        element.scrollBy({
+          top: (shift ? -1 : 1) * (element.clientHeight - LINE),
+          behavior: "smooth",
+        });
       }
     };
     const onBlur = () => {
@@ -368,8 +499,104 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
       pendingAnchor.current = null;
       patch(tabId, { zoom: clampZoom(value, live.current.maxZoom), fit: null });
     };
+    const location = (): ViewLocation => ({
+      anchor: anchorAt(
+        live.current.layout,
+        element().scrollLeft,
+        element().scrollTop,
+      ),
+      zoom: live.current.zoom,
+      fit: live.current.view.fit,
+    });
+    /** Runs `apply` against the layout after an optional zoom change. */
+    const afterZoom = (
+      next: { zoom: number; fit: ViewLocation["fit"] } | null,
+      apply: (layout: Layout) => void,
+    ) => {
+      const { view, zoom } = live.current;
+      const changes =
+        next !== null &&
+        (next.fit !== view.fit ||
+          (next.fit === null && Math.abs(next.zoom - zoom) > 1e-6));
+      if (!changes) {
+        apply(live.current.layout);
+        return;
+      }
+      pendingAnchor.current = null;
+      pendingTarget.current = apply;
+      patch(
+        tabId,
+        next.fit
+          ? { fit: next.fit }
+          : { zoom: clampZoom(next.zoom, live.current.maxZoom), fit: null },
+      );
+      // If the zoom change did not change the layout, apply it now.
+      requestAnimationFrame(() => {
+        if (pendingTarget.current !== apply) return;
+        pendingTarget.current = null;
+        apply(live.current.layout);
+      });
+    };
+    const restore = (target: ViewLocation) =>
+      afterZoom(target, (layout) => {
+        const point = pointForAnchor(layout, target.anchor);
+        element().scrollLeft = point.x;
+        element().scrollTop = point.y;
+      });
+    const history = historyFor(tabId);
     const controller: ViewerController = {
       goToPage,
+      jumpToPage: (pageIndex) => {
+        history.record(location());
+        goToPage(pageIndex);
+      },
+      jumpToDestination: (dest) => {
+        history.record(location());
+        const zoom = destinationZoom(dest);
+        afterZoom(zoom !== undefined ? { zoom, fit: null } : null, (layout) => {
+          const target = destinationScroll(layout, pages, dest);
+          element().scrollTop = target.top;
+          if (target.left !== undefined) element().scrollLeft = target.left;
+        });
+      },
+      revealRect: (pageIndex, rect, historyTag) => {
+        const { layout } = live.current;
+        const page = pages[pageIndex];
+        if (!page || pageIndex >= layout.count) return;
+        const box = rectToBox(layout, page, pageIndex, rect);
+        const el = element();
+        const next = revealScroll(
+          {
+            left: el.scrollLeft,
+            top: el.scrollTop,
+            width: el.clientWidth,
+            height: el.clientHeight,
+          },
+          {
+            ...box,
+            x: box.x + layout.lefts[pageIndex]!,
+            y: box.y + layout.tops[pageIndex]!,
+          },
+        );
+        const moves =
+          Math.abs(next.top - el.scrollTop) > 0.5 ||
+          Math.abs(next.left - el.scrollLeft) > 0.5;
+        if (historyTag !== undefined && moves)
+          history.record(location(), historyTag);
+        el.scrollLeft = next.left;
+        el.scrollTop = next.top;
+      },
+      back: () => {
+        const target = history.goBack(location());
+        if (target) restore(target);
+        return Boolean(target);
+      },
+      forward: () => {
+        const target = history.goForward(location());
+        if (target) restore(target);
+        return Boolean(target);
+      },
+      location,
       nextPage: () => goToPage(current() + 1),
       previousPage: () => goToPage(current() - 1),
       firstPage: () => goToPage(0),
@@ -377,11 +604,16 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
         element().scrollTop = element().scrollHeight;
       },
       scrollScreen: (direction) =>
-        element().scrollBy({ top: direction * (element().clientHeight - LINE), behavior: "smooth" }),
-      scrollLine: (direction) => element().scrollBy({ top: direction * LINE, behavior: "smooth" }),
+        element().scrollBy({
+          top: direction * (element().clientHeight - LINE),
+          behavior: "smooth",
+        }),
+      scrollLine: (direction) =>
+        element().scrollBy({ top: direction * LINE, behavior: "smooth" }),
       scrollSideways: (direction) =>
         element().scrollBy({ left: direction * LINE, behavior: "smooth" }),
-      pageFits: () => live.current.layout.contentWidth <= element().clientWidth + 0.5,
+      pageFits: () =>
+        live.current.layout.contentWidth <= element().clientWidth + 0.5,
       zoomTo,
       zoomStep: (direction) => zoomTo(stepZoom(live.current.zoom, direction)),
       setFit: (fit) => {
@@ -395,7 +627,9 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
       },
       rotate: (direction) => {
         pendingAnchor.current = null;
-        patch(tabId, { rotation: rotate(live.current.view.rotation, direction) });
+        patch(tabId, {
+          rotation: rotate(live.current.view.rotation, direction),
+        });
       },
       armSpace: (shift) => {
         if (space.current.held) return;
@@ -405,7 +639,7 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
       focus: () => element().focus({ preventScroll: true }),
     };
     return registerController(tabId, controller);
-  }, [patch, tabId]);
+  }, [patch, tabId, pages]);
 
   const first = range[0];
   const last = Math.min(range[1], layout.count - 1);
@@ -426,34 +660,48 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
       data-viewer
       data-tool={view.tool === "hand" || spaceHeld ? "hand" : "select"}
       data-rotation={view.rotation}
-      onScroll={scheduleSync}
+      onScroll={() => {
+        scheduleSync();
+        if (linkTip) setLinkTip(null);
+      }}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
     >
-      {ready && (
+      {linkTip && (
         <div
-          className={styles.content}
-          style={{ width: layout.contentWidth, height: layout.contentHeight }}
+          className={cx(styles.linkTip, linkTip.above && styles.above)}
+          style={{ left: linkTip.x, top: linkTip.y }}
+          role="tooltip"
         >
-          {mounted.map((index) => (
-            <PageView
-              key={index}
-              pageIndex={index}
-              label={pages[index]!.label ?? String(index + 1)}
-              top={layout.tops[index]!}
-              left={layout.lefts[index]!}
-              width={layout.widths[index]!}
-              height={layout.heights[index]!}
-              rotation={view.rotation}
-              cssScale={layout.scale / layout.dpr}
-              renderer={renderer}
-              broken={isPageBroken(doc, index, brokenFound)}
-              overlay={overlay}
-            />
-          ))}
+          {linkTip.text}
         </div>
+      )}
+      {ready && (
+        <LayerContext.Provider value={layerActions}>
+          <div
+            className={styles.content}
+            style={{ width: layout.contentWidth, height: layout.contentHeight }}
+          >
+            {mounted.map((index) => (
+              <PageView
+                key={index}
+                pageIndex={index}
+                label={pages[index]!.label ?? String(index + 1)}
+                top={layout.tops[index]!}
+                left={layout.lefts[index]!}
+                width={layout.widths[index]!}
+                height={layout.heights[index]!}
+                rotation={view.rotation}
+                cssScale={layout.scale / layout.dpr}
+                renderer={renderer}
+                broken={isPageBroken(doc, index, brokenFound)}
+                overlay={overlay}
+              />
+            ))}
+          </div>
+        </LayerContext.Provider>
       )}
     </div>
   );

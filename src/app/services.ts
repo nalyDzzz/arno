@@ -19,6 +19,7 @@ import {
 } from "../stores/tabs";
 import { useViews } from "../stores/views";
 import { forgetDocument, generationFor } from "../viewer/engine";
+import { forgetHistory } from "../viewer/history";
 import { isCancelled } from "../viewer/renderQueue";
 import { runCommand } from "./commands";
 import { reportEngineDown } from "./documentErrors";
@@ -38,6 +39,27 @@ function debounce(fn: () => void, ms: number) {
     fn();
   };
   return run;
+}
+
+/** The mouse's back and forward buttons walk the active tab's jump history. */
+function mouseButtons(): Cleanup {
+  const onMouseUp = (event: MouseEvent) => {
+    if (event.button !== 3 && event.button !== 4) return;
+    event.preventDefault();
+    runCommand(event.button === 3 ? "historyBack" : "historyForward");
+  };
+  // Keep WebView2 from treating them as page navigation.
+  const swallow = (event: MouseEvent) => {
+    if (event.button === 3 || event.button === 4) event.preventDefault();
+  };
+  window.addEventListener("mouseup", onMouseUp);
+  window.addEventListener("mousedown", swallow);
+  window.addEventListener("auxclick", swallow);
+  return () => {
+    window.removeEventListener("mouseup", onMouseUp);
+    window.removeEventListener("mousedown", swallow);
+    window.removeEventListener("auxclick", swallow);
+  };
 }
 
 function keyboard(): Cleanup {
@@ -268,6 +290,7 @@ function documents(): Cleanup {
   const stopLost = onDocumentLost((_tab, docId) => forgetDocument(docId));
   const stopClosed = onTabClosed((tab) => {
     useViews.getState().remove(tab.id);
+    forgetHistory(tab.id);
     if (tab.kind === "doc" && tab.doc) forgetDocument(tab.doc.docId);
   });
   // A file that could not be found is marked missing in the recent list.
@@ -289,7 +312,14 @@ function documents(): Cleanup {
 
 /** Starts everything once; returns a function that stops it (tests, HMR). */
 export function startServices(): Cleanup {
-  const cleanups: Cleanup[] = [keyboard(), theme(), windowTitle(), documents(), fileDrops()];
+  const cleanups: Cleanup[] = [
+    keyboard(),
+    mouseButtons(),
+    theme(),
+    windowTitle(),
+    documents(),
+    fileDrops(),
+  ];
   let stopPersistence: Cleanup | undefined;
   let stopped = false;
   // Hydrate settings and recents before opening launch paths, so reopened
