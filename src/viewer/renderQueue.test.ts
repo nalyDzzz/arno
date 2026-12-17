@@ -155,4 +155,14 @@ describe("render queue", () => {
     queue.update([job(3)]);
     expect(pending).toHaveLength(2);
   });
+
+  test("resume after dispose accepts work again (React remounts)", () => {
+    const { pending, queue } = setup();
+    queue.update([job(1)]);
+    queue.dispose();
+    queue.resume();
+    queue.update([job(1), job(2)]);
+    expect(pending.slice(1).map((p) => p.call.pageIndex)).toEqual([1, 2]);
+    expect(pending[0]!.signal.aborted).toBe(true);
+  });
 });

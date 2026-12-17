@@ -129,6 +129,11 @@ export class RenderQueue<B extends Bitmap> {
     this.failed.clear();
   }
 
+  /** Accepts work again after dispose (React may unmount and remount). */
+  resume() {
+    this.disposed = false;
+  }
+
   dispose() {
     this.disposed = true;
     for (const flight of this.flights.values()) flight.controller.abort();

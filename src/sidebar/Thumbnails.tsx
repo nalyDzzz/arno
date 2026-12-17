@@ -90,7 +90,10 @@ export function Thumbnails({ tabId, doc, view }: { tabId: string; doc: DocumentI
   const scroller = useRef<HTMLDivElement>(null);
   const dpr = useDevicePixelRatio();
   const renderer = useMemo(() => new ThumbRenderer(doc.docId), [doc.docId]);
-  useEffect(() => () => renderer.dispose(), [renderer]);
+  useLayoutEffect(() => {
+    renderer.resume();
+    return () => renderer.dispose();
+  }, [renderer]);
 
   const layout = useMemo(() => thumbLayout(doc.pages, view.rotation), [doc.pages, view.rotation]);
   const [range, setRange] = useState<[number, number]>([0, -1]);

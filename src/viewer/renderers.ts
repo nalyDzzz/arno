@@ -132,6 +132,10 @@ export class ViewRenderer {
     this.queue.resetFailures();
   }
 
+  resume() {
+    this.queue.resume();
+  }
+
   dispose() {
     this.queue.dispose();
     for (const index of [...this.mounted.keys()]) this.detach(index);
@@ -256,6 +260,10 @@ export class ThumbRenderer {
     });
     this.queue.update(needed);
     for (const index of this.mounted.keys()) this.paint(index);
+  }
+
+  resume() {
+    this.queue.resume();
   }
 
   dispose() {

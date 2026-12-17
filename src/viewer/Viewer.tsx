@@ -56,7 +56,12 @@ export function Viewer({ tabId, doc, view, overlay }: ViewerProps) {
   const pages = doc.pages;
 
   const renderer = useMemo(() => new ViewRenderer(doc.docId), [doc.docId]);
-  useEffect(() => () => renderer.dispose(), [renderer]);
+  // A layout effect, so the renderer is live again before the relayout effect
+  // below asks it for renders after a (StrictMode) remount.
+  useLayoutEffect(() => {
+    renderer.resume();
+    return () => renderer.dispose();
+  }, [renderer]);
 
   // Fit uses the widest and tallest pages, so every page fits and the zoom
   // does not jump while scrolling through mixed sizes.
