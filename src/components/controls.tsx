@@ -123,7 +123,8 @@ export function Segmented<V extends string>({
   const onKeyDown = (event: KeyboardEvent) => {
     const keys: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
     const step = keys[event.key];
-    if (!step) return;
+    // Alt+Left and friends are app shortcuts, not moves within the group.
+    if (!step || event.altKey || event.ctrlKey || event.metaKey) return;
     event.preventDefault();
     const index = items.findIndex((item) => item.value === value);
     for (let i = 1; i <= items.length; i++) {

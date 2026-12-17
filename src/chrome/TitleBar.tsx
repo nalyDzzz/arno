@@ -159,6 +159,7 @@ export function TitleBar() {
   const rovingId = focusId && tabs.some((tab) => tab.id === focusId) ? focusId : activeId;
 
   const onKeyDown = (event: KeyboardEvent) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
     const index = tabs.findIndex((tab) => tab.id === rovingId);
     let next: number;
     if (event.key === "ArrowRight") next = (index + 1) % tabs.length;

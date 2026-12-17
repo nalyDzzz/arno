@@ -105,6 +105,7 @@ function Splitter({ width }: { width: number }) {
     drag.current = null;
   };
   const onKeyDown = (event: KeyboardEvent) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
     const step = event.shiftKey ? KEY_STEP * 4 : KEY_STEP;
     const next: Record<string, number> = {
       ArrowLeft: width - step,
