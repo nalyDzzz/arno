@@ -13,6 +13,7 @@ export function Swatches({
   value,
   onChange,
   disabled,
+  disabledReason,
   small,
 }: {
   label: string;
@@ -20,6 +21,7 @@ export function Swatches({
   value: Color | undefined;
   onChange: (color: Color) => void;
   disabled?: boolean;
+  disabledReason?: string;
   small?: boolean;
 }) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -55,7 +57,7 @@ export function Swatches({
           aria-disabled={disabled || undefined}
           tabIndex={index === focusIndex ? 0 : -1}
           className={styles.swatch}
-          data-tip={swatch.name}
+          data-tip={disabled && disabledReason ? disabledReason : swatch.name}
           onClick={() => !disabled && onChange(hexToColor(swatch.hex))}
         >
           <i style={{ background: swatch.hex }} />

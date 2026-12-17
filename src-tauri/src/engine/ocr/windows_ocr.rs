@@ -137,21 +137,50 @@ fn bitmap(pixels: &Pixels, t: Tile, smooth: bool) -> Result<SoftwareBitmap> {
     )
 }
 
-pub(super) fn recognize(frame: Frame, language: String, cancelled: &AtomicBool) -> Result<OcrPage> {
+pub(super) fn recognize(
+    mut frame: Frame,
+    language: String,
+    cancelled: &AtomicBool,
+    editing: bool,
+) -> Result<OcrPage> {
     let engine =
         OcrEngine::TryCreateFromLanguage(&Language::CreateLanguage(&HSTRING::from(&language))?)?;
+    let size = frame.size;
+    let mut best = read(&engine, &frame, &language, cancelled)?;
+    if editing && !best.quality().strong() {
+        for turns in 1..=3 {
+            if cancelled.load(Ordering::Acquire) {
+                break;
+            }
+            frame.clockwise();
+            let mut candidate = read(&engine, &frame, &language, cancelled)?;
+            if candidate.quality() > best.quality() {
+                candidate.unrotate(size, turns);
+                best = candidate;
+            }
+        }
+    }
+    Ok(best)
+}
+
+fn read(
+    engine: &OcrEngine,
+    frame: &Frame,
+    language: &str,
+    cancelled: &AtomicBool,
+) -> Result<OcrPage> {
     let max = OcrEngine::MaxImageDimension()? as i32;
     let mut lines = Vec::new();
     let mut text_angle = None;
     let mut largest = 0;
-    let pixels = frame.pixels;
+    let pixels = &frame.pixels;
     let regions = layout::regions([pixels.width, pixels.height], frame.size, max);
     let tiled = regions.len() > 1;
     for region in regions {
         if cancelled.load(Ordering::Acquire) {
             break;
         }
-        let input = bitmap(&pixels, region.tile, frame.smooth)?;
+        let input = bitmap(pixels, region.tile, frame.smooth)?;
         let result = engine.RecognizeAsync(&input)?.join()?;
         let angle = result
             .TextAngle()
@@ -198,7 +227,7 @@ pub(super) fn recognize(frame: Frame, language: String, cancelled: &AtomicBool) 
     Ok(OcrPage {
         page_index: frame.page_index,
         revision: frame.revision,
-        language,
+        language: language.into(),
         text_angle,
         lines,
     })

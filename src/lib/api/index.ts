@@ -23,11 +23,15 @@ import type {
   SaveOptions,
   DocId,
   CloseRequest,
+  RecoveryFile,
   OpenedDocument,
   OcrEvent,
   OcrJobId,
   OcrLanguages,
   OcrOptions,
+  SearchableEvent,
+  RemovalResult,
+  SearchableOptions,
   OutlineItem,
   PageLink,
   PageText,
@@ -96,9 +100,17 @@ export function confirmWindowClose(requestId: string) {
   return invoke<void>("confirmWindowClose", { requestId });
 }
 
+export function defaultCommentAuthor() {
+  return invoke<string>("defaultCommentAuthor", {});
+}
+
 /** Open a selected recovery copy via openDocument, then Save As. */
 export function listRecoveryFiles() {
-  return invoke<string[]>("listRecoveryFiles", {});
+  return invoke<RecoveryFile[]>("listRecoveryFiles", {});
+}
+
+export function deleteRecoveryFile(path: string) {
+  return invoke<void>("deleteRecoveryFile", { path });
 }
 
 export function closeDocument(docId: DocId, force = false) {
@@ -192,6 +204,27 @@ export function recognizePages(
   return invoke<OcrJobId>("recognizePages", { docId, pages, options, onEvent });
 }
 
+export function searchableChannel(handle: (event: SearchableEvent) => void) {
+  return new Channel<SearchableEvent>(handle);
+}
+
+export function makeSearchable(
+  docId: DocId,
+  pages: readonly number[] | "all",
+  options: SearchableOptions,
+  onEvent: Channel<SearchableEvent>,
+) {
+  return invoke<OcrJobId>("makeSearchable", { docId, pages, options, onEvent });
+}
+
+export function ocrLayerPages(docId: DocId) {
+  return invoke<number[]>("ocrLayerPages", { docId });
+}
+
+export function removeOcrLayer(docId: DocId, pages: readonly number[] | "all") {
+  return invoke<RemovalResult>("removeOcrLayer", { docId, pages });
+}
+
 export function cancelOcr(jobId: OcrJobId) {
   return invoke<void>("cancelOcr", { jobId });
 }
@@ -271,6 +304,10 @@ export function undo(docId: DocId) {
 
 export function redo(docId: DocId) {
   return invoke<EditResult>("redo", { docId });
+}
+
+export function saveFlattenedCopy(docId: DocId, path: string) {
+  return invoke<void>("saveFlattenedCopy", { docId, path });
 }
 
 export function saveDocument(docId: DocId) {

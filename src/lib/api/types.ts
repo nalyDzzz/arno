@@ -208,6 +208,50 @@ export type OcrEvent =
   | { kind: "done" }
   | { kind: "cancelled" };
 
+export interface SearchableOptions {
+  language?: string;
+  skipPagesWithText?: boolean;
+}
+export type OcrSkipReason =
+  | "nativeText"
+  | "noImage"
+  | "noLayer"
+  | "modifiedLayer"
+  | "implausible"
+  | "stale"
+  | "failed";
+
+export interface OcrPageResult {
+  pageIndex: number;
+  cached: boolean;
+  skipReason: OcrSkipReason | null;
+  error: AppError | null;
+}
+
+export interface RemovalResult extends EditResult {
+  results: OcrPageResult[];
+}
+
+interface SearchableReport {
+  results: OcrPageResult[];
+  chunks: number[][];
+}
+
+export type SearchableEvent =
+  | {
+      kind: "progress";
+      pageIndex: number;
+      pagesProcessed: number;
+      pageCount: number;
+      cached: boolean;
+      skipped: boolean;
+      skipReason: OcrSkipReason | null;
+    }
+  | { kind: "chunk"; edit: EditResult }
+  | ({ kind: "done"; edit: EditResult } & SearchableReport)
+  | ({ kind: "error"; error: AppError } & SearchableReport)
+  | ({ kind: "cancelled" } & SearchableReport);
+
 export type SearchId = string;
 export interface SearchOptions {
   matchCase: boolean;
@@ -292,15 +336,18 @@ export interface AnnotationPatch {
   imagePng?: number[];
 }
 export interface NewAnnotation extends AnnotationPatch {
+  role?: "signature" | "initials";
   subtype: AnnotationSubtype;
   rect: Rect;
 }
-export interface Annotation extends AnnotationPatch {
+export interface Annotation extends Omit<AnnotationPatch, "color"> {
+  editable: { move: boolean; restyle: boolean; contents: boolean };
+  lockedReason?: string;
   id: string;
   subtype: string;
   readOnly: boolean;
   rect: Rect;
-  color: Color;
+  color: Color | null;
   opacity: number;
   contents: string;
   author: string;
@@ -321,6 +368,7 @@ export interface FormOption {
   label: string;
 }
 export interface FormField {
+  tabOrder: number;
   id: string;
   name: string;
   rect: Rect;
@@ -517,3 +565,11 @@ export type AiEvent =
   | { kind: "refused"; category: string | null }
   | { kind: "done"; stopReason: string }
   | ({ kind: "error" } & AppError);
+
+export interface RecoveryFile {
+  path: string;
+  originalPath?: string;
+  fileName: string;
+  modified: string;
+  size: number;
+}

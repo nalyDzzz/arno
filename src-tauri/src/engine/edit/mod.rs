@@ -21,9 +21,11 @@ mod organize;
 pub use organize::OrganizeEdit;
 mod preview;
 mod save;
+#[cfg(windows)]
+mod searchable;
 mod stamps;
 mod tags;
-pub use annotations::{Annotation, AnnotationPatch, NewAnnotation};
+pub use annotations::{Annotation, AnnotationPatch, NewAnnotation, StampRole};
 pub use save::{SaveOptions, SaveResult};
 
 use super::{

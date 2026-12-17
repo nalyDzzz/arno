@@ -15,6 +15,7 @@ export type MenuEntry =
       shortcut?: string;
       icon?: LucideIcon;
       disabled?: boolean;
+      title?: string;
       /** Checkable item: shows a check when true. */
       checked?: boolean;
       /** Radio item: shows a dot when checked. */
@@ -193,6 +194,7 @@ export function Menu({ anchor, items, label, align = "start", startOnChecked, on
             role={role}
             aria-checked={item.checked !== undefined ? item.checked : undefined}
             aria-disabled={item.disabled || undefined}
+            title={item.disabled ? item.title : undefined}
             className={cx(
               styles.item,
               index === active && styles.active,

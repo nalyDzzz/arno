@@ -22,17 +22,8 @@ export function isFillable(field: Pick<FormField, "kind" | "readOnly">) {
   );
 }
 
-/**
- * Reading order on a page: rows top to bottom (fields whose vertical
- * centers are within half the shorter height share a row), then left to
- * right. Coordinates are page points with a top-left origin.
- */
-export function readingOrder(a: Pick<FormField, "rect">, b: Pick<FormField, "rect">) {
-  const ca = a.rect.y + a.rect.height / 2;
-  const cb = b.rect.y + b.rect.height / 2;
-  const tolerance = Math.min(a.rect.height, b.rect.height) / 2;
-  if (Math.abs(ca - cb) > tolerance) return ca - cb;
-  return a.rect.x - b.rect.x;
+export function readingOrder(a: Pick<FormField, "tabOrder">, b: Pick<FormField, "tabOrder">) {
+  return a.tabOrder - b.tabOrder;
 }
 
 /**

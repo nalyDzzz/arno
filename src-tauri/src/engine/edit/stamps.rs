@@ -26,7 +26,7 @@ pub(super) struct Stamp {
     start: Option<u32>,
 }
 
-fn contents(editor: &Editor, page: &Dictionary) -> Result<Vec<Object>> {
+pub(super) fn contents(editor: &Editor, page: &Dictionary) -> Result<Vec<Object>> {
     let Ok(obj) = page.get(b"Contents") else {
         return Ok(vec![]);
     };

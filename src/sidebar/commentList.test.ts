@@ -16,6 +16,7 @@ function annotation(id: string, subtype: string, x: number, y: number, contents 
     id,
     subtype,
     readOnly: false,
+    editable: { move: true, restyle: true, contents: true },
     rect: { x, y, width: 10, height: 10 },
     color: [255, 230, 0],
     opacity: 1,

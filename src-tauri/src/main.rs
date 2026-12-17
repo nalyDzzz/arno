@@ -53,14 +53,17 @@ fn main() {
             commands::close_document,
             commands::edit::confirm_window_close,
             commands::edit::list_recovery_files,
+            commands::edit::delete_recovery_file,
             commands::edit::list_form_fields,
             commands::edit::set_form_value,
             commands::edit::reset_form,
             commands::edit::flatten_form,
+            commands::edit::default_comment_author,
             commands::edit::get_edit_state,
             commands::edit::undo,
             commands::edit::redo,
             commands::edit::save_document,
+            commands::edit::save_flattened_copy,
             commands::edit::save_document_as,
             commands::edit::list_annotations,
             commands::edit::create_annotation,
@@ -76,6 +79,12 @@ fn main() {
             commands::ocr::ocr_languages,
             #[cfg(windows)]
             commands::ocr::recognize_pages,
+            #[cfg(windows)]
+            commands::ocr::make_searchable,
+            #[cfg(windows)]
+            commands::ocr::ocr_layer_pages,
+            #[cfg(windows)]
+            commands::ocr::remove_ocr_layer,
             #[cfg(windows)]
             commands::ocr::cancel_ocr,
             #[cfg(windows)]

@@ -10,27 +10,16 @@ const MAX_PAGES: usize = 512;
 pub(in crate::engine) struct Cache {
     pages: VecDeque<(usize, Arc<OcrPage>)>,
     used: usize,
+    reusable: VecDeque<([u8; 32], Arc<OcrPage>)>,
+    private_bytes: usize,
 }
 
-impl Cache {
-    fn get(&self, index: u32, revision: u64) -> Option<&OcrPage> {
-        self.pages
-            .iter()
-            .find(|(_, p)| p.page_index == index && p.revision == revision)
-            .map(|(_, p)| p.as_ref())
-    }
-
-    pub(in crate::engine) fn invalidate(&mut self, index: u32) {
-        if let Some(i) = self.pages.iter().position(|(_, p)| p.page_index == index) {
-            self.used -= self.pages.remove(i).unwrap().0;
-        }
-    }
-
-    pub(super) fn insert(&mut self, page: Arc<OcrPage>) -> bool {
-        let bytes = size_of::<OcrPage>()
-            + page.language.capacity()
-            + page.lines.capacity() * size_of::<super::OcrLine>()
-            + page
+impl OcrPage {
+    pub(super) fn storage(&self) -> usize {
+        size_of::<OcrPage>()
+            + self.language.capacity()
+            + self.lines.capacity() * size_of::<super::OcrLine>()
+            + self
                 .lines
                 .iter()
                 .map(|line| {
@@ -42,7 +31,47 @@ impl Cache {
                             .map(|word| word.text.capacity())
                             .sum::<usize>()
                 })
-                .sum::<usize>();
+                .sum::<usize>()
+    }
+}
+
+impl Cache {
+    pub(in crate::engine) fn clear_viewer(&mut self) {
+        self.pages.clear();
+        self.used = 0;
+    }
+    pub(super) fn reuse(&self, index: u32, key: [u8; 32], language: &str) -> Option<Arc<OcrPage>> {
+        self.reusable
+            .iter()
+            .find(|(k, p)| *k == key && p.page_index == index && p.language == language)
+            .map(|(_, p)| p.clone())
+    }
+    pub(super) fn remember(&mut self, key: [u8; 32], page: Arc<OcrPage>) {
+        let bytes = page.storage();
+        if bytes > BUDGET {
+            return;
+        }
+        while self.private_bytes + bytes > BUDGET || self.reusable.len() >= MAX_PAGES {
+            self.private_bytes -= self.reusable.pop_front().unwrap().1.storage();
+        }
+        self.private_bytes += bytes;
+        self.reusable.push_back((key, page));
+    }
+    pub(super) fn get(&self, index: u32, revision: u64) -> Option<&Arc<OcrPage>> {
+        self.pages
+            .iter()
+            .find(|(_, p)| p.page_index == index && p.revision == revision)
+            .map(|(_, p)| p)
+    }
+
+    pub(in crate::engine) fn invalidate(&mut self, index: u32) {
+        if let Some(i) = self.pages.iter().position(|(_, p)| p.page_index == index) {
+            self.used -= self.pages.remove(i).unwrap().0;
+        }
+    }
+
+    pub(super) fn insert(&mut self, page: Arc<OcrPage>) -> bool {
+        let bytes = page.storage();
         if bytes > BUDGET {
             return false;
         }
@@ -58,7 +87,9 @@ impl Cache {
 
 impl Document {
     pub(in crate::engine) fn recognized(&self, index: u32) -> Option<&OcrPage> {
-        self.ocr.get(index, self.page_revision(index))
+        self.ocr
+            .get(index, self.page_revision(index))
+            .map(Arc::as_ref)
     }
 }
 

@@ -5,7 +5,7 @@ import { useRef, useState } from "react";
 import { Button } from "../components/controls";
 import { Popover } from "../components/Popover";
 import type { Annotation, DocumentInfo, EditResult } from "../lib/api/types";
-import { changeAnnotation, lockedText, removeAnnotation } from "./actions";
+import { changeAnnotation, removeAnnotation } from "./actions";
 import { formatPdfDate } from "./dates";
 import { useAnnotate, type Editing } from "./store";
 import { annotationKind } from "./tools";
@@ -30,8 +30,8 @@ export function NoteEditor({
   const [text, setText] = useState(annotation?.contents ?? "");
   const [busy, setBusy] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
-  const canEdit = doc.permissions.annotate && !doc.needsRepair && !annotation?.readOnly;
-  const lock = annotation ? lockedText(annotation) : null;
+  const canEdit = doc.permissions.annotate && !doc.needsRepair && (!annotation || annotation.editable.contents);
+  const lock = annotation?.lockedReason;
   const isNote = !annotation || annotation.subtype === "Text";
   const title = annotation ? annotationKind(annotation) : "New note";
   const close = () => useAnnotate.getState().setEditing(tabId, null);
@@ -77,7 +77,7 @@ export function NoteEditor({
         aria-label={isNote ? "Note text" : "Comment"}
         placeholder={isNote ? "Write a note" : "Add a comment"}
         value={text}
-        readOnly={!canEdit}
+        readOnly={!canEdit} title={!canEdit ? lock : undefined}
         rows={5}
         onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => {

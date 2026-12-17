@@ -298,6 +298,7 @@ impl Target {
                             id,
                             page - 1,
                             NewAnnotation {
+                                role: None,
                                 subtype: "Highlight".into(),
                                 props,
                             },
@@ -324,6 +325,7 @@ impl Target {
                             id,
                             page - 1,
                             NewAnnotation {
+                                role: None,
                                 subtype: "Text".into(),
                                 props,
                             },

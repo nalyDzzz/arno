@@ -100,7 +100,6 @@ export function AnnotationLayer({ tabId, doc, pageIndex, width, height, scale, r
   const mode = useViews((state) => state.views[tabId]?.mode ?? "read");
   const tab = useTabAnnotate(tabId);
   const toolStyles = useAnnotate((state) => state.styles);
-  const lockedMap = useAnnotate((state) => state.locked);
   const annotate = mode === "annotate";
   const canAnnotate = doc.permissions.annotate && !doc.needsRepair;
   const page = { width: width / scale, height: height / scale };
@@ -315,7 +314,7 @@ export function AnnotationLayer({ tabId, doc, pageIndex, width, height, scale, r
     const store = useAnnotate.getState();
     if (tab.selected?.id !== annotation.id) store.select(tabId, { page: pageIndex, id: annotation.id });
     event.currentTarget.focus({ preventScroll: true });
-    if (annotation.readOnly || !canAnnotate) {
+    if (!annotation.editable.move || !canAnnotate) {
       event.preventDefault();
       return;
     }
@@ -342,7 +341,7 @@ export function AnnotationLayer({ tabId, doc, pageIndex, width, height, scale, r
 
   const onTargetKey = (event: KeyboardEvent<HTMLDivElement>, annotation: Annotation) => {
     if (event.ctrlKey || event.altKey || event.metaKey) return;
-    const editable = canAnnotate && !annotation.readOnly;
+    const editable = canAnnotate && annotation.editable.move;
     if (event.key.startsWith("Arrow")) {
       event.preventDefault();
       if (!editable) return;
@@ -444,6 +443,7 @@ export function AnnotationLayer({ tabId, doc, pageIndex, width, height, scale, r
               role="button"
               tabIndex={interactive ? 0 : -1}
               aria-label={describeAnnotation(annotation)}
+              title={annotation.lockedReason}
               aria-pressed={isSelected}
               data-annot={annotation.id}
               data-no-text-select
@@ -479,7 +479,7 @@ export function AnnotationLayer({ tabId, doc, pageIndex, width, height, scale, r
           rect={frameRect(selected)}
           line={gesture.kind === "endpoint" && gesture.id === selected.id ? gesture.line : selected.line}
           rotation={rotation}
-          movable={canAnnotate && !selected.readOnly && interactive}
+          movable={canAnnotate && selected.editable.move && interactive}
           onHandleDown={(event, handle) => onHandleDown(event, selected, handle)}
           onEndpointDown={(event, end) => onEndpointDown(event, selected, end)}
           onPointerMove={onPointerMove}
@@ -529,7 +529,6 @@ export function AnnotationLayer({ tabId, doc, pageIndex, width, height, scale, r
           doc={doc}
           pageIndex={pageIndex}
           annotation={selected}
-          styleLocked={Boolean(lockedMap[`${docId}|${selected.id}`])}
           anchor={() =>
             layer.current?.querySelector(`[data-annot="${CSS.escape(selected.id)}"]`)?.getBoundingClientRect() ?? null
           }
@@ -611,7 +610,7 @@ function SelectionHandles({
           );
         })}
       {resizable &&
-        isLine &&
+        annotation.editable.restyle && isLine &&
         line.map((p, end) => (
           <div
             key={end}

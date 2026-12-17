@@ -5,7 +5,7 @@
 // enough to show what will land; the page bitmap is the real result.
 import type { Annotation, Point, Quad, Rect } from "../lib/api/types";
 import { arrowHead, mapPoint, quadPolygon } from "./geometry";
-import { colorCss } from "./tools";
+import { DEFAULT_STYLES, colorCss } from "./tools";
 
 const points = (list: readonly Point[]) => list.map((p) => `${round(p.x)},${round(p.y)}`).join(" ");
 
@@ -48,7 +48,7 @@ function squiggle([tl, , bl, br]: Quad, width: number) {
 export function AnnotationShape({ annotation: a, to, image }: ShapeProps) {
   const target = to ?? a.rect;
   const map = (p: Point) => mapPoint(p, a.rect, target);
-  const color = colorCss(a.color);
+  const color = colorCss(a.color ?? DEFAULT_STYLES.note.color);
   const width = a.strokeWidth ?? 1;
   const common = {
     stroke: color,
