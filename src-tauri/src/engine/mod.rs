@@ -4,7 +4,7 @@ mod edit;
 pub use edit::{
     Annotation, AnnotationPatch, EditResult, FieldKind, FormField, FormOption, ImageFormat,
     ImageOrientation, ImageSize, JobProgress, JobResult, NewAnnotation, OrganizeEdit, OrganizeJob,
-    PageRevision, SaveOptions, SaveResult, SplitMode,
+    PageRevision, SaveOptions, SaveResult, SplitMode, StampRole,
 };
 mod lifecycle;
 pub use lifecycle::CloseRequest;
@@ -669,6 +669,7 @@ mod tests {
             engine.close(open().await.unwrap().doc_id).await.unwrap();
 
             let square = || NewAnnotation {
+                role: None,
                 subtype: "Square".into(),
                 props: AnnotationPatch {
                     rect: Some(Rect {

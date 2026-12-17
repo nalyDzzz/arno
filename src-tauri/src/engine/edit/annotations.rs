@@ -16,9 +16,17 @@ pub(super) const SUPPORTED: [&str; 11] = [
     "Stamp",
 ];
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StampRole {
+    Signature,
+    Initials,
+}
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NewAnnotation {
+    pub role: Option<StampRole>,
     pub subtype: String,
     #[serde(flatten)]
     pub props: AnnotationPatch,
@@ -468,8 +476,20 @@ impl Document {
                 }
                 let key = change.add(Object::Null);
                 annots.push(key.into());
-                let dict = dictionary! {"Type"=>"Annot","Subtype"=>Object::Name(new.subtype.into_bytes()),"F"=>4,
+                let mut dict = dictionary! {"Type"=>"Annot","Subtype"=>Object::Name(new.subtype.into_bytes()),"F"=>4,
                 "P"=>page_id,"NM"=>text_string(&format!("Recto-{}",object_id(key))),"CreationDate"=>text_string(&date())};
+                if let Some(role) = new.role {
+                    if dict.get(b"Subtype").and_then(Object::as_name).ok() != Some(b"Stamp") {
+                        return Err(invalid("Only stamps can be signatures or initials"));
+                    }
+                    dict.set(
+                        "Subj",
+                        text_string(match role {
+                            StampRole::Signature => "Signature",
+                            StampRole::Initials => "Initials",
+                        }),
+                    );
+                }
                 change.label = "Add".into();
                 (key, dict, new.props, None)
             }
@@ -541,6 +561,15 @@ impl Document {
         let label = match a.subtype.as_str() {
             "Text" => "note".into(),
             "FreeText" => "text box".into(),
+            "Stamp" => match editor.get(&dict, b"Subj").map(string_value).as_deref() {
+                Some(role @ ("Signature" | "Initials")) => {
+                    if updating && patch.rect.is_some() {
+                        change.label = "Move".into();
+                    }
+                    role.to_lowercase()
+                }
+                _ => "stamp".into(),
+            },
             s => s.to_lowercase(),
         };
         change.label.push_str(&format!(" {label}"));

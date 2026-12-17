@@ -316,7 +316,7 @@ interface AnnotationPatch {
   lineEndings?: [string, string]; icon?: string; inReplyTo?: string
   imagePng?: number[] // input only, transparent PNG bytes
 }
-interface NewAnnotation extends AnnotationPatch { subtype: AnnotationSubtype; rect: Rect }
+interface NewAnnotation extends AnnotationPatch { role?: "signature" | "initials"; subtype: AnnotationSubtype; rect: Rect }
 interface Annotation extends AnnotationPatch {
   id: string; subtype: string; readOnly: boolean; rect: Rect; color: Color
   opacity: number; contents: string; author: string; modified: string

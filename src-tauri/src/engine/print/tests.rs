@@ -110,6 +110,7 @@ async fn prepare(engine: &Engine, name: &str, dir: &Path, printer: Printer) -> S
                 id.clone(),
                 0,
                 NewAnnotation {
+                    role: None,
                     subtype: "Square".into(),
                     props: AnnotationPatch {
                         rect: Some(Rect {

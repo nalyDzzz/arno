@@ -274,6 +274,7 @@ fn windows_scans_and_generated_page() {
                 generated.clone(),
                 0,
                 NewAnnotation {
+                    role: None,
                     subtype: "Square".into(),
                     props: AnnotationPatch {
                         rect: Some(Rect {

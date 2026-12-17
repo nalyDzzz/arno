@@ -273,6 +273,7 @@ export interface AnnotationPatch {
   imagePng?: number[];
 }
 export interface NewAnnotation extends AnnotationPatch {
+  role?: "signature" | "initials";
   subtype: AnnotationSubtype;
   rect: Rect;
 }

@@ -112,7 +112,7 @@ export function signatureRect(at: Point, aspect: number, page: PageSize, width =
 }
 
 export function signatureAnnotation(rect: Rect, png: Uint8Array, label: "Signature" | "Initials" = "Signature"): NewAnnotation {
-  return { subtype: "Stamp", rect, imagePng: Array.from(png), contents: label };
+  return { subtype: "Stamp", role: label === "Initials" ? "initials" : "signature", rect, imagePng: Array.from(png), contents: label };
 }
 
 /** Where on the page to show the selection frame for an annotation. */

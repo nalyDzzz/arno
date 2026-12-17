@@ -86,6 +86,7 @@ fn annotation(subtype: &str) -> NewAnnotation {
         _ => {}
     }
     NewAnnotation {
+        role: None,
         subtype: subtype.into(),
         props,
     }
@@ -268,6 +269,46 @@ fn every_subtype_crud_history_appearance_and_persistence() {
     });
 }
 
+#[test]
+fn stamp_subject_controls_history_even_after_reopen() {
+    block_on(async {
+        let e = engine();
+        for role in ["signature", "initials"] {
+            let (_dir, path) = copy("mixed.pdf");
+            let id = open(&path).await;
+            let mut stamp = annotation("Stamp");
+            stamp.role = Some(serde_json::from_str(&format!("\"{role}\"")).unwrap());
+            let created = e.create_annotation(id.clone(), 1, stamp).await.unwrap();
+            assert_eq!(created.undo_label.unwrap(), format!("Add {role}"));
+            e.save_document(id.clone()).await.unwrap();
+            e.close(id).await.unwrap();
+            let id = open(&path).await;
+            let key = annotations(&id, 1).await.pop().unwrap().id;
+            let moved = e
+                .update_annotation(
+                    id.clone(),
+                    1,
+                    key.clone(),
+                    AnnotationPatch {
+                        rect: Some(rect()),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+            assert_eq!(moved.undo_label.unwrap(), format!("Move {role}"));
+            assert_eq!(
+                e.flatten_annotation(id.clone(), 1, key)
+                    .await
+                    .unwrap()
+                    .undo_label
+                    .unwrap(),
+                format!("Flatten {role}")
+            );
+            e.close_document(id, true).await.unwrap();
+        }
+    })
+}
 #[test]
 fn read_only_error_save_as_and_signature_flatten() {
     block_on(async {
