@@ -93,7 +93,7 @@ export function startSearch(
   let active = true;
   const channel = new Channel<SearchEvent>((event) => {
     if (!active) return;
-    if (event.kind === "done") active = false;
+    if (event.kind === "done" || event.kind === "cancelled") active = false;
     onEvent(event);
   });
   const pending = searchDocument(docId, query, opts, channel);

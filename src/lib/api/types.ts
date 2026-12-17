@@ -108,4 +108,5 @@ export interface SearchHit {
 export type SearchEvent =
   | { kind: "hits"; pageIndex: number; hits: SearchHit[] }
   | { kind: "progress"; pagesSearched: number; pageCount: number }
-  | { kind: "done"; totalHits: number };
+  | { kind: "done"; totalHits: number; truncated: boolean }
+  | { kind: "cancelled" };

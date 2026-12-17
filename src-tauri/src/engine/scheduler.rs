@@ -21,8 +21,15 @@ pub(super) struct Scheduler {
 
 impl Scheduler {
     pub fn cancel_searches(&mut self, matches: impl Fn(&super::search::Search) -> bool) {
-        self.background
-            .retain(|request| !matches!(request, Request::SearchPage(job) if matches(job)));
+        self.background.retain(|request| {
+            if let Request::SearchPage(job) = request
+                && matches(job)
+            {
+                job.cancel();
+                return false;
+            }
+            true
+        });
     }
 
     pub fn push(&mut self, request: Request) {

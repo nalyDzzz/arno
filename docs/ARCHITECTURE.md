@@ -130,7 +130,8 @@ searchDocument(docId: DocId, query: string, opts: { matchCase: boolean; wholeWor
   type SearchEvent =
     | { kind: "hits"; pageIndex: number; hits: { rects: Rect[]; snippet: string }[] }
     | { kind: "progress"; pagesSearched: number; pageCount: number }
-    | { kind: "done"; totalHits: number }
+    | { kind: "done"; totalHits: number; truncated: boolean }
+    | { kind: "cancelled" }
 cancelSearch(searchId: SearchId): Promise<void>
 
 // Launching with files (file association, "Open with", command line) and single instance:
@@ -140,7 +141,7 @@ event "open-paths": { paths: string[] } // a second launch forwarded its PDF pat
 
 Streaming results use `tauri::ipc::Channel`. Later phases extend this contract here first, then in code.
 
-Search IDs are opaque strings. The engine processes starts, cancellations and closes in arrival order before running any more background slices. Each slice opens one page, uses PDFium's native find and segment rectangles, then releases the page before requeueing. Snippets use up to 90 characters near the first segment. Unreadable pages count toward progress with no hits. Only completed searches send `done`. Replacement on the same document, cancellation and close drop the pending slice and channel. The UI helper `startSearch(docId, query, opts, onEvent, onError)` returns a synchronous cleanup function that also suppresses in-flight events.
+Search IDs are opaque strings. The engine processes starts, cancellations and closes in arrival order before running any more background slices. Each slice opens one page, uses PDFium's native find and segment rectangles, then releases the page before requeueing. Snippets use up to 90 UTF-16 units near each match, indexed into one copy of the page text. Results are capped at 1,000 hits per page and 10,000 per search. `done.totalHits` counts delivered hits. `done.truncated` is true if a page omitted hits or the total limit stopped the search before the last page. Unreadable pages count toward progress with no hits. Only completed searches send `done`. Replacement on the same document, cancellation and close send a terminal `cancelled` event and drop the pending slice and channel. The UI helper `startSearch(docId, query, opts, onEvent, onError)` returns a synchronous cleanup function that also suppresses in-flight events.
 
 Ownership while phase 1 is built in parallel: the engine work owns `src-tauri/src/engine/`, `src-tauri/src/commands/`, and `src/lib/api/index.ts` + `types.ts` (wrappers for every command above). The UI work owns the rest of `src/`, and adds new API helpers only as new files under `src/lib/api/` (for example the launch-paths listener).
 

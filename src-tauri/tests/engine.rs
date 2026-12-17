@@ -447,7 +447,10 @@ mod search {
             }
             assert!(matches!(
                 results.last(),
-                Some(SearchEvent::Done { total_hits: 3 })
+                Some(SearchEvent::Done {
+                    total_hits: 3,
+                    truncated: false
+                })
             ));
             for (query, case, word, total) in [
                 ("station", true, false, 0),
@@ -457,7 +460,7 @@ mod search {
             ] {
                 let results = events(id, query, case, word).await;
                 assert!(
-                    matches!(results.last(),Some(SearchEvent::Done{total_hits}) if *total_hits==total),
+                    matches!(results.last(),Some(SearchEvent::Done{total_hits,truncated:false}) if *total_hits==total),
                     "{query} {:?}",
                     results.last()
                 );
@@ -481,6 +484,93 @@ mod search {
                 "{r:?}"
             );
             engine().close(mixed.doc_id).await.unwrap();
+        });
+    }
+
+    fn dense_page() -> String {
+        // 55 lines, 21 occurrences per line = 1,155 matches per page.
+        let line = format!("({}) Tj T* ", "one ".repeat(21));
+        format!("BT /F1 10 Tf 40 750 Td 13 TL {} ET", line.repeat(55))
+    }
+
+    #[test]
+    fn caps_and_snippets() {
+        block_on(async {
+            for (pages, total) in [(2, 2000), (12, 10000)] {
+                let pdf = TestPdf::pages(pages, &dense_page(), false);
+                let doc = engine().open(pdf.path(), None).await.unwrap();
+                let results = events(&doc.doc_id, "e", false, false).await;
+                let mut delivered = 0;
+                for event in &results {
+                    if let SearchEvent::Hits { hits, .. } = event {
+                        assert_eq!(hits.len(), 1000);
+                        assert!(
+                            hits.iter()
+                                .all(|h| h.snippet.contains("one") && h.snippet.len() <= 90)
+                        );
+                        delivered += hits.len();
+                    }
+                }
+                assert_eq!(delivered, total);
+                assert!(
+                    matches!(results.last(),Some(SearchEvent::Done {total_hits,truncated:true}) if *total_hits==total)
+                );
+                engine().close(doc.doc_id).await.unwrap();
+            }
+            let pdf = TestPdf::pages(1, HYPHENATED, false);
+            let doc = engine().open(pdf.path(), None).await.unwrap();
+            let results = events(&doc.doc_id, "exam", false, false).await;
+            let SearchEvent::Hits { hits, .. } = &results[0] else {
+                panic!()
+            };
+            assert!(!hits[0].snippet.contains('\u{2}'));
+            assert!(hits[0].snippet.contains("exam-"), "{hits:?}");
+            engine().close(doc.doc_id).await.unwrap();
+        });
+    }
+
+    #[test]
+    #[ignore = "run with --release --ignored --nocapture for timings"]
+    fn dense_search_budget() {
+        block_on(async {
+            let pdf = TestPdf::pages(500, &dense_page(), false);
+            let doc = engine().open(pdf.path(), None).await.unwrap();
+            let (tx, rx) = mpsc::channel();
+            let start = Instant::now();
+            engine()
+                .search(
+                    doc.doc_id.clone(),
+                    "e".into(),
+                    SearchOptions::default(),
+                    move |event| {
+                        let bytes = serde_json::to_vec(&event).unwrap().len();
+                        tx.send((event, bytes)).is_ok()
+                    },
+                )
+                .await
+                .unwrap();
+            let mut bytes = 0;
+            let mut pages = 0;
+            loop {
+                let (event, n) = rx.recv_timeout(TIMEOUT).unwrap();
+                bytes += n;
+                match event {
+                    SearchEvent::Progress { pages_searched, .. } => pages = pages_searched,
+                    SearchEvent::Done {
+                        total_hits,
+                        truncated,
+                    } => {
+                        eprintln!(
+                            "Dense search {:?}, {bytes} JSON bytes, {pages} pages, {total_hits} hits",
+                            start.elapsed()
+                        );
+                        assert_eq!((pages, total_hits, truncated), (10, 10000, true));
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            engine().close(doc.doc_id).await.unwrap();
         });
     }
 
@@ -539,6 +629,10 @@ mod search {
             cancel.await.unwrap();
             assert!(matches!(
                 rx.recv_timeout(TIMEOUT),
+                Ok(SearchEvent::Cancelled)
+            ));
+            assert!(matches!(
+                rx.recv_timeout(TIMEOUT),
                 Err(mpsc::RecvTimeoutError::Disconnected)
             ));
 
@@ -548,7 +642,14 @@ mod search {
             resume.send(()).unwrap();
             assert!(matches!(
                 replacement.await.last(),
-                Some(SearchEvent::Done { total_hits: 3 })
+                Some(SearchEvent::Done {
+                    total_hits: 3,
+                    truncated: false
+                })
+            ));
+            assert!(matches!(
+                rx.recv_timeout(TIMEOUT),
+                Ok(SearchEvent::Cancelled)
             ));
             assert!(matches!(
                 rx.recv_timeout(TIMEOUT),
@@ -560,6 +661,10 @@ mod search {
             submit(close.as_mut());
             resume.send(()).unwrap();
             close.await.unwrap();
+            assert!(matches!(
+                rx.recv_timeout(TIMEOUT),
+                Ok(SearchEvent::Cancelled)
+            ));
             assert!(matches!(
                 rx.recv_timeout(TIMEOUT),
                 Err(mpsc::RecvTimeoutError::Disconnected)
@@ -602,7 +707,11 @@ mod search {
             assert_eq!(pixels.width, 612);
             resume.send(()).unwrap();
             loop {
-                if let SearchEvent::Done { total_hits } = rx.recv_timeout(TIMEOUT).unwrap() {
+                if let SearchEvent::Done {
+                    total_hits,
+                    truncated: false,
+                } = rx.recv_timeout(TIMEOUT).unwrap()
+                {
                     assert_eq!(total_hits, 1000);
                     eprintln!("999 remaining pages + render: {:?}", start.elapsed());
                     break;
