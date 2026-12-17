@@ -506,3 +506,145 @@ fn cross_page_radio_choice_values_page_flatten_and_xfa() {
         e.close(id).await.unwrap();
     });
 }
+
+#[test]
+fn encrypted_incremental_keeps_password_and_prior_bytes() {
+    block_on(async {
+        let e = engine();
+        for name in ["aes128.pdf", "password.pdf", "rc4.pdf", "owner.pdf"] {
+            let (_dir, path) = copy(name);
+            let original = fs::read(&path).unwrap();
+            let password = (name != "owner.pdf").then(|| "recto".to_string());
+            let doc = e.open(path.clone(), password.clone()).await.unwrap();
+            let id = doc.doc_id;
+            e.create_annotation(id.clone(), 0, annotation("Square"))
+                .await
+                .unwrap();
+            e.save_document(id.clone()).await.unwrap();
+            e.close(id).await.unwrap();
+            let saved = fs::read(&path).unwrap();
+            assert!(saved.starts_with(&original));
+            assert!(!saved[original.len()..].windows(5).any(|w| w == b"Recto"));
+            if password.is_some() {
+                assert_eq!(
+                    e.open(path.clone(), None).await.unwrap_err().code,
+                    ErrorCode::PasswordRequired
+                );
+            }
+            let doc = e.open(path, password).await.unwrap();
+            assert!(doc.is_encrypted);
+            assert_eq!(annotations(&doc.doc_id, 0).await[0].author, "Recto");
+            e.close(doc.doc_id).await.unwrap();
+        }
+    });
+}
+
+#[test]
+fn failed_edits_and_save_keep_the_live_document_and_history() {
+    block_on(async {
+        let e = engine();
+        let (dir, path) = copy("mixed.pdf");
+        let id = open(&path).await;
+        let mut bad = annotation("Stamp");
+        bad.props.image_png = Some(vec![1, 2, 3]);
+        assert_eq!(
+            e.create_annotation(id.clone(), 0, bad)
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::InvalidEdit
+        );
+        assert!(!e.get_edit_state(id.clone()).await.unwrap().can_undo);
+        let base = fs::read(&path).unwrap();
+        e.create_annotation(id.clone(), 2, annotation("Circle"))
+            .await
+            .unwrap();
+        assert_eq!(
+            e.save_document_as(
+                id.clone(),
+                dir.path()
+                    .join("missing/bad.pdf")
+                    .to_string_lossy()
+                    .into_owned(),
+                SaveOptions::default()
+            )
+            .await
+            .unwrap_err()
+            .code,
+            ErrorCode::SaveFailed
+        );
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let blocker = fs::File::options()
+                .read(true)
+                .share_mode(1)
+                .open(&path)
+                .unwrap();
+            assert_eq!(
+                e.save_document(id.clone()).await.unwrap_err().code,
+                ErrorCode::SaveFailed
+            );
+            drop(blocker);
+        }
+        assert_eq!(fs::read(&path).unwrap(), base);
+        assert!(e.get_edit_state(id.clone()).await.unwrap().dirty);
+        assert_eq!(annotations(&id, 2).await.len(), 1);
+        e.save_document(id.clone()).await.unwrap();
+        e.save_document(id.clone()).await.unwrap();
+        e.undo(id.clone()).await.unwrap();
+        assert!(annotations(&id, 2).await.is_empty());
+        let state = e
+            .create_annotation(id.clone(), 3, annotation("Square"))
+            .await
+            .unwrap();
+        assert!(!state.can_redo && state.dirty);
+        e.save_document(id.clone()).await.unwrap();
+        e.close(id).await.unwrap();
+        let id = open(&path).await;
+        assert!(annotations(&id, 2).await.is_empty());
+        assert_eq!(annotations(&id, 3).await.len(), 1);
+        e.close(id).await.unwrap();
+    })
+}
+
+#[test]
+fn notes_anchor_at_the_display_top_left_on_all_rotations() {
+    block_on(async {
+        let (_dir, path) = copy("mixed.pdf");
+        let id = open(&path).await;
+        for (page, width) in [612, 400, 360, 320].into_iter().enumerate() {
+            let page = page as u32;
+            let key = engine()
+                .create_annotation(id.clone(), page, annotation("Text"))
+                .await
+                .unwrap()
+                .annotation_id
+                .unwrap();
+            let shown = pixels(&id, page, false).await;
+            let hidden = pixels(&id, page, true).await;
+            let mut count = 0;
+            for (i, (p, q)) in shown
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(hidden.as_chunks::<4>().0)
+                .enumerate()
+            {
+                if p != q {
+                    assert!((100..170).contains(&(i % width)) && (100..130).contains(&(i / width)));
+                    count += 1;
+                }
+            }
+            assert!(count > 1000);
+            engine()
+                .flatten_annotation(id.clone(), page, key)
+                .await
+                .unwrap();
+            let flat = pixels(&id, page, false).await;
+            assert!(flat != hidden);
+            assert!(flat[4 * (110 * width + 110) + 2] > flat[4 * (110 * width + 110)]);
+        }
+        engine().close_document(id, true).await.unwrap();
+    });
+}

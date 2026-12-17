@@ -112,16 +112,26 @@ impl Editor {
         let coords = |key: &[u8]| points(display, get(key));
         let subtype = string(b"Subtype");
         let flags = get(b"F").and_then(|o| o.as_i64().ok()).unwrap_or(0);
+        let rect = if flags & 16 != 0 {
+            let [x, y, u, v] = numbers(get(b"Rect")).try_into().unwrap_or([0.; 4]);
+            let anchor = display.point(x.min(u), y.max(v));
+            Rect {
+                x: anchor.x,
+                y: anchor.y,
+                width: (x - u).abs(),
+                height: (y - v).abs(),
+            }
+        } else {
+            display_rect(display, get(b"Rect"))
+        };
         let endings = get(b"LE").and_then(|o| o.as_array().ok());
-        let read_only = direct
-            || !SUPPORTED.contains(&subtype.as_str())
-            || flags & (64 | 128 | 512) != 0
-            || (subtype == "Stamp" && !dict.has(b"RectoImage") && dict.has(b"AP"));
+        let read_only =
+            direct || !SUPPORTED.contains(&subtype.as_str()) || flags & (64 | 128 | 512) != 0;
         Annotation {
             id,
             read_only,
             subtype,
-            rect: display_rect(display, get(b"Rect")),
+            rect,
             color: color(&numbers(get(b"C"))),
             opacity: number(b"CA", 1.),
             stroke_width: get(b"BS")
@@ -308,7 +318,21 @@ impl Annotation {
 
     fn write(&self, display: Display, dict: &mut Dictionary) {
         let r = self.rect;
-        let [x, y, w, h] = user_box(display, r);
+        // Sticky notes are fixed-orientation icons in readers that implicitly
+        // apply NoZoom and NoRotate. State both flags and anchor the top left.
+        let flags = dict.get(b"F").and_then(Object::as_i64).unwrap_or_default();
+        let flags = if self.subtype == "Text" {
+            flags | 8 | 16
+        } else {
+            flags
+        };
+        dict.set("F", flags);
+        let [x, y, w, h] = if flags & 16 != 0 {
+            let anchor = display.user(Point { x: r.x, y: r.y });
+            [anchor.x, anchor.y - r.height, r.width, r.height]
+        } else {
+            user_box(display, r)
+        };
         dict.set(
             "Rect",
             vec![x.into(), y.into(), (x + w).into(), (y + h).into()],
@@ -430,7 +454,7 @@ impl Document {
         change.label.push_str(&format!(" {label}"));
         if let Some(flatten) = remove {
             if flatten {
-                flatten::paint(editor, &mut change, page, &dict)?;
+                flatten::paint(editor, &mut change, page, &dict, display.rotation)?;
             }
         } else {
             let png = patch.image_png.take();
@@ -462,15 +486,18 @@ impl Engine {
         self.document(doc_id, move |doc| {
             let display = doc.geometry(page)?;
             let editor = doc.editor()?;
+            // Only indirect entries are mutable. The ordinal among direct
+            // entries therefore survives insertion and removal of other notes.
+            let mut direct = 0;
             Ok(editor
                 .annots(page)?
                 .iter()
-                .enumerate()
-                .filter_map(|(i, o)| {
+                .filter_map(|o| {
                     let key = o.as_reference().ok();
-                    let id = key
-                        .map(object_id)
-                        .unwrap_or_else(|| format!("direct:{page}:{i}"));
+                    let id = key.map(object_id).unwrap_or_else(|| {
+                        direct += 1;
+                        format!("direct:{page}:{direct}")
+                    });
                     Some(editor.annotation(
                         display,
                         editor.resolve(o)?.as_dict().ok()?,

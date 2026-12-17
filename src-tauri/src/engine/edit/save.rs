@@ -126,7 +126,10 @@ impl Document {
             Ok(handle) => drop(handle),
             Err(err) => {
                 editor.lock = locked(&self.path).ok();
-                return Err(io_error(err.error));
+                return Err(failed(format!(
+                    "Could not replace the destination: {}",
+                    err.error
+                )));
             }
         }
         // The rename committed. Never report a retryable save failure after this point.

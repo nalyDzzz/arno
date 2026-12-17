@@ -408,8 +408,16 @@ impl Document {
         } else {
             None
         };
+        // A merged widget/field without kids is local to the requested page.
+        let only = match (&target, owner) {
+            (Some((page, _, _)), Some(key)) if !editor.dict(key)?.has(b"Kids") => Some(*page),
+            _ => None,
+        };
         let mut matched = false;
-        for page in 0..editor.pages.len() as u32 {
+        let range = only
+            .map(|page| page..page + 1)
+            .unwrap_or(0..editor.pages.len() as u32);
+        for page in range {
             for w in editor.widgets(page, None)? {
                 let value = match &target {
                     Some((_, _, value)) if owner == Some(w.owner) => value,
@@ -422,6 +430,14 @@ impl Document {
                     .export_value
                     .as_ref()
                     .is_none_or(|s| s == value || value == "Off");
+                if w.field.value == *value
+                    && w.field
+                        .export_value
+                        .as_ref()
+                        .is_none_or(|v| w.field.checked == Some(v == value))
+                {
+                    continue;
+                }
                 w.fill(editor, &mut change, value)?;
             }
         }
@@ -529,7 +545,7 @@ impl Document {
                     {
                         w.appearance(editor, &mut change, &mut d, &w.field.value)?;
                     }
-                    flatten::paint(editor, &mut change, index, &d)?;
+                    flatten::paint(editor, &mut change, index, &d, 0)?;
                 }
                 detach(editor, &mut change, w.key, &mut removed)?;
             }

@@ -212,7 +212,35 @@ pub(super) fn make(
             a.font_size,
         )?),
         "Stamp" => {
+            // Imported stamps can contain arbitrary vector or image resources.
+            // Wrap their original normal appearance without decoding its contents.
+            if png.is_none() && !dict.has(b"RectoImage") && dict.has(b"AP") {
+                let key = dict
+                    .get(b"RectoSource")
+                    .and_then(Object::as_reference)
+                    .ok()
+                    .or_else(|| flatten::selected(editor, dict))
+                    .ok_or_else(|| invalid("Missing stamp appearance"))?;
+                let stream = editor
+                    .object(key)
+                    .and_then(|o| o.as_stream().ok())
+                    .ok_or_else(|| invalid("Invalid stamp appearance"))?;
+                let [sx, sy, x, y] = flatten::placement(editor, dict, stream)?;
+                let [l, b, r, t]: [f32; 4] = numbers(dict.get(b"Rect").ok())
+                    .try_into()
+                    .map_err(|_| invalid("Missing stamp bounds"))?;
+                dict.set("RectoSource", key);
+                resources.set("XObject", dictionary! {"Original"=>key});
+                let bbox = vec![0.into(), 0.into(), (r - l).into(), (t - b).into()];
+                let draw = format!(
+                    "q /GS gs {sx} 0 0 {sy} {} {} cm /Original Do Q",
+                    x - l,
+                    y - b
+                );
+                return Ok(change.add(Stream::new(dictionary!{"Type"=>"XObject","Subtype"=>"Form","BBox"=>bbox,"Resources"=>resources},draw.into_bytes())));
+            }
             let key = if let Some(bytes) = png {
+                dict.remove(b"RectoSource");
                 let key = image(change, bytes)?;
                 dict.set("RectoImage", key);
                 key
@@ -232,5 +260,10 @@ pub(super) fn make(
             }
         }
     }
-    Ok(change.add(form(w, h, display.rotation, resources, ops)))
+    let rotation = if dict.get(b"F").and_then(Object::as_i64).unwrap_or(0) & 16 != 0 {
+        0
+    } else {
+        display.rotation
+    };
+    Ok(change.add(form(w, h, rotation, resources, ops)))
 }

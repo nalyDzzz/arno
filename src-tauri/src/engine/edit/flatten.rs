@@ -38,7 +38,7 @@ fn resources(editor: &Editor, page: &Dictionary) -> Result<Dictionary> {
 }
 
 // Fit the transformed appearance box to /Rect just as an annotation renderer does.
-fn placement(editor: &Editor, d: &Dictionary, stream: &Stream) -> Result<[f32; 4]> {
+pub(super) fn placement(editor: &Editor, d: &Dictionary, stream: &Stream) -> Result<[f32; 4]> {
     let [l, b, r, t]: [f32; 4] = numbers(editor.get(&stream.dict, b"BBox"))
         .try_into()
         .map_err(|_| invalid("Missing appearance bounds"))?;
@@ -59,7 +59,13 @@ fn placement(editor: &Editor, d: &Dictionary, stream: &Stream) -> Result<[f32; 4
     Ok(matrix)
 }
 
-pub(super) fn paint(editor: &Editor, change: &mut Change, page: u32, d: &Dictionary) -> Result<()> {
+pub(super) fn paint(
+    editor: &Editor,
+    change: &mut Change,
+    page: u32,
+    d: &Dictionary,
+    rotation: u16,
+) -> Result<()> {
     let key =
         selected(editor, d).ok_or_else(|| unsupported("Cannot flatten a missing appearance"))?;
     let stream = change
@@ -96,7 +102,20 @@ pub(super) fn paint(editor: &Editor, change: &mut Change, page: u32, d: &Diction
             _ => return Err(invalid("Invalid page contents")),
         }
     }
-    let draw = format!("\nQ q {sx} 0 0 {sy} {x} {y} cm /{name} Do Q\n");
+    let mut turn = String::new();
+    if rotation != 0 && d.get(b"F").and_then(Object::as_i64).unwrap_or(0) & 16 != 0 {
+        let [l, b, r, t]: [f32; 4] = numbers(editor.get(d, b"Rect"))
+            .try_into()
+            .map_err(|_| invalid("Missing annotation bounds"))?;
+        let (ax, ay) = (l.min(r), b.max(t));
+        turn = match rotation {
+            90 => format!("0 1 -1 0 {} {} cm ", ax + ay, ay - ax),
+            180 => format!("-1 0 0 -1 {} {} cm ", ax * 2., ay * 2.),
+            270 => format!("0 -1 1 0 {} {} cm ", ax - ay, ay + ax),
+            _ => String::new(),
+        }
+    }
+    let draw = format!("\nQ q {turn}{sx} 0 0 {sy} {x} {y} cm /{name} Do Q\n");
     contents.push(
         change
             .add(Stream::new(Dictionary::new(), draw.into_bytes()))
