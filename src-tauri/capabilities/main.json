@@ -15,13 +15,19 @@
     "core:window:allow-set-fullscreen",
     "core:window:allow-set-title",
     "dialog:allow-open",
-    "store:default",
+    "store:allow-get-store",
+    "store:allow-get",
+    "store:allow-set",
+    "store:allow-save",
     "opener:allow-reveal-item-in-dir",
     {
       "identifier": "fs:allow-exists",
       "allow": [
         {
-          "path": "**"
+          "path": "**/*.pdf"
+        },
+        {
+          "path": "**/*.PDF"
         }
       ]
     }

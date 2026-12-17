@@ -6,6 +6,7 @@ mod commands;
 use recto::engine::Engine;
 use tauri::Manager;
 use tauri_plugin_frame::WebviewWindowExt;
+use tauri_plugin_store::StoreExt;
 
 fn main() {
     tauri::Builder::default()
@@ -23,6 +24,8 @@ fn main() {
         )
         .setup(|app| {
             app.manage(Engine::start(app.path().resource_dir()?)?);
+            // The UI may only open this store; it cannot load one at another path.
+            app.store("recto.json")?;
             if let Some(window) = app.get_webview_window("main") {
                 window.create_overlay_titlebar()?;
             }
