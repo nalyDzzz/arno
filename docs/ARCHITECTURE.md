@@ -515,6 +515,7 @@ removes Recto content stamps only.
 
 - `pnpm tauri build` produces an NSIS installer. MSI is deferred. The installer downloads the WebView2 bootstrapper if needed. The main window is built explicitly from its configuration so startup can report WebView2 and PDFium errors in a native Windows message box. PDFium is shipped as a Tauri resource next to the binary.
 - `scripts/fetch-pdfium.ps1` downloads a pinned release from bblanchon/pdfium-binaries, verifies its SHA-256, and extracts it to `src-tauri/vendor/pdfium/`. The pinned version must match the `pdfium-render` feature flag for that PDFium API version.
+- `pnpm fetch-qpdf` verifies the official Windows x64 archive, runtime files and Apache license by SHA-256. Bundle only the CLI, its DLLs and license under `qpdf/`. Run this helper as a separate process.
 - File association for `.pdf`, single-instance (a second launch opens the file as a new tab in the running window).
 
 ## Decisions log

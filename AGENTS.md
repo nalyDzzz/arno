@@ -21,6 +21,7 @@ docs/                architecture, roadmap, design
 ```powershell
 pnpm install
 pnpm fetch-pdfium                 # once, and after the pinned version changes
+pnpm fetch-qpdf                   # once, and after the qpdf pin changes
 pnpm tauri dev                    # run the app
 pnpm typecheck; pnpm lint; pnpm test
 cargo fmt --manifest-path src-tauri/Cargo.toml

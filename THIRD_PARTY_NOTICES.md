@@ -15,6 +15,18 @@ Abseil, AGG, Dragonbox, fast_float, FreeType, HarfBuzz, Highway, ICU, Little CMS
 libjpeg-turbo and IJG, libpng, LLVM libc, OpenJPEG, simdutf and zlib.
 For source builds these files are in `src-tauri/vendor/pdfium/` after `pnpm fetch-pdfium`.
 
+## qpdf
+
+Recto ships [qpdf 12.4.3 for Windows x64](https://github.com/qpdf/qpdf/releases/tag/v12.4.3)
+under the Apache License, Version 2.0. Copyright (c) 2005–2021 Jay Berkenbilt
+and (c) 2022–2026 Jay Berkenbilt and Manfred Holger. The installer includes
+the full license in `qpdf/LICENSE.txt`. The executable and qpdf30.dll come
+from the unmodified official mingw64 archive (SHA-256 below), together with
+the GCC runtime libraries libgcc and libstdc++ (GPLv3 with GCC Runtime
+Library Exception) and MinGW-w64 winpthreads.
+
+    A57BCFB65B55586401A53A70A723C5AB831CBFCD88333ED230E401BA10B885FB
+
 ## Other components
 
 - Tauri, its API, CLI and dialog plugin, pdfium-render, image, png, serde, serde_json and serde_urlencoded (MIT or Apache-2.0)

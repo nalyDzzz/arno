@@ -53,6 +53,7 @@
       "icons/icon.ico"
     ],
     "resources": {
+      "vendor/qpdf/": "qpdf/",
       "vendor/pdfium/": "pdfium/",
       "../LICENSE": "LICENSE",
       "../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md"
