@@ -61,7 +61,7 @@
   /* Color: text and icons                                              */
   /* ------------------------------------------------------------------ */
 
-  --color-text: light-dark(#1a1b1e, #f2f3f5); /* 16.2:1 / 13.0:1 on chrome */
+  --color-text: light-dark(#1a1b1e, #f2f3f5); /* 16.2:1 / 12.7:1 on chrome */
   --color-text-secondary: light-dark(#5b6169, #b3b8bf); /* 5.9:1 / 7.1:1 */
   --color-text-disabled: light-dark(#a0a5ac, #686d75); /* exempt from AA */
   --color-text-on-accent: light-dark(#ffffff, #0a2a30); /* 6.3:1 / 7.4:1 */
@@ -226,12 +226,12 @@
   --size-sidebar-width: 216px; /* default; resizable */
   --size-sidebar-min: 168px;
   --size-sidebar-max: 400px;
-  --size-sidebar-rail: 40px; /* sidebar view switcher (vertical icon rail) */
+  --size-sidebar-header: 40px; /* sidebar view switcher row */
   --size-panel-width: 360px; /* right panels: comments, AI assistant */
   --size-thumbnail-width: 120px; /* sidebar thumbnail (page box) */
   --size-grid-thumbnail-width: 176px; /* Organize grid default; slider 96-320 */
   --size-menu-item: 32px;
-  --size-list-item: 32px;
+  --size-list-item: 28px; /* outline rows, recent files use --size-control-large */
   --size-dialog-width: 440px;
   --size-toast-width: 360px;
 
