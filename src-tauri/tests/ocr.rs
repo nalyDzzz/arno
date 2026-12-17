@@ -18,8 +18,8 @@ fn fixture(name: &str) -> String {
 
 // Rasterize standard Helvetica through the real engine, then put only that
 // image in a fresh PDF. No fonts, native text or external test tools needed.
-async fn image_only(engine: &Engine, dir: &std::path::Path) -> DocId {
-    let path = dir.join("test.pdf");
+async fn image_only(engine: &Engine, dir: &std::path::Path, rotation: i32) -> DocId {
+    let path = dir.join(format!("test-{rotation}.pdf"));
     let mut pixels: Option<Pixels> = None;
     for image in [false, true] {
         let mut file = Document::with_version("1.7");
@@ -35,7 +35,14 @@ async fn image_only(engine: &Engine, dir: &std::path::Path) -> DocId {
             ));
             (
                 dictionary! {"XObject"=>dictionary!{"Im"=>image}},
-                "q 400 0 0 200 0 0 cm /Im Do Q",
+                // Counter-rotate the image so all four pages should produce
+                // identical upright display boxes through the real renderer.
+                match rotation {
+                    90 => "q 0 400 -200 0 200 0 cm /Im Do Q",
+                    180 => "q -400 0 0 -200 400 200 cm /Im Do Q",
+                    270 => "q 0 -400 200 0 0 400 cm /Im Do Q",
+                    _ => "q 400 0 0 200 0 0 cm /Im Do Q",
+                },
             )
         } else {
             let font = file.add_object(
@@ -47,9 +54,15 @@ async fn image_only(engine: &Engine, dir: &std::path::Path) -> DocId {
             )
         };
         let contents = file.add_object(Stream::new(dictionary! {}, content.as_bytes().to_vec()));
+        let rotate = if image { rotation } else { 0 };
+        let (width, height) = if rotate % 180 == 0 {
+            (400, 200)
+        } else {
+            (200, 400)
+        };
         let page = file.add_object(dictionary! {
             "Type"=>"Page","Parent"=>pages,"Resources"=>resources,"Contents"=>contents,
-            "MediaBox"=>vec![0.into(),0.into(),400.into(),200.into()]
+            "Rotate"=>rotate,"MediaBox"=>vec![0.into(),0.into(),width.into(),height.into()]
         });
         file.set_object(
             pages,
@@ -163,13 +176,67 @@ fn windows_scans_and_generated_page() {
         engine.close(scan).await.unwrap();
 
         let temp = tempfile::tempdir().unwrap();
-        let generated = image_only(&engine, temp.path()).await;
+        let generated = image_only(&engine, temp.path(), 0).await;
         let page = recognize(&engine, &generated, options()).await;
         let line = &page.lines[0];
         assert_eq!(line.text, "Bright ocean waves");
         assert!((37.0..45.).contains(&line.rect.x) && (50.0..60.).contains(&line.rect.y));
         assert!((100.0..113.).contains(&line.words[1].rect.x));
         assert!((52.0..65.).contains(&line.words[1].rect.y));
+        let overlay = engine.page_text(generated.clone(), 0, None).await.unwrap();
+        assert_eq!(overlay.source, TextSource::Ocr);
+        assert_eq!(overlay.runs.len(), 3);
+        assert_eq!(overlay.runs[0].text, "Bright ");
+        assert!(!overlay.runs[0].eol && overlay.runs[2].eol);
+        for (word, run) in line.words.iter().zip(overlay.runs) {
+            let [a, b, ..] = word.quad;
+            assert_eq!(run.width, (b.x - a.x).hypot(b.y - a.y));
+            assert!(run.baseline > 0. && run.baseline <= run.height);
+        }
+        let selection = engine
+            .selection(
+                generated.clone(),
+                0,
+                line.words[2].quad[0],
+                line.words[1].quad[0],
+            )
+            .await
+            .unwrap();
+        assert_eq!(selection.text, "ocean waves");
+        assert_eq!(selection.quads, [line.words[1].quad, line.words[2].quad]);
+        let (tx, rx) = mpsc::channel();
+        engine
+            .search(
+                generated.clone(),
+                "OCEAN waves".into(),
+                SearchOptions {
+                    match_case: false,
+                    whole_word: true,
+                },
+                move |e| tx.send(e).is_ok(),
+            )
+            .await
+            .unwrap();
+        let SearchEvent::Hits {
+            page_index: 0,
+            hits,
+        } = rx.recv_timeout(TIMEOUT).unwrap()
+        else {
+            panic!("missing OCR hits")
+        };
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].snippet, line.text);
+        assert_eq!(hits[0].rects, [line.words[1].rect, line.words[2].rect]);
+        for rotation in [90, 180, 270] {
+            let id = image_only(&engine, temp.path(), rotation).await;
+            let rotated = recognize(&engine, &id, options()).await;
+            assert_eq!(rotated.lines[0].text, line.text);
+            for (actual, expected) in rotated.lines[0].words.iter().zip(&line.words) {
+                assert!((actual.rect.x - expected.rect.x).abs() < 2.);
+                assert!((actual.rect.y - expected.rect.y).abs() < 2.);
+            }
+            engine.close(id).await.unwrap();
+        }
 
         let (tx, rx) = mpsc::channel();
         // Pause delivery after a bad index, then cancel before the next
@@ -222,6 +289,9 @@ fn windows_scans_and_generated_page() {
             .await
             .unwrap();
         assert!(engine.page_needs_ocr(generated.clone(), 0).await.unwrap());
+        let cleared = engine.page_text(generated.clone(), 0, None).await.unwrap();
+        assert_eq!(cleared.source, TextSource::Native);
+        assert!(cleared.runs.is_empty());
         engine.undo(generated.clone()).await.unwrap();
         assert!(engine.page_needs_ocr(generated.clone(), 0).await.unwrap());
         engine.close(generated).await.unwrap();

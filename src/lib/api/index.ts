@@ -19,6 +19,10 @@ import type {
   DocId,
   CloseRequest,
   DocumentInfo,
+  OcrEvent,
+  OcrJobId,
+  OcrLanguages,
+  OcrOptions,
   OutlineItem,
   PageLink,
   PageText,
@@ -160,6 +164,31 @@ export function getPageText(
     view,
     generation,
   });
+}
+
+export function ocrLanguages() {
+  return invoke<OcrLanguages>("ocrLanguages", {});
+}
+
+export function pageNeedsOcr(docId: DocId, pageIndex: number) {
+  return invoke<boolean>("pageNeedsOcr", { docId, pageIndex });
+}
+
+export function ocrChannel(handle: (event: OcrEvent) => void) {
+  return new Channel<OcrEvent>(handle);
+}
+
+export function recognizePages(
+  docId: DocId,
+  pages: readonly number[] | "all",
+  options: OcrOptions,
+  onEvent: Channel<OcrEvent>,
+) {
+  return invoke<OcrJobId>("recognizePages", { docId, pages, options, onEvent });
+}
+
+export function cancelOcr(jobId: OcrJobId) {
+  return invoke<void>("cancelOcr", { jobId });
 }
 
 export function printChannel(handle: (event: PrintEvent) => void) {

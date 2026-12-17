@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 mod cache;
 mod layout;
+mod view;
 mod windows_ocr;
 pub(super) use cache::Cache;
 pub use windows_ocr::ocr_languages;

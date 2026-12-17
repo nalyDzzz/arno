@@ -137,8 +137,42 @@ export interface TextRun extends Rect {
   eol: boolean;
 }
 export interface PageText {
+  source: "native" | "ocr";
   runs: TextRun[];
 }
+
+export type OcrJobId = string;
+export interface OcrLanguages {
+  languages: { tag: string; name: string }[];
+  defaultLanguage: string | null;
+}
+export interface OcrOptions {
+  language?: string;
+  dpi?: number;
+}
+export interface OcrWord {
+  text: string;
+  rect: Rect;
+  quad: Quad;
+}
+export interface OcrLine {
+  text: string;
+  rect: Rect;
+  words: OcrWord[];
+}
+export interface OcrPage {
+  pageIndex: number;
+  revision: number;
+  language: string;
+  textAngle: number | null;
+  lines: OcrLine[];
+}
+export type OcrEvent =
+  | { kind: "page"; page: OcrPage }
+  | { kind: "error"; pageIndex: number; error: AppError }
+  | { kind: "progress"; pagesProcessed: number; pageCount: number }
+  | { kind: "done" }
+  | { kind: "cancelled" };
 
 export type SearchId = string;
 export interface SearchOptions {
