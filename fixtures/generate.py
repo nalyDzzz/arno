@@ -118,8 +118,182 @@ with pikepdf.open(ROOT / "text.pdf") as source:
     source.save(ROOT / "password.pdf", encryption=pikepdf.Encryption(owner="owner", user="recto", R=6))
 
 (ROOT / "corrupt.pdf").write_bytes((ROOT / "text.pdf").read_bytes()[:48])
+
+# Review cases. The signing key is generated in memory and never saved.
+from pikepdf import Name, Dictionary, Array, String
+import pymupdf
+
+def P(name):
+    return ROOT / name
+
+
+def base_doc(n=3, rotate=None):
+    pdf = pikepdf.new()
+    font = pdf.make_indirect(Dictionary(Type=Name.Font, Subtype=Name.Type1, BaseFont=Name.Helvetica))
+    for i in range(n):
+        pdf.add_blank_page(page_size=(612, 792))
+        page = pdf.pages[i]
+        page.obj.Resources = Dictionary(Font=Dictionary(F1=font))
+        page.obj.Contents = pdf.make_stream(f"BT /F1 24 Tf 72 700 Td (Page {i+1}) Tj ET".encode())
+        if rotate:
+            page.obj.Rotate = rotate
+    pdf.docinfo[Name.Title] = "Review corpus"
+    return pdf
+
+
+def classic(name, **kw):
+    pdf = base_doc(**kw)
+    pdf.save(P(name), object_stream_mode=pikepdf.ObjectStreamMode.disable, qdf=False)
+
+
+classic("classic.pdf")
+base_doc().save(P("objstm.pdf"), object_stream_mode=pikepdf.ObjectStreamMode.generate)
+base_doc().save(P("linearized.pdf"), linearize=True)
+base_doc().save(P("aes256_owner_only.pdf"), encryption=pikepdf.Encryption(user="", owner="owner", R=6,
+                allow=pikepdf.Permissions(modify_annotation=False, modify_other=False, modify_form=False)))
+
+data = P("classic.pdf").read_bytes()
+P("prefixed.pdf").write_bytes(b"HTTP/1.1 200 OK\r\n\r\n" + data)
+i = data.index(b"\n") + 1
+P("broken_xref.pdf").write_bytes(data[:i] + b"%" + b"x" * 40 + b"\n" + data[i:])
+with pymupdf.open(P("classic.pdf")) as doc:
+    doc.save(P("prior_update.pdf"))
+with pymupdf.open(P("prior_update.pdf")) as doc:
+    doc[0].add_text_annot((300, 300), "earlier update")
+    doc.saveIncr()
+
+# Hybrid-reference file: classic table for objects 0..N plus an XRefStm that
+# holds one extra object (the Info dictionary) in an object stream.
+def hybrid():
+    objs = {}
+    objs[1] = b"<< /Type /Catalog /Pages 2 0 R >>"
+    objs[2] = b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>"
+    content = b"BT /F1 24 Tf 72 700 Td (Hybrid) Tj ET"
+    objs[3] = b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>"
+    objs[4] = b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream"
+    objs[5] = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
+    # object 6 lives in object stream 7, only visible via XRefStm
+    inner = b"<< /Title (Hybrid info) >>"
+    header = b"6 0 "
+    objstm = header + inner
+    objs[7] = b"<< /Type /ObjStm /N 1 /First %d /Length %d >>\nstream\n" % (len(header), len(objstm)) + objstm + b"\nendstream"
+    out_b = bytearray(b"%PDF-1.5\n%\xe2\xe3\xcf\xd3\n")
+    offsets = {}
+    for n in sorted(objs):
+        offsets[n] = len(out_b)
+        out_b += b"%d 0 obj\n" % n + objs[n] + b"\nendobj\n"
+    # xref stream (object 8) with entries for 6 (in objstm 7) and 8 itself
+    xs_off = len(out_b)
+    rows = b"\x02" + (7).to_bytes(2, "big") + (0).to_bytes(2, "big")
+    rows += b"\x01" + xs_off.to_bytes(2, "big") + (0).to_bytes(2, "big")
+    xs = b"<< /Type /XRef /Size 9 /W [1 2 2] /Index [6 1 8 1] /Length %d >>\nstream\n" % len(rows) + rows + b"\nendstream"
+    out_b += b"8 0 obj\n" + xs + b"\nendobj\n"
+    xref_off = len(out_b)
+    out_b += b"xref\n0 6\n0000000000 65535 f \n"
+    for n in range(1, 6):
+        out_b += b"%010d 00000 n \n" % offsets[n]
+    out_b += b"7 1\n%010d 00000 n \n" % offsets[7]
+    out_b += b"trailer\n<< /Size 9 /Root 1 0 R /Info 6 0 R /XRefStm %d >>\nstartxref\n%d\n%%%%EOF\n" % (xs_off, xref_off)
+    P("hybrid.pdf").write_bytes(out_b)
+hybrid()
+
+# Forms -------------------------------------------------------------------
+def form_doc(name, rotate=None, need=True):
+    pdf = base_doc(1, rotate=rotate)
+    helv = pdf.make_indirect(Dictionary(Type=Name.Font, Subtype=Name.Type1, BaseFont=Name.Helvetica, Encoding=Name.WinAnsiEncoding))
+    page = pdf.pages[0]
+    fields = Array()
+    annots = Array()
+    for i, val in enumerate(["Alice", "Bob", "Carol"]):
+        rect = [72, 600 - i * 60, 372, 630 - i * 60] if not rotate else [72 + i * 60, 72, 102 + i * 60, 372]
+        f = Dictionary(Type=Name.Annot, Subtype=Name.Widget, FT=Name.Tx, T=String(f"f{i}"), V=String(val),
+                       Rect=rect, F=4, DA=String("/Helv 12 Tf 0 g"), P=page.obj)
+        if rotate:
+            f.MK = Dictionary(R=rotate)
+        f = pdf.make_indirect(f)
+        fields.append(f)
+        annots.append(f)
+    page.obj.Annots = annots
+    pdf.Root.AcroForm = pdf.make_indirect(Dictionary(Fields=fields, NeedAppearances=need, DA=String("/Helv 0 Tf 0 g"),
+                                                     DR=Dictionary(Font=Dictionary(Helv=helv))))
+    pdf.save(P(name))
+
+form_doc("needappearances.pdf")
+form_doc("rotated_form.pdf", rotate=90)
+
+# Checkbox whose on-state is "On" and that has no Off appearance.
+def checkbox():
+    pdf = base_doc(1)
+    page = pdf.pages[0]
+    on = pdf.make_stream(b"0 0 1 rg 2 2 16 16 re f", Type=Name.XObject, Subtype=Name.Form, BBox=[0, 0, 20, 20])
+    cb = pdf.make_indirect(Dictionary(Type=Name.Annot, Subtype=Name.Widget, FT=Name.Btn, T=String("agree"), V=Name.On,
+                                      AS=Name.On, Rect=[72, 500, 92, 520], F=4, AP=Dictionary(N=Dictionary(On=on)), P=page.obj))
+    page.obj.Annots = Array([cb])
+    pdf.Root.AcroForm = pdf.make_indirect(Dictionary(Fields=Array([cb])))
+    pdf.save(P("checkbox_on.pdf"))
+checkbox()
+
+
+src, dst = P("classic.pdf"), P("foreign.pdf")
+doc = pymupdf.open(src)
+p = doc[0]
+ft = p.add_freetext_annot(pymupdf.Rect(72, 100, 400, 160), "Big red text", fontsize=24, text_color=(1, 0, 0), fill_color=(1, 1, 0.6), border_width=1)
+ft.update()
+sq = p.add_rect_annot(pymupdf.Rect(72, 200, 300, 300))
+sq.set_colors(stroke=(0, 0, 1), fill=(0.6, 1, 0.6))
+sq.set_border(width=3, dashes=[6, 3])
+sq.update()
+doc.save(dst)
+doc.close()
+
+src, dst = P("needappearances.pdf"), P("stale.pdf")
+pdf = pikepdf.open(src)
+helv = pdf.Root.AcroForm.DR.Font.Helv
+for f in pdf.pages[0].obj.Annots:
+    r = [float(v) for v in f.Rect]
+    w, h = r[2]-r[0], r[3]-r[1]
+    # stale appearance: shows OLD regardless of /V
+    ap = pdf.make_stream(b"/Tx BMC BT /Helv 12 Tf 0 g 2 9 Td (OLD-VALUE-XXXX) Tj ET EMC", Type=Name.XObject, Subtype=Name.Form,
+                         BBox=[0, 0, w, h], Resources=Dictionary(Font=Dictionary(Helv=helv)))
+    f.AP = Dictionary(N=ap)
+pdf.save(dst)
+
+pdf.close()
+
+import datetime
+from cryptography import x509
+from cryptography.x509.oid import NameOID
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from pyhanko.sign import signers
+from pyhanko.sign.fields import MDPPerm, SigFieldSpec, append_signature_field
+from pyhanko.pdf_utils.incremental_writer import IncrementalPdfFileWriter
+from pyhanko_certvalidator.registry import SimpleCertificateStore
+from asn1crypto import keys as asn1keys, x509 as asn1x509
+
+src, dst = P("needappearances.pdf"), P("signed.pdf")
+key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Recto Review Test")])
+now = datetime.datetime.now(datetime.timezone.utc)
+cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+        .serial_number(1).not_valid_before(now - datetime.timedelta(days=1)).not_valid_after(now + datetime.timedelta(days=30))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True).sign(key, hashes.SHA256()))
+signing_key = asn1keys.PrivateKeyInfo.load(key.private_bytes(serialization.Encoding.DER, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+signing_cert = asn1x509.Certificate.load(cert.public_bytes(serialization.Encoding.DER))
+signer = signers.SimpleSigner(signing_cert=signing_cert, signing_key=signing_key, cert_registry=SimpleCertificateStore.from_certs([signing_cert]))
+for dst, meta in [
+    (P("signed.pdf"), signers.PdfSignatureMetadata(field_name="Sig1")),
+    (P("certified.pdf"), signers.PdfSignatureMetadata(
+        field_name="Sig1", certify=True, docmdp_permissions=MDPPerm.FILL_FORMS)),
+]:
+    with open(src, "rb") as inf:
+        w = IncrementalPdfFileWriter(inf)
+        append_signature_field(w, SigFieldSpec(sig_field_name="Sig1", on_page=0, box=(300, 50, 500, 100)))
+        with open(dst, "wb") as outf:
+            signers.sign_pdf(w, meta, signer=signer, output=outf)
+
 for path in sorted(ROOT.glob("*.pdf")):
     assert path.stat().st_size < 200_000, path
-    if path.name != "corrupt.pdf":
+    if path.name not in ("corrupt.pdf", "prefixed.pdf", "broken_xref.pdf"):
         with pikepdf.open(path, password="recto" if path.name in ("password.pdf", "rc4.pdf", "aes128.pdf") else "") as pdf:
             print(path.name, len(pdf.pages), path.stat().st_size)

@@ -30,6 +30,7 @@ pub struct RenderRequest {
     pub scale: f64,
     pub view: View,
     pub generation: u64,
+    pub hide_annotations: bool,
     pub tile: Option<Tile>,
 }
 
@@ -89,6 +90,8 @@ pub(super) fn render(
     // The full page defines the scale. Translate it into a tile-sized bitmap so
     // PDFium clips at the bitmap edge and still paints form widgets.
     let config = PdfRenderConfig::new()
+        .render_annotations(!job.hide_annotations)
+        .render_form_data(true)
         .set_target_size(width, height)
         .set_origin(-tile.x, -tile.y)
         .set_reverse_byte_order(true);

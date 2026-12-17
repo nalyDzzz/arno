@@ -4,15 +4,26 @@ import {
   convertFileSrc,
   invoke as tauriInvoke,
 } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { errorCodes } from "./types";
 import type {
   AppError,
+  Annotation,
+  AnnotationPatch,
+  NewAnnotation,
+  EditResult,
+  FormField,
+  SaveResult,
+  SaveOptions,
   DocId,
+  CloseRequest,
   DocumentInfo,
   OutlineItem,
   PageLink,
   PageText,
+  Point,
+  Selection,
   RenderRequest,
   SearchId,
   SearchOptions,
@@ -61,8 +72,24 @@ export function openDocument(path: string, password?: string) {
   return invoke<DocumentInfo>("openDocument", { path, password });
 }
 
-export function closeDocument(docId: DocId) {
-  return invoke<void>("closeDocument", { docId });
+/** Cancel by ignoring the request. Confirm only after the user has decided. */
+export function onCloseRequested(handle: (request: CloseRequest) => void) {
+  return normalized(() =>
+    listen<CloseRequest>("close-requested", (event) => handle(event.payload)),
+  );
+}
+
+export function confirmWindowClose(requestId: string) {
+  return invoke<void>("confirmWindowClose", { requestId });
+}
+
+/** Open a selected recovery copy via openDocument, then Save As. */
+export function listRecoveryFiles() {
+  return invoke<string[]>("listRecoveryFiles", {});
+}
+
+export function closeDocument(docId: DocId, force = false) {
+  return invoke<void>("closeDocument", { docId, force });
 }
 
 export function renderUrl({
@@ -72,12 +99,16 @@ export function renderUrl({
   generation,
   view,
   tile,
+  hideAnnotations,
+  revision,
 }: RenderRequest) {
   const params = new URLSearchParams({
     scale: String(scale),
     gen: String(generation),
   });
   if (view) params.set("view", view);
+  if (hideAnnotations) params.set("hideAnnotations", "true");
+  if (revision !== undefined) params.set("revision", String(revision));
   if (tile) {
     params.set("x", String(tile.x));
     params.set("y", String(tile.y));
@@ -165,4 +196,96 @@ export function startSearch(
     active = false;
     void pending.then(cancelSearch, () => {}).catch(onError);
   };
+}
+
+export function getSelection(
+  docId: DocId,
+  pageIndex: number,
+  from: Point,
+  to: Point,
+) {
+  return invoke<Selection>("getSelection", { docId, pageIndex, from, to });
+}
+
+export function getEditState(docId: DocId) {
+  return invoke<EditResult>("getEditState", { docId });
+}
+
+export function undo(docId: DocId) {
+  return invoke<EditResult>("undo", { docId });
+}
+
+export function redo(docId: DocId) {
+  return invoke<EditResult>("redo", { docId });
+}
+
+export function saveDocument(docId: DocId) {
+  return invoke<SaveResult>("saveDocument", { docId });
+}
+
+export function saveDocumentAs(
+  docId: DocId,
+  path: string,
+  options?: SaveOptions,
+) {
+  return invoke<SaveResult>("saveDocumentAs", { docId, path, options });
+}
+
+export function listAnnotations(docId: DocId, pageIndex: number) {
+  return invoke<Annotation[]>("listAnnotations", { docId, pageIndex });
+}
+
+export function createAnnotation(
+  docId: DocId,
+  pageIndex: number,
+  annotation: NewAnnotation,
+) {
+  return invoke<EditResult>("createAnnotation", {
+    docId,
+    pageIndex,
+    annotation,
+  });
+}
+
+export function updateAnnotation(
+  docId: DocId,
+  pageIndex: number,
+  id: string,
+  patch: AnnotationPatch,
+) {
+  return invoke<EditResult>("updateAnnotation", {
+    docId,
+    pageIndex,
+    id,
+    patch,
+  });
+}
+
+export function deleteAnnotation(docId: DocId, pageIndex: number, id: string) {
+  return invoke<EditResult>("deleteAnnotation", { docId, pageIndex, id });
+}
+
+export function flattenAnnotation(docId: DocId, pageIndex: number, id: string) {
+  return invoke<EditResult>("flattenAnnotation", { docId, pageIndex, id });
+}
+
+export function listFormFields(docId: DocId, pageIndex: number) {
+  return invoke<FormField[]>("listFormFields", { docId, pageIndex });
+}
+
+export function setFormValue(
+  docId: DocId,
+  pageIndex: number,
+  id: string,
+  value: string,
+) {
+  return invoke<EditResult>("setFormValue", { docId, pageIndex, id, value });
+}
+
+export function resetForm(docId: DocId) {
+  return invoke<EditResult>("resetForm", { docId });
+}
+
+export function flattenForm(docId: DocId, pageIndex?: number) {
+  return invoke<EditResult>("flattenForm", { docId, pageIndex });
 }

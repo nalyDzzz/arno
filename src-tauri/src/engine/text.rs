@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use super::Rect;
+use super::{Point, Quad, Rect, geometry::Display};
 use crate::error::AppError;
+use pdfium_render::prelude::PdfPageText;
 use serde::Serialize;
 
 #[derive(Debug, Serialize)]
@@ -86,9 +87,89 @@ pub(super) fn extract(doc: &super::document::Document, index: u32) -> Result<Pag
     let page = doc.page(index)?;
     let display = doc.display(index, &page)?;
     let text = page.text().map_err(AppError::internal)?;
+    Ok(runs(&text, display, 0..=usize::MAX, false))
+}
+
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Selection {
+    pub text: String,
+    pub quads: Vec<Quad>,
+}
+
+pub(super) fn selection(
+    doc: &super::document::Document,
+    index: u32,
+    from: Point,
+    to: Point,
+) -> Result<Selection, AppError> {
+    let page = doc.page(index)?;
+    let display = doc.display(index, &page)?;
+    let text = page.text().map_err(AppError::internal)?;
+    let mut nearest = [(f32::INFINITY, 0); 2];
+    for (index, glyph) in text.chars().iter().enumerate() {
+        if glyph
+            .unicode_char()
+            .is_none_or(|c| c.is_whitespace() || c == '\0')
+        {
+            continue;
+        }
+        let Ok(bounds) = glyph.tight_bounds().or_else(|_| glyph.loose_bounds()) else {
+            continue;
+        };
+        let r = display.rect(bounds);
+        for (slot, p) in nearest.iter_mut().zip([from, to]) {
+            let dx = (r.x - p.x).max(p.x - r.x - r.width).max(0.);
+            let dy = (r.y - p.y).max(p.y - r.y - r.height).max(0.);
+            let distance = dx * dx + dy * dy;
+            if distance < slot.0 {
+                *slot = (distance, index);
+            }
+        }
+    }
+    let mut result = Selection::default();
+    if nearest[0].0.is_infinite() {
+        return Ok(result);
+    }
+    let [(_, a), (_, b)] = nearest;
+    for run in runs(&text, display, a.min(b)..=a.max(b), true).runs {
+        let (sin, cos) = run.angle.to_radians().sin_cos();
+        let point = |u: f32, v: f32| Point {
+            x: run.x + u * cos - v * sin,
+            y: run.y + u * sin + v * cos,
+        };
+        result.quads.push([
+            point(0., 0.),
+            point(run.width, 0.),
+            point(0., run.height),
+            point(run.width, run.height),
+        ]);
+        result.text.push_str(&run.text);
+        if run.eol {
+            result.text.push('\n');
+        }
+    }
+    if result.text.ends_with('\n') {
+        result.text.pop();
+    }
+    Ok(result)
+}
+
+fn runs(
+    text: &PdfPageText<'_>,
+    display: &Display,
+    range: std::ops::RangeInclusive<usize>,
+    merge_sizes: bool,
+) -> PageText {
     let mut runs = Vec::new();
     let mut span: Option<Span> = None;
-    for glyph in text.chars().iter() {
+    for (index, glyph) in text.chars().iter().enumerate() {
+        if index > *range.end() {
+            break;
+        }
+        if !range.contains(&index) {
+            continue;
+        }
         let Some(ch) = glyph.unicode_char() else {
             continue;
         };
@@ -136,9 +217,16 @@ pub(super) fn extract(doc: &super::document::Document, index: u32) -> Result<Pag
         let ch = if hyphen { '-' } else { ch };
         if let Some(mut line) = span.take() {
             let eol = line.starts_line(&next);
-            if !eol && line.font_size == size && next.left - line.right < 1.5 * size {
+            if !eol
+                && (merge_sizes || line.font_size == size)
+                && next.left - line.right < 1.5 * size
+            {
                 line.left = line.left.min(next.left);
                 line.right = line.right.max(next.right);
+                if merge_sizes {
+                    line.top = line.top.min(next.top);
+                    line.bottom = line.bottom.max(next.bottom);
+                }
                 next = line;
             } else {
                 runs.push(line.finish(eol));
@@ -154,7 +242,7 @@ pub(super) fn extract(doc: &super::document::Document, index: u32) -> Result<Pag
     if let Some(last) = span {
         runs.push(last.finish(true));
     }
-    Ok(PageText { runs })
+    PageText { runs }
 }
 
 #[cfg(test)]

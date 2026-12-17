@@ -1,0 +1,571 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! A staged set of replacements for indirect objects is one user action.
+//! The inverse stores just the previous objects, including foreign keys and APs.
+mod annotations;
+mod appearance;
+mod flatten;
+mod forms;
+mod layout;
+mod listing;
+pub use forms::{FieldKind, FormField, FormOption};
+mod preview;
+mod save;
+pub use annotations::{Annotation, AnnotationPatch, NewAnnotation};
+pub use save::{SaveOptions, SaveResult};
+
+use super::{
+    DocId, Engine,
+    document::{Document, locked},
+    geometry::{Display, Point, Quad, Rect},
+};
+use crate::error::{AppError, ErrorCode};
+use lopdf::{Dictionary, IncrementalDocument, Object, ObjectId, Stream, dictionary, text_string};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::File,
+    io::Read,
+};
+
+type Result<T> = std::result::Result<T, AppError>;
+fn invalid(message: impl Into<String>) -> AppError {
+    AppError::new(ErrorCode::InvalidEdit, message)
+}
+fn unsupported(message: impl Into<String>) -> AppError {
+    AppError::new(ErrorCode::Unsupported, message)
+}
+fn repair() -> AppError {
+    AppError::new(
+        ErrorCode::NeedsRepair,
+        "This PDF requires cross-reference repair before editing",
+    )
+}
+fn require(allowed: bool) -> Result<()> {
+    if !allowed {
+        return Err(AppError::new(
+            ErrorCode::Restricted,
+            "This change is restricted by the PDF owner or certification policy",
+        ));
+    }
+    Ok(())
+}
+fn object_id(id: ObjectId) -> String {
+    format!("{}.{}", id.0, id.1)
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageRevision {
+    pub page_index: u32,
+    pub revision: u64,
+}
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditResult {
+    pub changed_pages: Vec<PageRevision>,
+    pub dirty: bool,
+    pub can_undo: bool,
+    pub can_redo: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub undo_label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub redo_label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub annotation_id: Option<String>,
+}
+
+const HISTORY_STEPS: usize = 100;
+const HISTORY_BYTES: usize = 32 * 1024 * 1024;
+
+// Charge object storage and owned buffers, plus a conservative allowance
+// for dictionary entries. Recalculate only the action being swapped.
+fn object_bytes(o: &Object) -> usize {
+    fn dictionary_bytes(d: &Dictionary) -> usize {
+        d.iter().map(|(k, v)| 64 + k.len() + object_bytes(v)).sum()
+    }
+    size_of::<Object>()
+        + match o {
+            Object::Name(n) | Object::String(n, _) => n.len(),
+            Object::Array(a) => a.iter().map(object_bytes).sum(),
+            Object::Dictionary(d) => dictionary_bytes(d),
+            Object::Stream(s) => s.content.len() + dictionary_bytes(&s.dict),
+            _ => 0,
+        }
+}
+
+struct Change {
+    bytes: usize,
+    label: String,
+    pages: BTreeSet<u32>,
+    objects: BTreeMap<ObjectId, Option<Object>>,
+    max_id: u32,
+    state: u64,
+}
+
+impl Change {
+    fn set(&mut self, id: ObjectId, value: impl Into<Object>) {
+        self.objects.insert(id, Some(value.into()));
+    }
+    fn add(&mut self, value: impl Into<Object>) -> ObjectId {
+        self.max_id += 1;
+        let id = (self.max_id, 0);
+        self.set(id, value);
+        id
+    }
+    fn dict(&self, editor: &Editor, id: ObjectId) -> Result<Dictionary> {
+        self.objects
+            .get(&id)
+            .and_then(Option::as_ref)
+            .or_else(|| editor.object(id))
+            .and_then(|o| o.as_dict().ok())
+            .cloned()
+            .ok_or_else(|| invalid("Missing PDF dictionary"))
+    }
+    fn swap(&mut self, editor: &mut Editor) {
+        let inc = &mut editor.file;
+        for (&id, obj) in &mut self.objects {
+            let old = match obj.take() {
+                None => inc.new_document.objects.remove(&id),
+                Some(value) => inc.new_document.objects.insert(id, value),
+            };
+            *obj = old.or_else(|| inc.get_prev_documents().objects.get(&id).cloned());
+        }
+        editor.collect_orphans(self);
+        self.bytes = self
+            .objects
+            .values()
+            .map(|o| 64 + o.as_ref().map_or(0, object_bytes))
+            .sum::<usize>()
+            + self.pages.len() * 32
+            + self.label.len();
+        std::mem::swap(&mut editor.state, &mut self.state);
+    }
+}
+
+pub(super) struct Editor {
+    file: IncrementalDocument,
+    ids: BTreeMap<(u32, ObjectId), String>,
+    original_max: u32,
+    pages: Vec<ObjectId>,
+    lock: Option<File>,
+    suffix: std::sync::Arc<[u8]>,
+    published: u64,
+    undo: Vec<Change>,
+    redo: Vec<Change>,
+    revisions: BTreeMap<u32, u64>,
+    state: u64,
+    saved: u64,
+    next: u64,
+}
+
+fn read_source(file: &mut File) -> Result<Vec<u8>> {
+    let len = u32::try_from(file.metadata()?.len())
+        .map_err(|_| unsupported("PDF exceeds the incremental size limit"))? as usize;
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(len)
+        .map_err(|_| unsupported("Insufficient memory for editing this PDF"))?;
+    file.take(len as u64).read_to_end(&mut bytes)?;
+    if bytes.len() != len {
+        return Err(invalid("PDF size changed"));
+    }
+    Ok(bytes)
+}
+
+impl Editor {
+    fn parse(
+        bytes: Vec<u8>,
+        password: Option<&str>,
+        count: usize,
+    ) -> Result<(IncrementalDocument, Vec<ObjectId>)> {
+        let pdf = lopdf::Document::load_mem_with_options(
+            &bytes,
+            lopdf::LoadOptions {
+                // Page images stay on disk. They are referenced by ID and never
+                // changed, flattened or decoded by the object editor.
+                filter: Some(|id, obj| {
+                    if obj.as_stream().is_ok_and(|s| {
+                        s.dict.get(b"Subtype").and_then(Object::as_name).ok()
+                            == Some(b"Image".as_slice())
+                    }) {
+                        None
+                    } else {
+                        Some((id, obj.clone()))
+                    }
+                }),
+                ..lopdf::LoadOptions::with_password(password.unwrap_or_default())
+            },
+        )
+        .map_err(|e| unsupported(format!("Cannot edit this PDF: {e}")))?;
+        if !bytes.starts_with(b"%PDF-") || pdf.xref_recovery.is_some() || pdf.xref_start == 0 {
+            return Err(repair());
+        }
+        // Follow Kids in order. Some producers omit Type on leaf pages.
+        // Reject duplicate objects, cycles and ambiguous/direct nodes.
+        let mut stack = vec![
+            pdf.catalog()
+                .and_then(|c| c.get(b"Pages"))
+                .and_then(Object::as_reference)
+                .map_err(|_| invalid("Missing page tree"))?,
+        ];
+        let mut seen = BTreeSet::new();
+        let mut pages = Vec::new();
+        while let Some(key) = stack.pop() {
+            if !seen.insert(key) || pages.len() > count {
+                return Err(unsupported("Ambiguous page tree"));
+            }
+            let node = pdf
+                .get_dictionary(key)
+                .map_err(|_| invalid("Missing page dictionary"))?;
+            if node.has(b"Kids") {
+                let kids = node
+                    .get_deref(b"Kids", &pdf)
+                    .and_then(Object::as_array)
+                    .map_err(|_| invalid("Invalid page tree"))?;
+                for child in kids.iter().rev() {
+                    stack.push(
+                        child
+                            .as_reference()
+                            .map_err(|_| unsupported("Direct page object"))?,
+                    );
+                }
+            } else if !node.has(b"Type") || node.has_type(b"Page") {
+                pages.push(key);
+            } else {
+                return Err(invalid("Invalid page leaf"));
+            }
+        }
+        if pages.len() != count || pdf.is_encrypted() || pdf.max_id > i32::MAX as u32 {
+            return Err(unsupported("Cannot safely identify PDF objects"));
+        }
+        Ok((IncrementalDocument::create_from(bytes, pdf), pages))
+    }
+
+    fn new(doc: &Document) -> Result<Self> {
+        let mut lock = locked(&doc.path)?;
+        let bytes = read_source(&mut lock)?;
+        let (file, pages) = Self::parse(
+            bytes,
+            doc.password.as_deref(),
+            doc.pdf.pages().len() as usize,
+        )?;
+        let mut editor = Self {
+            original_max: file.get_prev_documents().max_id,
+            file,
+            ids: BTreeMap::new(),
+            pages,
+            lock: Some(lock),
+            suffix: Default::default(),
+            published: 0,
+            undo: vec![],
+            redo: vec![],
+            revisions: BTreeMap::new(),
+            state: 0,
+            saved: 0,
+            next: 0,
+        };
+        editor.verify_pages(doc)?;
+        // Freeze the original ordinal before any insertions or removals.
+        let mut ids = BTreeMap::new();
+        for page in 0..editor.pages.len() as u32 {
+            let mut seen = BTreeSet::new();
+            for (i, obj) in editor.annots(page)?.iter().enumerate() {
+                if let Ok(key) = obj.as_reference() {
+                    let nm = editor
+                        .dict(key)
+                        .ok()
+                        .and_then(|d| editor.get(d, b"NM"))
+                        .map(string_value)
+                        .unwrap_or_default();
+                    let id = listing::slot(page, i, &nm);
+                    if !seen.insert(id.clone())
+                        || (!id.starts_with("slot:") && id != object_id(key))
+                        || ids.insert((page, key), id).is_some()
+                    {
+                        return Err(unsupported("Ambiguous annotation identity"));
+                    }
+                }
+            }
+        }
+        editor.ids = ids;
+        Ok(editor)
+    }
+
+    fn verify_pages(&mut self, doc: &Document) -> Result<()> {
+        // PDFium exposes no public page object number. In a throwaway
+        // revision give each leaf a unique size, even for identical pages.
+        // Reading those sizes by index proves both engines address the same
+        // indirect objects. Never publish the probe or put it in history.
+        let size = |i: usize| (100 + (i % 10000) as i64, 100 + (i / 10000) as i64);
+        for (i, &key) in self.pages.iter().enumerate() {
+            let (w, h) = size(i);
+            let mut page = self.dict(key)?.clone();
+            for name in ["MediaBox", "CropBox"] {
+                page.set(name, vec![0.into(), 0.into(), w.into(), h.into()]);
+            }
+            page.set("Rotate", 0);
+            self.file.new_document.set_object(key, page);
+        }
+        let (probe, _) = self.preview(doc.pdfium, doc.password.as_deref())?;
+        self.file.new_document.objects.clear();
+        if probe.pages().len() as usize != self.pages.len()
+            || (0..self.pages.len()).any(|i| {
+                let (w, h) = size(i);
+                !probe
+                    .pages()
+                    .page_size(i as i32)
+                    .is_ok_and(|r| r.width().value == w as f32 && r.height().value == h as f32)
+            })
+        {
+            return Err(unsupported("PDF readers disagree on page identity"));
+        }
+        Ok(())
+    }
+
+    fn public_id(&self, page: u32, id: ObjectId) -> String {
+        self.ids
+            .get(&(page, id))
+            .cloned()
+            .unwrap_or_else(|| object_id(id))
+    }
+    fn change(&self, label: impl Into<String>) -> Change {
+        Change {
+            bytes: 0,
+            label: label.into(),
+            pages: BTreeSet::new(),
+            objects: BTreeMap::new(),
+            max_id: self.file.new_document.max_id,
+            state: self.next + 1,
+        }
+    }
+
+    fn object(&self, id: ObjectId) -> Option<&Object> {
+        self.file
+            .new_document
+            .objects
+            .get(&id)
+            .or_else(|| self.file.get_prev_documents().objects.get(&id))
+    }
+    fn resolve<'a>(&'a self, obj: &'a Object) -> Option<&'a Object> {
+        let mut current = obj;
+        for _ in 0..32 {
+            match current {
+                Object::Reference(id) => current = self.object(*id)?,
+                _ => return Some(current),
+            }
+        }
+        None
+    }
+    fn get<'a>(&'a self, d: &'a Dictionary, key: &[u8]) -> Option<&'a Object> {
+        self.resolve(d.get(key).ok()?)
+    }
+    fn dict(&self, id: ObjectId) -> Result<&Dictionary> {
+        self.object(id)
+            .and_then(|o| o.as_dict().ok())
+            .ok_or_else(|| invalid("Missing PDF dictionary"))
+    }
+    fn annots(&self, page: u32) -> Result<&[Object]> {
+        let dict = self.dict(self.pages[page as usize])?;
+        if !dict.has(b"Annots") {
+            return Ok(&[]);
+        }
+        self.get(dict, b"Annots")
+            .and_then(|o| o.as_array().ok())
+            .map(Vec::as_slice)
+            .ok_or_else(|| invalid("Invalid annotation array"))
+    }
+
+    fn status(&self, pages: impl IntoIterator<Item = u32>) -> EditResult {
+        EditResult {
+            changed_pages: pages
+                .into_iter()
+                .map(|page_index| PageRevision {
+                    page_index,
+                    revision: self.revisions[&page_index],
+                })
+                .collect(),
+            dirty: self.state != self.saved,
+            can_undo: !self.undo.is_empty(),
+            can_redo: !self.redo.is_empty(),
+            undo_label: self.undo.last().map(|c| c.label.clone()),
+            redo_label: self.redo.last().map(|c| c.label.clone()),
+            annotation_id: None,
+        }
+    }
+}
+
+impl Document {
+    fn editor(&mut self) -> Result<&Editor> {
+        if self.needs_repair {
+            return Err(repair());
+        }
+        if self.editor.is_none() {
+            self.editor = Some(Editor::new(self)?);
+        }
+        Ok(self.editor.as_ref().unwrap())
+    }
+    pub(super) fn dirty(&self) -> bool {
+        self.dirty_revision().is_some()
+    }
+    pub(super) fn dirty_revision(&self) -> Option<u64> {
+        self.editor
+            .as_ref()
+            .filter(|e| e.saved != e.published)
+            .map(|e| e.published)
+    }
+    fn geometry(&self, page: u32) -> Result<Display> {
+        Ok(*self.display(page, &self.page(page)?)?)
+    }
+
+    fn commit(&mut self, change: Change) -> Result<EditResult> {
+        self.apply(change, Step::Edit)
+    }
+    fn history(&mut self, step: Step) -> Result<EditResult> {
+        let change = self
+            .editor
+            .as_mut()
+            .and_then(|editor| match step {
+                Step::Undo => editor.undo.pop(),
+                Step::Redo => editor.redo.pop(),
+                Step::Edit => None,
+            })
+            .ok_or_else(|| invalid("No history in this direction"))?;
+        self.apply(change, step)
+    }
+    fn apply(&mut self, mut change: Change, step: Step) -> Result<EditResult> {
+        let editor = self.editor.as_mut().unwrap();
+        if change.pages.is_empty() {
+            return Ok(editor.status([]));
+        }
+        let last_id = editor.file.new_document.max_id;
+        editor.file.new_document.max_id = last_id.max(change.max_id);
+        change.swap(editor);
+        // Publish the whole action or restore the previous objects and history.
+        let preview = editor
+            .preview(self.pdfium, self.password.as_deref())
+            .and_then(|(pdf, bytes)| {
+                if pdf.pages().len() as usize != editor.pages.len()
+                    || change
+                        .pages
+                        .iter()
+                        .any(|&p| pdf.pages().get(p as i32).is_err())
+                {
+                    return Err(invalid("Could not reopen edited pages"));
+                }
+                Ok((pdf, bytes))
+            });
+        match preview {
+            Ok((pdf, bytes)) => {
+                editor.suffix = bytes;
+                editor.published = editor.state;
+                self.pdf = pdf;
+            }
+            Err(error) => {
+                change.swap(editor);
+                editor.file.new_document.max_id = last_id;
+                match step {
+                    Step::Undo => editor.undo.push(change),
+                    Step::Redo => editor.redo.push(change),
+                    Step::Edit => {}
+                }
+                return Err(error);
+            }
+        }
+        for &p in &change.pages {
+            *editor.revisions.entry(p).or_default() += 1;
+        }
+        let pages = change.pages.clone();
+        match step {
+            Step::Edit => {
+                editor.next += 1;
+                editor.redo.clear();
+                editor.undo.push(change);
+            }
+            Step::Undo => editor.redo.push(change),
+            Step::Redo => editor.undo.push(change),
+        }
+        let mut total: usize = editor
+            .undo
+            .iter()
+            .chain(&editor.redo)
+            .map(|c| c.bytes)
+            .sum();
+        while total > HISTORY_BYTES || editor.undo.len() + editor.redo.len() > HISTORY_STEPS {
+            let oldest = if editor.undo.len() >= editor.redo.len() {
+                editor.undo.remove(0)
+            } else {
+                editor.redo.remove(0)
+            };
+            total -= oldest.bytes;
+        }
+        Ok(editor.status(pages))
+    }
+}
+
+enum Step {
+    Edit,
+    Undo,
+    Redo,
+}
+impl Engine {
+    pub async fn get_edit_state(&self, id: DocId) -> Result<EditResult> {
+        self.document(id, |doc| {
+            Ok(doc
+                .editor
+                .as_ref()
+                .map(|e| e.status(e.revisions.keys().copied()))
+                .unwrap_or_default())
+        })
+        .await
+    }
+    pub async fn undo(&self, id: DocId) -> Result<EditResult> {
+        self.document(id, |doc| doc.history(Step::Undo)).await
+    }
+    pub async fn redo(&self, id: DocId) -> Result<EditResult> {
+        self.document(id, |doc| doc.history(Step::Redo)).await
+    }
+}
+
+fn string_value(obj: &Object) -> String {
+    match obj {
+        Object::Name(v) => String::from_utf8_lossy(v).into_owned(),
+        _ => lopdf::decode_text_string(obj).unwrap_or_default(),
+    }
+}
+fn numbers(obj: Option<&Object>) -> Vec<f32> {
+    obj.and_then(|o| o.as_array().ok())
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_float().ok())
+        .collect()
+}
+fn valid_rect(r: Rect) -> bool {
+    r.x.abs() <= 1e6
+        && r.y.abs() <= 1e6
+        && (0.001..=1e6).contains(&r.width)
+        && (0.001..=1e6).contains(&r.height)
+}
+fn display_rect(display: Display, obj: Option<&Object>) -> Rect {
+    let [x, y, u, v] = numbers(obj).try_into().unwrap_or([0.; 4]);
+    let a = display.point(x, y);
+    let b = display.point(u, v);
+    Rect {
+        x: a.x.min(b.x),
+        y: a.y.min(b.y),
+        width: (a.x - b.x).abs(),
+        height: (a.y - b.y).abs(),
+    }
+}
+fn user_box(display: Display, r: Rect) -> [f32; 4] {
+    let a = display.user(Point { x: r.x, y: r.y });
+    let b = display.user(Point {
+        x: r.x + r.width,
+        y: r.y + r.height,
+    });
+    [
+        a.x.min(b.x),
+        a.y.min(b.y),
+        (a.x - b.x).abs(),
+        (a.y - b.y).abs(),
+    ]
+}

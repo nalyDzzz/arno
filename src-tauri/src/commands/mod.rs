@@ -18,10 +18,15 @@ pub async fn open_document(
 }
 
 #[tauri::command(rename = "closeDocument")]
-pub async fn close_document(engine: State<'_, Engine>, doc_id: DocId) -> Result<(), AppError> {
-    engine.close(doc_id).await
+pub async fn close_document(
+    engine: State<'_, Engine>,
+    doc_id: DocId,
+    force: Option<bool>,
+) -> Result<(), AppError> {
+    engine.close_document(doc_id, force.unwrap_or(false)).await
 }
 
+pub mod edit;
 pub mod launch;
 pub mod render;
 
@@ -94,4 +99,15 @@ pub async fn search_document(
 #[tauri::command(rename = "cancelSearch")]
 pub async fn cancel_search(engine: State<'_, Engine>, search_id: SearchId) -> Result<(), AppError> {
     engine.cancel_search(search_id).await
+}
+
+#[tauri::command(rename = "getSelection")]
+pub async fn get_selection(
+    engine: State<'_, Engine>,
+    doc_id: DocId,
+    page_index: u32,
+    from: recto::engine::Point,
+    to: recto::engine::Point,
+) -> Result<recto::engine::Selection, AppError> {
+    engine.selection(doc_id, page_index, from, to).await
 }

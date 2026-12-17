@@ -1,9 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use crate::error::AppError;
 use pdfium_render::prelude::*;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Copy, Clone, Serialize)]
+#[derive(Debug, Copy, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Point {
+    pub x: f32,
+    pub y: f32,
+}
+pub type Quad = [Point; 4];
+
+#[derive(Debug, Copy, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Rect {
     pub x: f32,
@@ -14,6 +22,7 @@ pub struct Rect {
 
 // PDFium reports text and annotations in unrotated user space. The visible
 // box is the intersection of MediaBox and CropBox, possibly offset from (0,0).
+#[derive(Clone, Copy)]
 pub(super) struct Display {
     bounds: PdfRect,
     pub rotation: u16,
@@ -29,6 +38,35 @@ impl Display {
                 .bounds,
             rotation: page.rotation().map_err(AppError::internal)?.as_degrees() as u16,
         })
+    }
+
+    pub fn user(&self, p: Point) -> Point {
+        let b = &self.bounds;
+        match self.rotation {
+            90 => Point {
+                x: b.left().value + p.y,
+                y: b.bottom().value + p.x,
+            },
+            180 => Point {
+                x: b.right().value - p.x,
+                y: b.bottom().value + p.y,
+            },
+            270 => Point {
+                x: b.right().value - p.y,
+                y: b.top().value - p.x,
+            },
+            _ => Point {
+                x: b.left().value + p.x,
+                y: b.top().value - p.y,
+            },
+        }
+    }
+    pub fn point(&self, x: f32, y: f32) -> Point {
+        let (x, y) = self.position(Some(PdfPoints::new(x)), Some(PdfPoints::new(y)));
+        Point {
+            x: x.unwrap(),
+            y: y.unwrap(),
+        }
     }
 
     pub fn position(

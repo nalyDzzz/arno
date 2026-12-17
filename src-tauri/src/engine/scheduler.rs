@@ -127,6 +127,7 @@ mod tests {
                         scale: if view == View::Main { 0.2 } else { 1. },
                         view,
                         generation: 1,
+                        hide_annotations: false,
                         tile: None,
                     },
                     reply: oneshot::channel().0,
@@ -144,6 +145,7 @@ mod tests {
         }
         sender
             .send(Request::Close {
+                force: false,
                 doc_id: "1".into(),
                 reply: oneshot::channel().0,
             })

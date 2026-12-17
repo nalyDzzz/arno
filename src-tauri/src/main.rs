@@ -16,14 +16,32 @@ fn main() {
             startup::initialize(app).unwrap_or_else(|message| startup::fatal(&message));
             Ok(())
         })
+        .on_window_event(commands::edit::guard_close)
         .register_asynchronous_uri_scheme_protocol("recto", commands::render::handle)
         .invoke_handler(tauri::generate_handler![
             commands::launch::take_launch_paths,
             commands::open_document,
             commands::close_document,
+            commands::edit::confirm_window_close,
+            commands::edit::list_recovery_files,
+            commands::edit::list_form_fields,
+            commands::edit::set_form_value,
+            commands::edit::reset_form,
+            commands::edit::flatten_form,
+            commands::edit::get_edit_state,
+            commands::edit::undo,
+            commands::edit::redo,
+            commands::edit::save_document,
+            commands::edit::save_document_as,
+            commands::edit::list_annotations,
+            commands::edit::create_annotation,
+            commands::edit::update_annotation,
+            commands::edit::delete_annotation,
+            commands::edit::flatten_annotation,
             commands::search_document,
             commands::cancel_search,
             commands::get_page_text,
+            commands::get_selection,
             commands::get_page_links,
             commands::get_outline,
             #[cfg(feature = "transport-bench")]

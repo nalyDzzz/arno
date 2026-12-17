@@ -8,6 +8,9 @@ use std::{cell::OnceCell, fs::File, path::Path};
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocumentInfo {
+    pub needs_repair: bool,
+    pub permissions: Permissions,
+    pub dirty: bool,
     pub doc_id: DocId,
     pub path: String,
     pub file_name: String,
@@ -88,7 +91,50 @@ fn open_error(error: PdfiumError, supplied: bool) -> AppError {
     }
 }
 
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Permissions {
+    pub annotate: bool,
+    pub fill_forms: bool,
+    pub modify: bool,
+}
+
+pub(super) fn valid_xref(pdf: &PdfDocument<'_>) -> bool {
+    let api = pdf.bindings();
+    // SAFETY: the document is live on the engine thread.
+    unsafe { api.FPDF_DocumentHasValidCrossReferenceTable(api.get_handle_from_document(pdf)) != 0 }
+}
+
+fn needs_repair(file: &File, password: Option<&str>) -> bool {
+    #[cfg(windows)]
+    // SAFETY: locked() denies writes and deletion until this read-only map is dropped.
+    let Ok(bytes) = (unsafe { memmap2::Mmap::map(file) }) else {
+        return true;
+    };
+    #[cfg(not(windows))]
+    let bytes = {
+        use std::io::{Read, Seek};
+        let mut reader = file;
+        let mut bytes = Vec::new();
+        if reader.read_to_end(&mut bytes).is_err() || reader.rewind().is_err() {
+            return true;
+        }
+        bytes
+    };
+    // lopdf counts offsets from %PDF-, but its incremental writer counts
+    // from byte zero. Never mix both conventions in the same revision chain.
+    !bytes.starts_with(b"%PDF-")
+        || lopdf::Document::load_metadata_mem_with_password(&bytes, password.unwrap_or_default())
+            .is_ok_and(|meta| meta.xref_recovery.is_some())
+}
+
 pub(super) struct Document {
+    pub needs_repair: bool,
+    pub permissions: Permissions,
+    pub pdfium: &'static Pdfium,
+    pub path: String,
+    pub password: Option<String>,
+    pub editor: Option<super::edit::Editor>,
     pub pdf: PdfDocument<'static>,
     pages: Vec<PageState>,
 }
@@ -154,6 +200,17 @@ fn page_label(doc: &PdfDocument<'_>, index: i32) -> Option<String> {
     (actual == bytes).then(|| String::from_utf16_lossy(&label[..label.len() - 1]))
 }
 
+pub(super) fn locked(path: &str) -> std::io::Result<File> {
+    let mut options = File::options();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.share_mode(1);
+    }
+    options.open(path)
+}
+
 pub(super) fn open(
     pdfium: &'static Pdfium,
     doc_id: DocId,
@@ -161,14 +218,7 @@ pub(super) fn open(
     password: Option<&str>,
 ) -> Result<(Document, DocumentInfo), AppError> {
     use PdfDocumentMetadataTagType as Tag;
-    let mut options = File::options();
-    options.read(true);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        options.share_mode(1); // FILE_SHARE_READ only, for the native reader's lifetime.
-    }
-    let file = options.open(&path)?;
+    let file = locked(&path)?;
     let file_size = file.metadata()?.len();
     if password.is_some_and(|value| value.contains('\0')) {
         return Err(AppError::new(
@@ -177,7 +227,7 @@ pub(super) fn open(
         ));
     }
     let doc = pdfium
-        .load_pdf_from_reader(file, password)
+        .load_pdf_from_reader(file.try_clone()?, password)
         .map_err(|e| open_error(e, password.is_some()))?;
     let mut pages = Vec::new();
     for index in 0..doc.pages().len() {
@@ -204,7 +254,34 @@ pub(super) fn open(
             .get(kind)
             .map(|value| value.value().to_owned())
     };
+    let api = doc.bindings();
+    let handle = api.get_handle_from_document(&doc);
+    // SAFETY: querying effective permissions with the current (possibly owner) password.
+    let bits = unsafe { api.FPDF_GetDocPermissions(handle) };
+    // Certification permissions restrict later revisions even when the
+    // original signed byte ranges would remain intact. A normal approval
+    // signature without DocMDP reports zero.
+    let mut policy = 4;
+    // SAFETY: the signature handles are borrowed from this live document.
+    unsafe {
+        for i in 0..api.FPDF_GetSignatureCount(handle) {
+            let sig = api.FPDF_GetSignatureObject(handle, i);
+            if !sig.is_null() {
+                let level = api.FPDFSignatureObj_GetDocMDPPermission(sig);
+                if (1..=3).contains(&level) {
+                    policy = policy.min(level);
+                }
+            }
+        }
+    }
     let info = DocumentInfo {
+        needs_repair: !valid_xref(&doc) || needs_repair(&file, password),
+        permissions: Permissions {
+            annotate: policy >= 3 && bits & 32 != 0,
+            fill_forms: policy >= 2 && bits & (32 | 256) != 0,
+            modify: policy == 4 && bits & 8 != 0,
+        },
+        dirty: false,
         doc_id,
         file_name: Path::new(&path)
             .file_name()
@@ -242,5 +319,17 @@ pub(super) fn open(
             geometry: OnceCell::new(),
         })
         .collect();
-    Ok((Document { pdf: doc, pages }, info))
+    Ok((
+        Document {
+            pdfium,
+            needs_repair: info.needs_repair,
+            permissions: info.permissions,
+            path: info.path.clone(),
+            password: password.map(str::to_owned),
+            editor: None,
+            pdf: doc,
+            pages,
+        },
+        info,
+    ))
 }

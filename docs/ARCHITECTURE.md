@@ -37,7 +37,7 @@ On Windows the engine allows shared reads only. Another program cannot overwrite
 
 Link and outline URI actions are limited to `http`, `https` and `mailto`. The UI must still confirm external navigation.
 
-Rust request panics are caught on the worker. The request fails with `internal`, and the affected document and its searches are discarded. A disconnected engine reports `engineUnavailable` and requires a restart. Native faults cannot be recovered by Rust unwinding. On main webview load, the app queues closure of all documents and cancellation of all searches before the new UI submits work.
+Rust request panics are caught on the worker. The request fails with internal after dirty-document recovery and closure. A failed recovery returns saveFailed and retains the document for retry. A disconnected engine reports `engineUnavailable` and requires a restart. Native faults cannot be recovered by Rust unwinding. On main webview load, the app queues closure of all documents and cancellation of all searches before the new UI submits work.
 
 If one engine thread is ever too slow, the planned extension is N engine threads, each with its own `Pdfium` binding and its own copy of the document opened read-only for rendering. Not before measurements say so.
 
@@ -156,9 +156,98 @@ Register the main window's `open-paths` listener **before** calling `takeLaunchP
 
 - The engine's in-memory document is the source of truth. Each edit is a command that mutates it, bumps a per-page revision (the UI adds it to render URLs to bust caches), and returns what changed.
 - Undo/redo: each edit command records its inverse (add annotation ↔ delete annotation, rotate +90 ↔ rotate −90, move page ↔ move back). The undo stack lives in Rust, per document.
-- Save writes to a temporary file in the same folder, then atomically replaces the original. Incremental save (append-only) is the default, so existing digital signatures over earlier revisions stay intact; a full rewrite is used only for "Save As optimized" and page reorganization that requires it.
+- Save writes to a temporary file in the same folder, then atomically replaces the original. Phase 2 only appends incremental updates. Full rewrites await qpdf in phase 3.
 - Annotations are standard PDF annotation objects (Highlight, Underline, StrikeOut, Text, Ink, Square, Circle, Line, FreeText, Stamp), so other readers show them.
 - Encryption, repair and structural optimization use qpdf, added in phase 3.
+
+## IPC contract (phase 2)
+
+All commands below run on the same FIFO as open and close. Signatures omit
+the outer Promise. Coordinates include crop and page rotation as in phase 1.
+IDs are opaque strings scoped to a document. Page revisions start at zero.
+
+```ts
+interface Point { x: number; y: number }
+type Quad = [Point, Point, Point, Point] // text-local TL, TR, BL, BR (Z order)
+interface Selection { text: string; quads: Quad[] }
+getSelection(docId, pageIndex, from: Point, to: Point): Selection
+
+interface EditResult {
+  changedPages: { pageIndex: number; revision: number }[]
+  dirty: boolean; canUndo: boolean; canRedo: boolean
+  undoLabel?: string; redoLabel?: string; annotationId?: string
+}
+getEditState(docId): EditResult
+undo(docId): EditResult
+redo(docId): EditResult
+closeDocument(docId, force?: boolean): void
+event "close-requested": { docIds: DocId[], requestId: string }
+onCloseRequested(handler): Promise<UnlistenFn>
+confirmWindowClose(requestId: string): Promise<void>
+listRecoveryFiles(): Promise<string[]>
+saveDocument(docId): SaveResult
+saveDocumentAs(docId, path: string, options?: { incremental: boolean }): SaveResult
+interface SaveResult extends EditResult { path: string; fileName: string; fileSize: number }
+
+type AnnotationSubtype = "Highlight" | "Underline" | "StrikeOut" | "Squiggly" |
+  "Text" | "Ink" | "Square" | "Circle" | "Line" | "FreeText" | "Stamp"
+type Color = [number, number, number] // RGB bytes
+interface AnnotationPatch {
+  rect?: Rect; color?: Color; opacity?: number; strokeWidth?: number
+  contents?: string; author?: string; fontSize?: number
+  quads?: Quad[]; inkPaths?: Point[][]; line?: [Point, Point]
+  lineEndings?: [string, string]; icon?: string; inReplyTo?: string
+  imagePng?: number[] // input only, transparent PNG bytes
+}
+interface NewAnnotation extends AnnotationPatch { subtype: AnnotationSubtype; rect: Rect }
+interface Annotation extends AnnotationPatch {
+  id: string; subtype: string; readOnly: boolean; rect: Rect; color: Color
+  opacity: number; contents: string; author: string; modified: string
+}
+listAnnotations(docId, pageIndex): Annotation[]
+createAnnotation(docId, pageIndex, annotation: NewAnnotation): EditResult
+updateAnnotation(docId, pageIndex, id: string, patch: AnnotationPatch): EditResult
+deleteAnnotation(docId, pageIndex, id: string): EditResult
+flattenAnnotation(docId, pageIndex, id: string): EditResult
+
+interface FormField {
+  id: string; name: string; rect: Rect
+  kind: "text" | "checkbox" | "radio" | "combo" | "list" | "button" | "signature" | "unknown"
+  value: string; options: { value: string; label: string }[]
+  readOnly: boolean; required: boolean; multiline: boolean; maxLength?: number
+  groupId?: string; exportValue?: string; checked?: boolean
+}
+listFormFields(docId, pageIndex): FormField[]
+setFormValue(docId, pageIndex, id: string, value: string): EditResult
+resetForm(docId): EditResult
+flattenForm(docId, pageIndex?: number): EditResult
+```
+
+- Selection is inclusive, in extraction order in either drag direction. Empty pages return empty text and quads.
+- New markup accepts selection quads. Ink needs paths, a Line accepts endpoints and None/OpenArrow/ClosedArrow endings, a Stamp needs an image. Opacity is 0–1. A rect-only patch transforms existing points with the rect. Imported annotations retain their appearance. Unsupported style or rich-content changes return unsupportedAnnotation. Deleting or flattening the parent removes its popups and reply tree. Create returns the new annotationId. Use flattenAnnotation on a signature Stamp to paint it permanently into page content. This does not sign with a certificate.
+- Set button states by exportValue or "Off", choices by option value. A group update, reset or flatten is one undo step even across pages. Flatten only the requested widgets, keeping other annotations interactive.
+- DocumentInfo gains dirty, needsRepair and permissions { annotate, fillForms, modify } for the effective password and PDFium-reported DocMDP certification permissions. Repaired tables and files with bytes before the PDF header are view-only (needsRepair). Disallowed edits return restricted. Flatten also requires modify. Query getEditState for current status and revisions. For edits, invalidate changedPages only. RenderRequest accepts revision (cache key) and hideAnnotations (default false, widgets stay visible). Ignore late bitmaps for obsolete revisions. Close refuses dirty documents unless forced.
+- Save appends an incremental revision. Save As also appends incrementally and switches the open path. Explicit incremental=false returns unsupported. Clean in-place Save writes nothing. Both retain docId. The save point determines dirty, including after undo and redo. Preserving signed bytes does not imply that a certification policy permits the change.
+- Additional AppError codes are needsRepair, restricted, unsupportedCharacters, readOnlyFile, unsupportedAnnotation, unsupportedXfa, saveFailed, unsavedChanges and invalidEdit. Unknown or locked annotations are listed read-only.
+
+### Object editing
+
+PDFium remains the sole renderer and text engine. Its public API lacks general
+PDF dictionary setters (including line endpoints and endings) and cannot attach
+arbitrary resources to an appearance string. On first editing access the engine
+uses the MIT-licensed lopdf object reader/writer without default features to
+address indirect objects, write self-contained normal appearances and serialize
+incremental revisions. This keeps the reader open path lazy. Record inverse
+object changes per action and open the proposed revision with PDFium before
+publishing it. No PDF objects or file handles cross the engine boundary.
+
+- Both listing commands use PDFium, including on view-only files. IDs are opaque and stable for the open document. The first edit loads the source bytes and object table, freezing ordinal IDs before insertions or removals. PDFium exposes choice labels and sometimes omits an unchecked export state. Accept the returned label or On token and resolve it to the stored value at edit time. An edit preview serves reads from the locked file plus an in-memory incremental suffix. Only changed objects are serialized for the preview. Geometry stays valid because these edits preserve page boxes and rotation.
+- Each document keeps at most 100 undo and redo actions combined, capped at 32 MiB of estimated object storage. Private appearance streams are reused and Flate-compressed when beneficial. Unreachable new objects are omitted. History entries swap previous indirect objects with replacements, preserving foreign dictionary entries and appearance references. Undo and redo each advance page revisions. Branching after undo gets a fresh state ID, so returning to the same stack depth cannot incorrectly mark a document clean.
+- Save writes and syncs a temporary file in the destination directory, checks the page tree and opens the candidate with PDFium. Windows uses a hidden .recto-save- temporary file, removes stale files older than a day, and uses ReplaceFileW for existing destinations or a non-overwriting move for new ones. Keep the preview on a delete-sharing source reader while releasing the locks. Retry transient sharing failures briefly. After replacement, reacquire the read lock and verify the length and SHA-256 before marking clean. A failed verification keeps the dirty preview for Save As. A failed replacement leaves the original path and save point unchanged. Incremental saves preserve history. Stream the locked prefix and reuse the exact preview suffix. Re-read the candidate with lopdf and PDFium before replacement. Reject xref recovery by either parser. On first edit a private throwaway revision assigns distinct page sizes to prove PDFium and lopdf agree on every page object, including untyped leaves.
+- Annotations have a normal Form XObject with local resources. Keep strokes and arrowheads inside the supplied rect. Text notes explicitly use NoRotate and NoZoom with a top-left anchor. PNG stamps use an RGB image and an optional grayscale soft mask. Inputs are limited to 8 MiB and 4,194,304 pixels.
+- FreeText and text/choice widget appearances use Helvetica with WinAnsi encoding. Unsupported glyphs return unsupportedCharacters with the offending code points. Form appearances use Helvetica advances, inherited DA and Q, rotation, auto size, wrapping and comb spacing. Refresh all affected widgets before clearing NeedAppearances. Flatten refuses clipped or unrepresentable values and skips signature fields. Comment strings can carry Unicode. Radio and checkbox widgets select existing named appearances or receive a fallback. Multi-select lists, pushbuttons and certificate fields are read-only. Form JavaScript is not run. Flattening paints normal appearances into page resources and removes the affected fields from the form hierarchy. Missing appearances that cannot be regenerated fail the operation.
+- Use closeDocument for tabs. Main-window close is intercepted on the engine queue. Clean windows close directly. For dirty documents the shell receives close-requested, can cancel by ignoring it, save and close, or explicitly discard via confirmWindowClose. A requestId is valid only for that prompt and the dirty revisions shown. Stale requests return unsavedChanges. Browser accelerators are disabled on release WebView2 windows.
+- On main-webview reload or a caught document panic, sync and verify the last published incremental revision under the app data recovery directory before discarding any dirty document. Failed copies stay in memory for retry via listRecoveryFiles. Open any returned absolute path with openDocument and restore with Save As. Encrypted copies require the original password. Recovery does not cover native crashes or power loss.
 
 ## UI
 
@@ -178,7 +267,7 @@ Register the main window's `open-paths` listener **before** calling `takeLaunchP
 | Date | Decision | Why |
 |---|---|---|
 | 2026-12-17 | Tauri 2 over Electron | Uses the OS web view; installer tens of MB instead of 100+. |
-| 2026-12-17 | PDFium as the single engine | Chrome's renderer: fast, robust on broken files, BSD license, also edits and saves. PDF.js would need a second engine for writing; MuPDF is AGPL. |
+| 2026-12-17 | PDFium as the single rendering engine | Chrome's renderer is fast, robust on broken files and BSD licensed. Phase 2 uses lopdf as a low-level PDF object codec for writing. |
 | 2026-12-17 | GPL-3.0-or-later | Forks that are distributed stay open, which matches the project's purpose. |
 | 2026-12-17 | One engine thread with priority scheduling | PDFium is single-threaded; avoids lifetime and locking problems; keeps scrolling responsive. |
 | 2026-12-17 | PNG over the async render scheme | Lower median WebView2 time at both measured sizes and lossless text edges. |
