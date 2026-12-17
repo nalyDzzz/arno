@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use super::{Rect, document, geometry::Display};
+use super::Rect;
 use crate::error::AppError;
-use pdfium_render::prelude::*;
 use serde::Serialize;
 
 #[derive(Debug, Serialize)]
@@ -70,9 +69,9 @@ impl Span {
     }
 }
 
-pub(super) fn extract(doc: &PdfDocument<'_>, index: u32) -> Result<PageText, AppError> {
-    let page = document::page(doc, index)?;
-    let display = Display::new(&page)?;
+pub(super) fn extract(doc: &super::document::Document, index: u32) -> Result<PageText, AppError> {
+    let page = doc.page(index)?;
+    let display = doc.display(index, &page)?;
     let text = page.text().map_err(AppError::internal)?;
     let mut runs = Vec::new();
     let mut span: Option<Span> = None;

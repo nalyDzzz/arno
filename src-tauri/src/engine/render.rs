@@ -54,13 +54,8 @@ fn dimension(points: f32, scale: f64) -> Result<i32, AppError> {
     Ok(px as i32)
 }
 
-pub(super) fn render(doc: &PdfDocument<'_>, job: &RenderRequest) -> Result<Pixels, AppError> {
-    #[cfg(feature = "transport-bench")]
-    let start = std::time::Instant::now();
-    let page = super::document::page(doc, job.page_index)?;
-    let width = dimension(page.width().value, job.scale)?;
-    let height = dimension(page.height().value, job.scale)?;
-    let tile = job.tile.unwrap_or(Tile {
+fn checked_tile(width: i32, height: i32, tile: Option<Tile>) -> Result<Tile, AppError> {
+    let tile = tile.unwrap_or(Tile {
         x: 0,
         y: 0,
         width,
@@ -76,6 +71,20 @@ pub(super) fn render(doc: &PdfDocument<'_>, job: &RenderRequest) -> Result<Pixel
     {
         return Err(invalid());
     }
+
+    Ok(tile)
+}
+
+pub(super) fn render(
+    doc: &super::document::Document,
+    job: &RenderRequest,
+) -> Result<Pixels, AppError> {
+    #[cfg(feature = "transport-bench")]
+    let start = std::time::Instant::now();
+    let page = doc.page(job.page_index)?;
+    let width = dimension(page.width().value, job.scale)?;
+    let height = dimension(page.height().value, job.scale)?;
+    let tile = checked_tile(width, height, job.tile)?;
 
     // The full page defines the scale. Translate it into a tile-sized bitmap so
     // PDFium clips at the bitmap edge and still paints form widgets.
@@ -94,4 +103,32 @@ pub(super) fn render(doc: &PdfDocument<'_>, job: &RenderRequest) -> Result<Pixel
         #[cfg(feature = "transport-bench")]
         elapsed: start.elapsed(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn pixel_budget_is_inclusive_and_applies_to_tiles() {
+        assert!(checked_tile(4096, 4096, None).is_ok());
+        assert!(checked_tile(4096, 4097, None).is_err());
+        let tile = Tile {
+            x: 1,
+            y: 1,
+            width: 4096,
+            height: 4096,
+        };
+        assert!(checked_tile(4097, 4097, Some(tile)).is_ok());
+        assert!(
+            checked_tile(
+                4097,
+                4098,
+                Some(Tile {
+                    height: 4097,
+                    ..tile
+                })
+            )
+            .is_err()
+        );
+    }
 }

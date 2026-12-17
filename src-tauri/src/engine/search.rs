@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use super::{DocId, Rect, document, geometry::Display};
+use super::{DocId, Rect};
 use crate::error::AppError;
 use pdfium_render::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -74,9 +74,9 @@ impl Search {
     }
 
     // Never retain a native search, page, or text handle across a yield.
-    pub fn slice(&mut self, doc: &PdfDocument<'_>) -> bool {
+    pub fn slice(&mut self, doc: &super::document::Document) -> bool {
         let page_index = self.next;
-        let page_count = doc.pages().len() as u32;
+        let page_count = doc.pdf.pages().len() as u32;
         // There is no page-error variant in the stream. Continue past unreadable pages.
         let hits = self.page_hits(doc).unwrap_or_default();
         self.total += hits.len();
@@ -99,9 +99,9 @@ impl Search {
         true
     }
 
-    fn page_hits(&self, doc: &PdfDocument<'_>) -> Result<Vec<SearchHit>, AppError> {
-        let page = document::page(doc, self.next)?;
-        let display = Display::new(&page)?;
+    fn page_hits(&self, doc: &super::document::Document) -> Result<Vec<SearchHit>, AppError> {
+        let page = doc.page(self.next)?;
+        let display = doc.display(self.next, &page)?;
         let text = page.text().map_err(AppError::internal)?;
         let search = text
             .search(&self.query, &self.options)

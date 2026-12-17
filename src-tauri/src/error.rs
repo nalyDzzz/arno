@@ -13,6 +13,7 @@ pub enum ErrorCode {
     Io,
     DocNotFound,
     PageOutOfRange,
+    BrokenPage,
     Cancelled,
     Internal,
 }

@@ -31,7 +31,11 @@ PDFium is not thread-safe, and `pdfium-render`'s `PdfDocument<'a>` borrows the `
 - Render requests carry a generation number per document view. When the UI scrolls past, stale renders are dropped instead of drawn. The engine should treat the render queue as "latest wins" (LIFO within interactive), since the newest request is the one on screen.
 - PDFium is loaded dynamically from the app's bundled resources (`pdfium.dll` on Windows), falling back only in debug builds to the pinned DLL under `src-tauri/vendor/pdfium/bin`. Never search the system DLL path.
 
-Keep the `thread_safe` feature of `pdfium-render` 0.9.7 enabled even with a single worker. Without it the Windows x64 fixture tests faulted loading the first page (0xc0000005). The wrapper also uses a process-global binding, so tests share one engine.
+Keep the `thread_safe` feature enabled. In `pdfium-render` 0.9.7, `Pdfium::new` only calls `FPDF_InitLibrary` under this feature. It also makes document types Send/Sync, so the one-thread rule is enforced by convention. Tests share one engine per process because the binding is stored in a global OnceCell.
+
+On Windows the engine allows shared reads only. Another program cannot overwrite a PDF until Recto closes it, matching Acrobat. This protects PDFium's on-demand reads. Opening reads rotation-applied sizes and labels directly from the document without loading page content. A size failure reserves 612 × 792 points with `broken: true`. Requests for that page fail with `brokenPage`. Intrinsic rotation stays in the engine. Crop bounds and rotation are cached per document page on first use, including for coordinate destinations in links and outlines. Page edits must invalidate affected entries.
+
+Link and outline URI actions are limited to `http`, `https` and `mailto`. The UI must still confirm external navigation.
 
 If one engine thread is ever too slow, the planned extension is N engine threads, each with its own `Pdfium` binding and its own copy of the document opened read-only for rendering. Not before measurements say so.
 
@@ -86,9 +90,9 @@ type DocId = string;
 interface AppError { code: ErrorCode; message: string }
 type ErrorCode =
   | "passwordRequired" | "invalidPassword" | "fileNotFound" | "invalidPdf"
-  | "unsupported" | "io" | "docNotFound" | "pageOutOfRange" | "cancelled" | "internal";
+  | "unsupported" | "io" | "docNotFound" | "pageOutOfRange" | "brokenPage" | "cancelled" | "internal";
 
-interface PageInfo { width: number; height: number; rotation: 0 | 90 | 180 | 270; label?: string }
+interface PageInfo { width: number; height: number; broken: boolean; label?: string }
 
 interface DocumentInfo {
   docId: DocId;

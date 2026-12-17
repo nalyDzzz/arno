@@ -9,6 +9,7 @@ export type ErrorCode =
   | "io"
   | "docNotFound"
   | "pageOutOfRange"
+  | "brokenPage"
   | "cancelled"
   | "internal";
 export interface AppError {
@@ -18,7 +19,7 @@ export interface AppError {
 export interface PageInfo {
   width: number;
   height: number;
-  rotation: 0 | 90 | 180 | 270;
+  broken: boolean;
   label?: string;
 }
 export interface DocumentInfo {

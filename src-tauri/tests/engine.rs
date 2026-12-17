@@ -3,6 +3,9 @@ use recto::{engine::Engine, error::ErrorCode};
 use std::{path::Path, sync::OnceLock};
 use tauri::async_runtime::block_on;
 
+mod support;
+use support::TestPdf;
+
 fn engine() -> &'static Engine {
     static ENGINE: OnceLock<Engine> = OnceLock::new();
     ENGINE.get_or_init(|| {
@@ -56,15 +59,15 @@ fn displayed_page_geometry() {
         let sizes: Vec<_> = doc
             .pages
             .iter()
-            .map(|p| (p.width, p.height, p.rotation))
+            .map(|p| (p.width, p.height, p.broken))
             .collect();
         assert_eq!(
             sizes,
             [
-                (612., 792., 0),
-                (400., 600., 90),
-                (360., 240., 180),
-                (320., 480., 270)
+                (612., 792., false),
+                (400., 600., false),
+                (360., 240., false),
+                (320., 480., false)
             ]
         );
         let links = engine().page_links(doc.doc_id.clone(), 1).await.unwrap();
@@ -564,59 +567,11 @@ mod search {
         });
     }
 
-    // All pages reference a shared content stream. No external PDF tools needed.
-    fn many_pages(count: usize) -> std::path::PathBuf {
-        use std::fmt::Write;
-        let kids = (5..5 + count)
-            .map(|i| format!("{i} 0 R "))
-            .collect::<String>();
-        let stream = "BT /F1 14 Tf 40 700 Td (Station report) Tj ET";
-        let mut pdf = String::from("%PDF-1.5\n");
-        let mut offsets = Vec::new();
-        let mut object = |s: &str| {
-            offsets.push(pdf.len());
-            writeln!(pdf, "{} 0 obj\n{s}\nendobj", offsets.len()).unwrap();
-        };
-        object("<< /Type /Catalog /Pages 2 0 R >>");
-        object(&format!(
-            "<< /Type /Pages /Kids [{kids}] /Count {count} /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> >>"
-        ));
-        object("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
-        object(&format!(
-            "<< /Length {} >>\nstream\n{stream}\nendstream",
-            stream.len()
-        ));
-        for _ in 0..count {
-            object("<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>");
-        }
-        let start = pdf.len();
-        let size = offsets.len() + 1;
-        writeln!(pdf, "xref\n0 {size}\n0000000000 65535 f ").unwrap();
-        for offset in offsets {
-            writeln!(pdf, "{offset:010} 00000 n ").unwrap();
-        }
-        writeln!(
-            pdf,
-            "trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF"
-        )
-        .unwrap();
-        let path = std::env::temp_dir().join(format!("recto-search-{}.pdf", std::process::id()));
-        std::io::Write::write_all(
-            &mut std::fs::File::create_new(&path).unwrap(),
-            pdf.as_bytes(),
-        )
-        .unwrap();
-        path
-    }
-
     #[test]
     fn render_completes_during_long_search() {
         block_on(async {
-            let path = many_pages(1000);
-            let doc = engine()
-                .open(path.to_string_lossy().into_owned(), None)
-                .await
-                .unwrap();
+            let path = TestPdf::pages(1000, "BT /F1 14 Tf 40 700 Td (Station report) Tj ET", false);
+            let doc = engine().open(path.path(), None).await.unwrap();
             let (_, resume, rx) = paused(&doc.doc_id).await;
             let job = RenderRequest {
                 doc_id: doc.doc_id.clone(),
@@ -654,7 +609,237 @@ mod search {
                 }
             }
             engine().close(doc.doc_id).await.unwrap();
-            std::fs::remove_file(path).unwrap();
         });
     }
+}
+
+fn job(id: &str, page_index: u32) -> RenderRequest {
+    RenderRequest {
+        doc_id: id.to_owned(),
+        page_index,
+        view: View::Main,
+        generation: 1,
+        scale: 1.,
+        tile: None,
+    }
+}
+
+#[test]
+fn broken_page_preserves_neighbors_and_file_is_locked_until_close() {
+    block_on(async {
+        let pdf = TestPdf::new(&[
+            "<< /Type /Catalog /Pages 2 0 R >>".into(),
+            "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 /MediaBox [0 0 200 300] >>".into(),
+            "<< /Type /Page /Parent 2 0 R >>".into(),
+            "(broken)".into(),
+            "<< /Type /Page /Parent 2 0 R >>".into(),
+        ]);
+        let doc = engine().open(pdf.path(), None).await.unwrap();
+        assert_eq!(
+            doc.pages.iter().map(|p| p.broken).collect::<Vec<_>>(),
+            [false, true, false]
+        );
+        assert_eq!((doc.pages[1].width, doc.pages[1].height), (612., 792.));
+        for i in [0, 2] {
+            let pixels = engine()
+                .render(job(&doc.doc_id, i), Priority::Interactive)
+                .await
+                .unwrap();
+            assert_eq!((pixels.width, pixels.height), (200, 300));
+        }
+        assert_eq!(
+            engine()
+                .render(job(&doc.doc_id, 1), Priority::Interactive)
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::BrokenPage
+        );
+        let writer = || std::fs::File::options().write(true).open(pdf.path());
+        #[cfg(windows)]
+        assert_eq!(writer().unwrap_err().raw_os_error(), Some(32));
+        engine().close(doc.doc_id).await.unwrap();
+        writer().unwrap();
+    });
+}
+
+#[test]
+fn legacy_and_owner_only_passwords() {
+    block_on(async {
+        for file in ["rc4.pdf", "aes128.pdf", "owner.pdf"] {
+            if file != "owner.pdf" {
+                assert_eq!(
+                    engine().open(fixture(file), None).await.unwrap_err().code,
+                    ErrorCode::PasswordRequired
+                );
+            }
+            let password = (file != "owner.pdf").then(|| "recto".into());
+            let doc = engine().open(fixture(file), password).await.unwrap();
+            assert!(doc.is_encrypted);
+            engine().close(doc.doc_id).await.unwrap();
+        }
+    });
+}
+
+#[test]
+fn crop_rotation_named_destinations_actions_and_unsafe_uris() {
+    block_on(async {
+        let pdf = TestPdf::new(&[
+            "<< /Type /Catalog /Pages 2 0 R /Outlines 4 0 R /Dests << /place [3 0 R /FitH 180] >> >>".into(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 400 500] >>".into(),
+            "<< /Type /Page /Parent 2 0 R /Rotate 90 /CropBox [10 20 310 420] /Annots [8 0 R 9 0 R 10 0 R] >>".into(),
+            "<< /Type /Outlines /First 5 0 R /Last 7 0 R >>".into(),
+            "<< /Title (Named) /Dest /place /Next 6 0 R >>".into(),
+            "<< /Title (GoTo) /A << /S /GoTo /D [3 0 R /FitV 110] >> /Next 7 0 R >>".into(),
+            "<< /Title (Unsafe) /A << /S /URI /URI (javascript:alert) >> >>".into(),
+            "<< /Subtype /Link /Rect [30 40 50 70] /Dest [3 0 R /FitR 60 80 170 230] >>".into(),
+            "<< /Subtype /Link /Rect [30 80 50 100] /A << /S /URI /URI (file:///secret) >> >>".into(),
+            "<< /Subtype /Link /Rect [30 110 50 130] /A << /S /URI /URI (mailto:a@example.org) >> >>".into(),
+        ]);
+        let doc = engine().open(pdf.path(), None).await.unwrap();
+        assert_eq!((doc.pages[0].width, doc.pages[0].height), (400., 300.));
+        let outline = engine().outline(doc.doc_id.clone()).await.unwrap();
+        let named = outline[0].dest.as_ref().unwrap();
+        assert_eq!((named.x, named.y), (Some(160.), None));
+        let action = outline[1].dest.as_ref().unwrap();
+        assert_eq!((action.x, action.y), (None, Some(100.)));
+        assert!(outline[2].uri.is_none());
+        let links = engine().page_links(doc.doc_id.clone(), 0).await.unwrap();
+        assert_eq!(links.len(), 2, "{links:?}");
+        let fit = links[0].dest.as_ref().unwrap();
+        assert_eq!((fit.x, fit.y), (Some(60.), Some(50.)));
+        let r = links[0].rect;
+        assert_eq!((r.x, r.y, r.width, r.height), (20., 20., 30., 20.));
+        assert_eq!(links[1].uri.as_deref(), Some("mailto:a@example.org"));
+        engine().close(doc.doc_id).await.unwrap();
+    });
+}
+
+#[test]
+fn outline_cycles_and_depth_are_bounded() {
+    block_on(async {
+        let mut objects = vec![
+            "<< /Type /Catalog /Pages 2 0 R /Outlines 4 0 R >>".into(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>".into(),
+            "<< /Type /Outlines /First 5 0 R >>".into(),
+            "<< /Title (cycle) /Next 6 0 R /First 5 0 R >>".into(),
+            "<< /Title (deep) /Next 5 0 R /First 7 0 R >>".into(),
+        ];
+        objects.extend((7..80).map(|i| format!("<< /Title ({i}) /First {} 0 R >>", i + 1)));
+        let pdf = TestPdf::new(&objects);
+        let doc = engine().open(pdf.path(), None).await.unwrap();
+        let outline = engine().outline(doc.doc_id.clone()).await.unwrap();
+        assert_eq!(outline.len(), 2);
+        assert!(outline[0].children.is_empty());
+        let mut depth = 1;
+        let mut item = &outline[1];
+        while let Some(child) = item.children.first() {
+            depth += 1;
+            item = child;
+        }
+        assert_eq!(depth, 64);
+        engine().close(doc.doc_id).await.unwrap();
+    });
+}
+
+#[test]
+#[ignore = "run in isolation with --release --ignored --nocapture for timings"]
+fn large_document_budget() {
+    use std::time::{Duration, Instant};
+    block_on(async {
+        let engine = engine();
+        let stream = format!(
+            "BT /F1 10 Tf 40 750 Td 13 TL {} ET",
+            "(A fairly long line with several words and characters in it.) Tj T* ".repeat(50)
+        );
+        let pdf = TestPdf::pages(2000, &stream, true);
+        let start = Instant::now();
+        let doc = engine.open(pdf.path(), None).await.unwrap();
+        let elapsed = start.elapsed();
+        assert_eq!(doc.page_count, 2000);
+        assert!(doc.pages.iter().all(|p| !p.broken));
+        eprintln!("Open 2000 pages {elapsed:?}");
+        assert!(
+            elapsed < Duration::from_millis(150),
+            "opening appears to parse content"
+        );
+        for pass in ["cold", "cached"] {
+            let start = Instant::now();
+            let outline = engine.outline(doc.doc_id.clone()).await.unwrap();
+            eprintln!("Outline {pass} {:?}", start.elapsed());
+            assert_eq!(outline.len(), 2000);
+            assert_eq!(outline[1999].dest.as_ref().unwrap().y, Some(92.));
+        }
+        engine.close(doc.doc_id).await.unwrap();
+    });
+}
+
+#[test]
+fn intrinsic_rotation_moves_the_red_marker() {
+    block_on(async {
+        let doc = engine().open(fixture("mixed.pdf"), None).await.unwrap();
+        for (index, (x, y)) in [(50, 747), (45, 50), (310, 45), (275, 430)]
+            .into_iter()
+            .enumerate()
+        {
+            let pixels = engine()
+                .render(job(&doc.doc_id, index as u32), Priority::Interactive)
+                .await
+                .unwrap();
+            let start = (y * pixels.width as usize + x) * 4;
+            assert_eq!(
+                &pixels.rgba[start..start + 4],
+                &[255, 0, 0, 255],
+                "page {index}"
+            );
+        }
+        engine().close(doc.doc_id).await.unwrap();
+    });
+}
+
+#[test]
+fn translated_widgets_and_last_pixel_match_the_full_page() {
+    block_on(async {
+        let doc = engine().open(fixture("form.pdf"), None).await.unwrap();
+        let mut request = job(&doc.doc_id, 0);
+        let full = engine()
+            .render(request.clone(), Priority::Interactive)
+            .await
+            .unwrap();
+        for tile in [
+            Tile {
+                x: 31,
+                y: 65,
+                width: 200,
+                height: 100,
+            },
+            Tile {
+                x: 611,
+                y: 791,
+                width: 1,
+                height: 1,
+            },
+        ] {
+            request.tile = Some(tile);
+            let pixels = engine()
+                .render(request.clone(), Priority::Interactive)
+                .await
+                .unwrap();
+            for (i, row) in pixels
+                .rgba
+                .chunks_exact(tile.width as usize * 4)
+                .enumerate()
+            {
+                let start = ((tile.y as usize + i) * 612 + tile.x as usize) * 4;
+                assert_eq!(row, &full.rgba[start..start + row.len()]);
+            }
+            if tile.width > 1 {
+                // Both the text field and the checkbox must actually be painted.
+                assert!(pixels.rgba[..200 * 4 * 35].iter().any(|v| *v < 100));
+                assert!(pixels.rgba[200 * 4 * 65..].iter().any(|v| *v < 100));
+            }
+        }
+        engine().close(doc.doc_id).await.unwrap();
+    });
 }
