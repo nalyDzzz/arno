@@ -290,6 +290,11 @@ fn merge_form_signature_and_encrypted_pages() {
             ErrorCode::PasswordRequired
         );
         op["password"] = json!("recto");
+        assert_eq!(
+            job(op.clone()).await.unwrap_err().code,
+            ErrorCode::Restricted
+        );
+        op["password"] = json!("owner");
         job(op).await.unwrap();
         let path = save(&id).await;
         engine().close(id).await.unwrap();

@@ -148,8 +148,9 @@ fn retry<T>(mut op: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     op()
 }
 
-fn relock(path: &str, expected: &[u8]) -> Result<File> {
-    let mut file = retry(|| locked(path)).map_err(failed)?;
+pub(super) fn fingerprint(mut file: &File) -> Result<(u64, sha2::digest::Output<Sha256>)> {
+    use std::io::Seek;
+    file.rewind().map_err(failed)?;
     let mut digest = Sha256::new();
     let mut buffer = [0; 64 * 1024];
     loop {
@@ -159,9 +160,12 @@ fn relock(path: &str, expected: &[u8]) -> Result<File> {
         }
         digest.update(&buffer[..count]);
     }
-    if file.metadata().map_err(failed)?.len() != expected.len() as u64
-        || digest.finalize() != Sha256::digest(expected)
-    {
+    Ok((file.metadata().map_err(failed)?.len(), digest.finalize()))
+}
+
+fn relock(path: &str, expected: &[u8]) -> Result<File> {
+    let file = retry(|| locked(path)).map_err(failed)?;
+    if fingerprint(&file)? != (expected.len() as u64, Sha256::digest(expected)) {
         return Err(failed(
             "File changed during replacement. Use Save As to a different file.",
         ));
@@ -192,10 +196,10 @@ pub struct SaveResult {
     pub file_name: String,
 }
 
-fn failed(e: impl std::fmt::Display) -> AppError {
+pub(super) fn failed(e: impl std::fmt::Display) -> AppError {
     AppError::new(ErrorCode::SaveFailed, e.to_string())
 }
-fn io_error(e: io::Error) -> AppError {
+pub(super) fn io_error(e: io::Error) -> AppError {
     if e.kind() == io::ErrorKind::PermissionDenied {
         AppError::new(
             ErrorCode::ReadOnlyFile,
@@ -287,7 +291,7 @@ impl Editor {
     fn write_candidate(&self, out: &mut File) -> Result<()> {
         use std::io::Seek;
         let base = self.file.get_prev_documents_bytes();
-        if let Some(mut lock) = self.lock.as_ref() {
+        if let Some(mut lock) = self.lock.as_ref().filter(|_| self.repaired.is_none()) {
             lock.rewind().map_err(io_error)?;
             if io::copy(&mut lock, out).map_err(io_error)? != base.len() as u64 {
                 return Err(failed("Source length changed"));
@@ -362,11 +366,73 @@ impl Document {
         Ok(())
     }
 
+    pub(super) fn publish_verified(
+        &mut self,
+        temp: tempfile::TempPath,
+        path: &str,
+        expected: &[u8],
+        overwrite: bool,
+    ) -> Result<File> {
+        let target = Path::new(path);
+        if !overwrite {
+            // A clean Save As only creates a new file. Keep the old lock until
+            // publication succeeds, including on a collision after preflight.
+            publish_new(temp, target).map_err(|err| {
+                if err.kind() == io::ErrorKind::AlreadyExists
+                    || matches!(err.raw_os_error(), Some(80 | 183))
+                {
+                    AppError::new(ErrorCode::PathExists, "Destination already exists")
+                } else {
+                    io_error(err)
+                }
+            })?;
+            return relock(path, expected);
+        }
+        let editor = self.editor.as_ref().unwrap();
+        if editor.lock.is_none() && target == Path::new(&self.path) {
+            return Err(failed("Source lock lost. Use Save As to another file."));
+        }
+        // ReplaceFileW requires exclusive access to the replacement. Keep
+        // the live preview backed by the old source with delete sharing.
+        if editor.lock.is_some() {
+            let editor = self.editor.as_ref().unwrap();
+            self.pdf = editor.shared_reader(self)?;
+        }
+        let editor = self.editor.as_mut().unwrap();
+        // A repaired prefix differs from the damaged original. Compare
+        // against the original on failed replacement before permitting retry.
+        let original = if editor.repaired.is_some() {
+            editor.lock.as_ref().map(fingerprint).transpose()?
+        } else {
+            None
+        };
+        drop(editor.lock.take());
+        #[cfg(windows)]
+        let result = windows::replace(&temp, target, true);
+        #[cfg(not(windows))]
+        let result = std::fs::rename(&temp, target);
+        if let Err(err) = result {
+            editor.lock = if let Some(digest) = original {
+                retry(|| locked(&self.path))
+                    .ok()
+                    .filter(|f| fingerprint(f).is_ok_and(|value| value == digest))
+            } else {
+                relock(&self.path, editor.file.get_prev_documents_bytes()).ok()
+            };
+            return Err(failed(format!("Could not replace the destination: {err}")));
+        }
+        // Keep the last good preview and dirty state if the destination was
+        // changed or became inaccessible during the unlocked interval.
+        relock(path, expected).map_err(|e| {
+            failed(format!(
+                "Replacement completed but verification failed: {e}. Use Save As."
+            ))
+        })
+    }
+
     fn save(&mut self, path: String, incremental: bool) -> Result<SaveResult> {
         if !incremental {
-            return Err(unsupported(
-                "Full rewrite is disabled to protect signatures and encryption. Use incremental Save As.",
-            ));
+            return Err(unsupported("Use the rewrite job for a clean copy."));
         }
         let target = Path::new(&path);
         let file_name = target
@@ -403,39 +469,19 @@ impl Document {
         editor.write_candidate(temp.as_file_mut())?;
         let file = self.verify_candidate(temp.path())?;
         let file_size = file.get_prev_documents_bytes().len() as u64;
+        let lock = self.publish_verified(
+            temp.into_temp_path(),
+            &path,
+            file.get_prev_documents_bytes(),
+            true,
+        )?;
         let password = self.password.as_deref();
-        let editor = self.editor.as_ref().unwrap();
-        if editor.lock.is_none() && target == Path::new(&self.path) {
-            return Err(failed("Source lock lost. Use Save As to another file."));
-        }
-        // ReplaceFileW requires exclusive access to the replacement. Keep
-        // the live preview backed by the old source with delete sharing.
-        if editor.lock.is_some() {
-            let editor = self.editor.as_ref().unwrap();
-            self.pdf = editor.shared_reader(self)?;
-        }
         let editor = self.editor.as_mut().unwrap();
-        drop(editor.lock.take());
-        let temp = temp.into_temp_path();
-        #[cfg(windows)]
-        let result = windows::replace(&temp, target, true);
-        #[cfg(not(windows))]
-        let result = std::fs::rename(&temp, target);
-        if let Err(err) = result {
-            editor.lock = relock(&self.path, editor.file.get_prev_documents_bytes()).ok();
-            return Err(failed(format!("Could not replace the destination: {err}")));
-        }
-        // Keep the last good preview and dirty state if the destination was
-        // changed or became inaccessible during the unlocked interval.
-        let lock = relock(&path, file.get_prev_documents_bytes()).map_err(|e| {
-            failed(format!(
-                "Replacement completed but verification failed: {e}. Use Save As."
-            ))
-        })?;
         self.pdf = self
             .pdfium
             .load_pdf_from_reader(lock.try_clone().map_err(failed)?, password)
             .map_err(failed)?;
+        editor.repaired = None;
         editor.lock = Some(lock);
         let reserved = editor.file.new_document.max_id;
         editor.file = file;

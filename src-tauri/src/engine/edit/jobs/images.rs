@@ -36,7 +36,7 @@ fn bad(e: impl std::fmt::Display) -> AppError {
     invalid(format!("Image error: {e}"))
 }
 
-fn jpeg_info(mut data: &[u8]) -> Result<(u8, bool)> {
+pub(super) fn jpeg_info(mut data: &[u8]) -> Result<(u8, bool)> {
     let error = || invalid("Invalid or unsupported JPEG");
     let mut adobe = false;
     data = data.strip_prefix(&[255, 216]).ok_or_else(error)?;

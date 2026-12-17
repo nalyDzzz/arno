@@ -287,6 +287,15 @@ impl Editor {
         indexes: &[usize],
         deleted: &BTreeSet<ObjectId>,
     ) -> Result<()> {
+        // Make even untyped deleted leaves identifiable if a foreign
+        // reference keeps them alive across renumbering in a full rewrite.
+        for &id in deleted {
+            let mut page = c.dict(self, id)?;
+            if !page.has(b"Type") {
+                page.set("Type", "Page");
+                c.set(id, page);
+            }
+        }
         if let Some(mut form) = self.form()?.cloned() {
             let mut removed = BTreeSet::new();
             for &index in indexes {

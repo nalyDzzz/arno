@@ -79,10 +79,34 @@ def compare(index, q, mu, py, page):
     return diff
 
 
-def check(path, password):
+def compare_revision(source, candidate):
+    """Compare logical pages, ignoring the object renumbering of a full rewrite."""
+    if len(source.pages) != len(candidate.pages):
+        raise ValueError("Rewrite changed page count")
+    for i, (a, b) in enumerate(zip(source.pages, candidate.pages, strict=True)):
+        for key in ("/MediaBox", "/CropBox", "/Rotate"):
+            default = 0 if key == "/Rotate" else None
+            if inherited(a.obj, key, default) != inherited(b.obj, key, default):
+                raise ValueError(f"Rewrite changed page {i} {key}")
+        # qpdf may re-encode a stream, but its decoded operators and the
+        # sequence of the pages containing them must stay identical.
+        def contents(page):
+            streams = page.obj.get("/Contents", [])
+            if isinstance(streams, pikepdf.Stream):
+                streams = [streams]
+            return [s.read_bytes() for s in streams]
+
+        if contents(a) != contents(b):
+            raise ValueError(f"Rewrite changed page {i} contents or order")
+
+
+def check(path, password, reference=None, reference_password=""):
     with (pikepdf.open(path, password=password, attempt_recovery=False) as pdf,
           pymupdf.open(path) as doc, open(path, "rb") as stream,
           open(path, "rb") as source, pdfium.PdfDocument(source, password=password) as native):
+        if reference:
+            with pikepdf.open(reference, password=reference_password) as original:
+                compare_revision(original, pdf)
         pages = len(pdf.pages)
         problems = pdf.check_pdf_syntax()
         if problems:
@@ -134,7 +158,9 @@ if __name__ == "__main__":
     parser.add_argument("path")
     parser.add_argument("--password", default="")
     parser.add_argument("--signed", action="store_true", help="verify the signed test fixture")
+    parser.add_argument("--reference", help="check rewrite against this original revision")
+    parser.add_argument("--reference-password", default="")
     args = parser.parse_args()
-    check(args.path, args.password)
+    check(args.path, args.password, args.reference, args.reference_password)
     if args.signed:
         verify_signature(args.path)

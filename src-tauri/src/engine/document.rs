@@ -134,12 +134,14 @@ fn needs_repair(file: &File, password: Option<&str>) -> bool {
 }
 
 pub(super) struct Document {
+    pub certified: bool,
     pub signed: bool,
     pub page_epoch: u64,
     #[cfg(windows)]
     pub ocr: super::ocr::Cache,
     #[cfg(windows)]
     pub active_ocr: Option<super::ocr::Active>,
+    pub qpdf_warning: bool,
     pub needs_repair: bool,
     pub permissions: Permissions,
     pub pdfium: &'static Pdfium,
@@ -370,6 +372,7 @@ pub(super) fn open(
         .collect();
     Ok((
         Document {
+            certified: policy < 4,
             signed,
             page_epoch: 0,
             #[cfg(windows)]
@@ -378,6 +381,7 @@ pub(super) fn open(
             active_ocr: None,
             pdfium,
             needs_repair: info.needs_repair,
+            qpdf_warning: false,
             permissions: info.permissions,
             path: info.path.clone(),
             password: password.map(str::to_owned),

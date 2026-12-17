@@ -273,7 +273,7 @@ command since events may arrive before the promise resolves.
 
 - The engine's in-memory document is the source of truth. Each edit is a command that mutates it, bumps a per-page revision (the UI adds it to render URLs to bust caches), and returns what changed.
 - Undo/redo: each edit command records its inverse (add annotation ↔ delete annotation, rotate +90 ↔ rotate −90, move page ↔ move back). The undo stack lives in Rust, per document.
-- Save writes to a temporary file in the same folder, then atomically replaces the original. Phase 2 only appends incremental updates. Full rewrites await qpdf in phase 3.
+- Save writes to a temporary file in the same folder, then atomically replaces the original. Phase 2 only appends incremental updates. Full rewrites use the separate qpdf job below.
 - Annotations are standard PDF annotation objects (Highlight, Underline, StrikeOut, Text, Ink, Square, Circle, Line, FreeText, Stamp), so other readers show them.
 - Encryption, repair and structural optimization use qpdf, added in phase 3.
 
@@ -409,17 +409,17 @@ runOrganizeJob(job: OrganizeJob, onProgress?: (progress: JobProgress) => void,
 
 The wrapper generates a jobId, passes a Channel as onProgress and uses
 cancelOrganizeJob(jobId) on abort. Cancellation rejects with cancelled.
-Only insertFile returns edit. New files require unused paths. A pattern is a
+insertFile and successful rewrites return edit. New files require unused paths. A pattern is a
 filename stem with {n} (one-based part or original page), {start} and {end}
 (one-based first and last page). Extensions are automatic. Bookmarks split at
 distinct top-level internal destinations, including a leading part if needed.
-Outputs and imports require copy permission. New PDFs are unencrypted.
+Outputs require copy permission. Importing pages requires both copy and assembly permission on the source. Extract and split can opt into source encryption as described below. Other new outputs are unencrypted.
 
 Each edit is one history step. Signed destinations reject edits with
 `signedDocument` unless allowInvalidatingSignatures is true. Owner and DocMDP
 restrictions still apply. Imported signature values and appearances are
 discarded. Conflicting form names get a suffix. Internal destinations follow
-page references and deleted targets redirect to a surviving page. Stamps use
+page references and deleted targets are removed. Stamps use
 WinAnsi text, {n} (selection ordinal starting at start, default 1), {total}
 (selection count), clockwise rotation in degrees and opacity 0–1. removeStamps
 removes Recto content stamps only.
@@ -494,6 +494,164 @@ removes Recto content stamps only.
   PDF with lopdf and PDFium without repair and decode staged image outputs
   before publication.
 
+## Full rewrite, compression, encryption and repair (qpdf)
+
+The UI calls `rewriteDocument(docId, options, onProgress?, signal?)`. It wraps
+`runOrganizeJob({kind:"rewrite", docId, options}, onProgress, signal)`.
+The Tauri entry points remain `runOrganizeJob(jobId, job, onProgress: Channel<JobProgress>)`
+and `cancelOrganizeJob(jobId)`. No shell plugin or general executable IPC is exposed.
+
+```ts
+interface PdfPermissions {
+  print: "none" | "low" | "full"
+  copy: boolean
+  assemble: boolean
+  annotate: boolean
+  fillForms: boolean
+  modify: boolean
+}
+type RewriteOptions = { allowInvalidatingSignatures?: boolean } & (
+  | { action: "repair" }
+  | ({ path?: string, linearize?: boolean } & (
+      | { action: "clean" }
+      | { action: "compress", preset: "lossless" | "balanced" | "strong" }
+      | { action: "encrypt", currentOwnerPassword?: string, userPassword: string,
+          ownerPassword: string, permissions: PdfPermissions }
+      | { action: "decrypt", currentOwnerPassword?: string }
+    ))
+)
+interface RewriteResult {
+  bytesBefore: number
+  bytesAfter: number
+  keptOriginal: boolean
+  usageRightsRemoved: boolean
+  compression?: {
+    skippedImages: number
+    skippedByReason: Partial<Record<"analysisFailed" | "unmeasuredContext" |
+      "matteOrInvalidMask" | "unsupportedOrNoSavings", number>>
+    losslessFallbackPages: number[]
+  }
+  document?: OpenedDocument // complete refreshed DocumentInfo, including page IDs
+}
+interface RepairReport {
+  changedPages: number[]
+  droppedAnnotations: number
+  outlineChanged: boolean
+}
+// JobResult gains rewrite?: RewriteResult and repairReport?: RepairReport.
+// Both extract and split accept keepEncryption?: boolean (default false).
+```
+
+- Omitting path replaces the current PDF. A supplied path must be unused and
+  switches the open document on success, like Save As. Offer clean after content
+  removal. The existing incremental commands remain unchanged. All four
+  publishing actions use the exact locked prefix plus any published unsaved
+  suffix. Preflight the original with the object editor before starting qpdf.
+  Generate object streams, recompress Flate streams, discard old revisions
+  and unreachable objects, and optionally linearize (default false).
+  Unused page resources can retain content. Pruning them belongs to phase 4.
+  Rewriting cannot redact sensitive data still reachable through metadata,
+  links, attachments or page content.
+- Clean and compress preserve encryption. Compression compares with the
+  current snapshot including pending edits. If the result is no smaller,
+  keptOriginal is true, both sizes equal the input size, paths is empty,
+  document and edit are absent, and no file or state changes.
+- Lossless only rewrites structure and streams. Balanced targets 180 DPI at
+  JPEG quality 82, strong 100 DPI at quality 60. Both require modify permission.
+  Walk page and Form XObject content with the graphics state stack, matrices,
+  inherited resources and UserUnit. Use the largest physical placement on
+  either axis across uses, preserving aspect ratio. Keep native resolution
+  when placement is unknown. Traverse references separately for measured and
+  unmeasured uses. An image reachable through an annotation appearance,
+  pattern, Type3 glyph, mask group or other unmeasured context stays unchanged,
+  even if page content also draws it. Limit decoded images to 32 Mi pixels each and
+  content analysis to 4 MiB per stream/page, 128 MiB total and 12 nested
+  forms. Only downsample supported 8-bit DeviceRGB/DeviceGray JPEG and
+  Flate streams when the replacement is smaller. Preserve soft masks at
+  original resolution. Skip an image when its soft mask specifies /Matte.
+  Also skip masks, color keys, custom Decode, JPX, JBIG2, CCITT and
+  unsupported color spaces. Write replacements into a private
+  incremental revision for qpdf to collect in the final rewrite.
+  Balanced and strong return compression even when keptOriginal is true.
+  Count each skipped image object once, grouped by reason. If placement
+  analysis fails on any page, use lossless for the entire file, report
+  analysisFailed and list the zero-based failing pages in losslessFallbackPages.
+  An empty list means no analysis failure.
+- Encrypt sets or changes AES-256 security. A blank user password allows
+  opening without a prompt. Require a distinct nonempty owner password.
+  Limit new passwords to 127 UTF-8 bytes. Reject NUL, CR, LF and Ctrl-Z in
+  qpdf parameters. Pass passwords only through stdin. Before changing or
+  removing security on any encrypted file, even with full user permissions,
+  verify owner authentication via qpdf's encryption JSON, using
+  currentOwnerPassword or the opening password.
+  Reopen new encryption as owner. Permissions govern user access, subject
+  to the reader's interpretation of overlapping PDF permission bits.
+  Clean and compress do not require owner authentication to preserve encryption.
+  Extract and split still require copy permission. With keepEncryption,
+  lopdf encrypts each subset in memory before the first write, using the
+  source encryption state and both trailer /ID values. Reopen and compare
+  the handler version and revision, key, key length, permissions, metadata
+  policy, password entries, filters and /ID. Return unsupported when these
+  cannot be reproduced exactly.
+- Offer Repair for needsRepair or after qpdfWarning on the open document.
+  Repair accepts reconstruction warnings, validates the result and keeps
+  a private temporary prefix and the original lock.
+  The document now points at its original path, dirty, with no undo entry.
+  Save or Save As publishes that prefix plus subsequent edits. Closing with
+  discard leaves the damaged original unchanged. Merge retries recoverable
+  source parser failures through qpdf only after PDFium admits the source
+  and allows copying and assembly. Require the owner password if either is
+  restricted. Recheck both permissions after normalization. Verify dimensions,
+  count, encryption, both xrefs and page identity. Ambiguous trees still fail
+  as sourceInvalid.
+  Repair and normalized merges return JobResult.repairReport. Compare PDFium
+  text, annotation count and a 96-by-96 render hash on every source page.
+  changedPages lists zero-based source indices with differences or incomplete
+  comparisons. droppedAnnotations sums per-page decreases. outlineChanged
+  compares the reader's outline tree. These differences are advisory. Warn
+  before Save and keep the repaired document or merged edit available.
+- All rewrites invalidate digital signatures. Refuse signed inputs with
+  signedDocument unless allowInvalidatingSignatures is true. The override
+  never bypasses certification restrictions (DocMDP). Remove invalidated
+  /Perms /UR3 usage rights, preserve sibling entries and report
+  usageRightsRemoved only on a rewrite that actually removes them. Success
+  retains docId and maps opaque page IDs in order onto the new indirect objects.
+  Page deletion prunes annotation /P references to deleted leaves. Clear
+  removedContentRecoverable only when the count and identities of all /Page
+  dictionaries match the verified page tree after renumbering.
+  Reset undo, redo, OCR and geometry, cancel searches
+  and advance page revisions. Replace UI metadata and pages from rewrite.document,
+  apply edit.changedPages, and refresh outline, links, fields, annotations and
+  selections. Old object IDs may be invalid. paths contains the published file,
+  or is empty for repair. bytesAfter includes the new prefix for repair.
+- Channel events report completed/total of 0/0 on registration, then 1/4
+  after snapshot, 2/4 before qpdf, 3/4 after object parsing, 4/4 at the final
+  cancellation check. Await the promise for publication. AbortSignal maps to
+  idempotent cancellation. Check between phases and poll the child every 15 ms.
+  No cancellation inside the final atomic replacement. A changed snapshot
+  fails with documentChanged. Blocking workers handle codecs, qpdf and lopdf
+  parsing. PDFium validation and publication are serialized on the engine.
+- Start only the absolute bundled executable, without a console, in a Windows
+  kill-on-close job with a 1536 MiB memory limit before sending its arguments.
+  Verify the executable and all four adjacent DLLs against pinned SHA-256
+  digests before first use in a session. A child crash is isolated.
+  This is not an OS security sandbox. Output goes to a temporary file via
+  stdout. Exit 0 permits validation, 2 maps to invalidPassword or qpdfFailed,
+  3 to qpdfWarning except during repair/normalization. Other abnormal exits
+  give qpdfFailed. qpdfUnavailable covers missing, unverifiable or unlaunchable
+  helpers. qpdfTimeout applies after 120 seconds plus one second per full
+  MiB of input per invocation. Never return raw stderr.
+  Check lopdf and PDFium without recovery, dimensions, encryption and the
+  indexed page probe before publishing via the same hidden, synced, retrying
+  save path and locked SHA-256 recheck. Discard staged files on failure.
+- Existing errors include restricted for permissions, invalidEdit for invalid
+  options, needsRepair for damaged inputs, tooLarge for the 384 MiB input
+  or candidate limit, pathExists for collisions, cancelled for abort,
+  docNotFound for a closed tab, unsupported for unsafe object layouts,
+  readOnlyFile, fileNotFound, io and saveFailed for storage or validation
+  failures. As for incremental Save, a post-replacement re-lock failure can
+  leave the new file on disk with the old preview still open.
+
 ## UI
 
 - React + TypeScript + Vite. State in small Zustand stores per concern (`src/stores/`): `tabs` (documents and Start tabs), `views` (page, zoom, rotation and sidebar per tab), `settings`, `recents`. Settings and recent files persist through `tauri-plugin-store` (`recto.json`), with debounced writes; the last page and zoom of each file live in its recent entry.
@@ -523,6 +681,7 @@ removes Recto content stamps only.
 
 - `pnpm tauri build` produces an NSIS installer. MSI is deferred. The installer downloads the WebView2 bootstrapper if needed. The main window is built explicitly from its configuration so startup can report WebView2 and PDFium errors in a native Windows message box. PDFium is shipped as a Tauri resource next to the binary.
 - `scripts/fetch-pdfium.ps1` downloads a pinned release from bblanchon/pdfium-binaries, verifies its SHA-256, and extracts it to `src-tauri/vendor/pdfium/`. The pinned version must match the `pdfium-render` feature flag for that PDFium API version.
+- `pnpm fetch-qpdf` verifies the official Windows x64 archive, runtime files and Apache license by SHA-256. Bundle the CLI, DLLs and Apache license under `qpdf/`, GPLv3 in `LICENSE` and the GCC exception and winpthreads notices under `licenses/`. Run this helper as a separate process.
 - File association for `.pdf`, single-instance (a second launch opens the file as a new tab in the running window).
 
 ## Decisions log

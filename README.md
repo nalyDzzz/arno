@@ -26,11 +26,12 @@ See [docs/ROADMAP.md](docs/ROADMAP.md) for detail and [docs/ARCHITECTURE.md](doc
 
 Use Windows 11 x64 with WebView2, rustup and the MSVC C++ build tools with a Windows SDK.
 The repo pins Rust 1.99.0, including rustfmt and Clippy. Use Node.js 24 and pnpm 11.
-The PDFium fetcher uses Windows PowerShell, curl.exe and tar.exe.
+The PDFium and qpdf fetchers use Windows PowerShell, curl.exe and tar.exe.
 
 ```powershell
 pnpm install --frozen-lockfile
 pnpm fetch-pdfium      # once, and after a PDFium pin change
+pnpm fetch-qpdf                   # once, and after the qpdf pin changes
 pnpm tauri dev
 ```
 
@@ -51,7 +52,7 @@ pnpm tauri build
 
 Find the per-user NSIS installer in `src-tauri/target/release/bundle/nsis/`.
 WebView2 must be present on the target machine. The installer includes the pinned
-PDFium DLL and its license files. For the optional WebView2 benchmark, see
+PDFium DLL, qpdf command-line tools and their licenses. For the optional WebView2 benchmark, see
 [Rendering transport](docs/ARCHITECTURE.md#rendering-transport).
 
 Contributor conventions are in [AGENTS.md](AGENTS.md).
