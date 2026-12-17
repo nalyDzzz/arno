@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 mod font;
+mod listing;
 
 use super::*;
 use crate::engine::ocr::{OcrPage, Pages};
@@ -94,9 +95,49 @@ fn layer(display: Display, page: &OcrPage, font: &font::Font, name: &str) -> Vec
     ops.into_bytes()
 }
 
+// Keep inherited/shared resource dictionaries indirect. Intern direct
+// subdictionaries once per owner and isolate the modified font dictionary.
+type SharedResources = BTreeMap<(ObjectId, Vec<u8>), ObjectId>;
+fn page_resources(
+    editor: &Editor,
+    change: &mut Change,
+    key: ObjectId,
+    shared: &mut SharedResources,
+) -> Result<Dictionary> {
+    let mut owner = key;
+    for _ in 0..64 {
+        let page = editor.dict(owner)?;
+        if let Ok(raw) = page.get(b"Resources") {
+            let source = raw.as_reference().unwrap_or(owner);
+            let resources = editor
+                .resolve(raw)
+                .and_then(|o| o.as_dict().ok())
+                .ok_or_else(|| invalid("Invalid page resources"))?;
+            let mut out = Dictionary::new();
+            for (name, value) in resources.iter() {
+                if name != b"Font" && matches!(value, Object::Dictionary(_) | Object::Array(_)) {
+                    let id = shared
+                        .entry((source, name.clone()))
+                        .or_insert_with(|| change.add(value.clone()));
+                    out.set(name.clone(), *id);
+                } else {
+                    out.set(name.clone(), value.clone());
+                }
+            }
+            return Ok(out);
+        }
+        let Some(parent) = page.get(b"Parent").ok().and_then(|o| o.as_reference().ok()) else {
+            return Ok(Dictionary::new());
+        };
+        owner = parent;
+    }
+    Err(invalid("Invalid resource inheritance"))
+}
+
 fn replace(
     editor: &Editor,
     change: &mut Change,
+    shared: &mut SharedResources,
     index: u32,
     new: Option<(Display, &OcrPage, &font::Font)>,
 ) -> Result<()> {
@@ -115,7 +156,7 @@ fn replace(
     if new.is_none() && removed.is_empty() {
         return Ok(());
     }
-    let mut res = flatten::resources(editor, &page)?;
+    let mut res = page_resources(editor, change, key, shared)?;
     let mut fonts = if res.has(b"Font") {
         editor
             .get(&res, b"Font")
@@ -185,11 +226,13 @@ impl Document {
         let mut change = editor.change("Make searchable");
         if !pages.is_empty() {
             let font = font::shared(editor, &mut change, pages)?;
+            let mut shared = SharedResources::new();
             for page in pages {
                 let i = page.page_index;
                 replace(
                     editor,
                     &mut change,
+                    &mut shared,
                     i,
                     Some((self.geometry(i)?, page, &font)),
                 )?;
@@ -202,10 +245,9 @@ impl Document {
 impl Engine {
     pub async fn ocr_layer_pages(&self, id: DocId) -> Result<Vec<u32>> {
         self.document(id, |doc| {
-            if doc.editor.is_none() {
-                jobs::budget(std::fs::metadata(&doc.path)?.len())?;
-            }
-            let editor = doc.editor()?;
+            let Some(editor) = doc.editor.as_ref() else {
+                return listing::layers(doc);
+            };
             let mut found = Vec::new();
             for (i, &key) in editor.pages.iter().enumerate() {
                 if has_layer(editor, key)? {
@@ -227,8 +269,9 @@ impl Engine {
                 _ => return Err(invalid("Specify page indices or all")),
             };
             let mut change = editor.change("Remove OCR layer");
+            let mut shared = SharedResources::new();
             for i in organize::selection(editor.pages.len(), indices)? {
-                replace(editor, &mut change, i as u32, None)?;
+                replace(editor, &mut change, &mut shared, i as u32, None)?;
             }
             doc.commit(change)
         })
