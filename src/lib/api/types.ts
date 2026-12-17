@@ -15,6 +15,7 @@ export const errorCodes = [
   "saveFailed",
   "unsavedChanges",
   "invalidEdit",
+  "signedDocument",
   "io",
   "docNotFound",
   "pageOutOfRange",
@@ -34,6 +35,7 @@ export interface CloseRequest {
 }
 
 export interface PageInfo {
+  id: string;
   width: number;
   height: number;
   broken: boolean;
@@ -150,6 +152,7 @@ export interface PageRevision {
   revision: number;
 }
 export interface EditResult {
+  pages?: PageInfo[];
   changedPages: PageRevision[];
   dirty: boolean;
   canUndo: boolean;
@@ -241,4 +244,78 @@ export interface FormField {
   groupId?: string;
   exportValue?: string;
   checked?: boolean;
+}
+export type PageSize = "neighbor" | "a4" | "letter";
+export type StampPosition =
+  | "topLeft"
+  | "topCenter"
+  | "topRight"
+  | "center"
+  | "bottomLeft"
+  | "bottomCenter"
+  | "bottomRight";
+export type OrganizeEdit = { allowInvalidatingSignatures?: boolean } & (
+  | { kind: "rotate"; pages: number[]; degrees: 90 | 180 | 270 }
+  | { kind: "delete" | "duplicate"; pages: number[] }
+  | { kind: "move"; pages: number[]; target: number }
+  | { kind: "insertBlank"; target: number; size: PageSize }
+  | {
+      kind: "stamp";
+      pages?: number[];
+      text: string;
+      position: StampPosition;
+      fontSize: number;
+      color: Color;
+      opacity: number;
+      rotation?: number;
+      start?: number;
+    }
+  | { kind: "removeStamps"; pages?: number[] }
+);
+export type SplitMode =
+  | { mode: "ranges"; ranges: number[][] }
+  | { mode: "every"; count: number }
+  | { mode: "bookmarks" };
+export type OrganizeJob =
+  | {
+      kind: "insertFile";
+      docId: DocId;
+      path: string;
+      password?: string;
+      pages?: number[];
+      target: number;
+      allowInvalidatingSignatures?: boolean;
+    }
+  | { kind: "extract"; docId: DocId; pages: number[]; path: string }
+  | {
+      kind: "split";
+      docId: DocId;
+      split: SplitMode;
+      directory: string;
+      pattern: string;
+    }
+  | {
+      kind: "imagesToPdf";
+      paths: string[];
+      path: string;
+      size: "fit" | "a4" | "letter";
+      margin: number;
+      orientation: "auto" | "portrait" | "landscape";
+    }
+  | {
+      kind: "exportImages";
+      docId: DocId;
+      pages?: number[];
+      directory: string;
+      pattern: string;
+      format: "png" | "jpeg";
+      dpi: number;
+    };
+export interface JobProgress {
+  completed: number;
+  total: number;
+}
+export interface JobResult {
+  paths: string[];
+  edit?: EditResult;
 }

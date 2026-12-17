@@ -9,6 +9,10 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { errorCodes } from "./types";
 import type {
   AppError,
+  OrganizeEdit,
+  OrganizeJob,
+  JobProgress,
+  JobResult,
   Annotation,
   AnnotationPatch,
   NewAnnotation,
@@ -288,4 +292,43 @@ export function resetForm(docId: DocId) {
 
 export function flattenForm(docId: DocId, pageIndex?: number) {
   return invoke<EditResult>("flattenForm", { docId, pageIndex });
+}
+
+export function organize(docId: DocId, edit: OrganizeEdit) {
+  return invoke<EditResult>("organize", { docId, edit });
+}
+
+export function cancelOrganizeJob(jobId: string) {
+  return invoke<void>("cancelOrganizeJob", { jobId });
+}
+
+export function runOrganizeJob(
+  job: OrganizeJob,
+  onProgress?: (progress: JobProgress) => void,
+  signal?: AbortSignal,
+) {
+  return normalized(async () => {
+    if (signal?.aborted) throw new DOMException("Job cancelled", "AbortError");
+    const jobId = crypto.randomUUID();
+    const progress = new Channel<JobProgress>();
+    const cancel = () => void cancelOrganizeJob(jobId).catch(() => {});
+    let active = true;
+    progress.onmessage = (event) => {
+      if (!active) return;
+      // An early abort can reach Rust before the job has registered.
+      if (signal?.aborted) cancel();
+      else onProgress?.(event);
+    };
+    signal?.addEventListener("abort", cancel);
+    try {
+      return await invoke<JobResult>("runOrganizeJob", {
+        jobId,
+        job,
+        onProgress: progress,
+      });
+    } finally {
+      active = false;
+      signal?.removeEventListener("abort", cancel);
+    }
+  });
 }
