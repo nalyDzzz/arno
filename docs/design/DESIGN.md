@@ -347,3 +347,13 @@ Common to all controls: `--radius-sm`, height `--size-control` (32px) unless not
 | Recent rows are 52px with a 32×44 thumbnail, as in the mockup (2.8 says 48px and 32×40) | The mockup's thumbnail is closer to the shape of Letter and A4 pages. |
 | The `⋯` menu shows Theme as three radio items instead of a submenu, and leaves out Open recent, Save as and Print until they exist | No submenu component yet, and a menu shouldn't offer commands that do nothing. Dark pages is in it, as 2.7 says. |
 | Annotate, Organize and Find are shown disabled until those features land | The toolbar keeps its designed shape, so it doesn't rearrange as features arrive. |
+| Find is live; its toolbar button shows pressed while the bar is open (2026-12-17) | The button and Ctrl+F do the same thing, and the pressed state says where the bar went. |
+| The Outline view stays in the sidebar header, disabled with "This document has no outline", rather than hidden | As 2.4 says: the header doesn't change shape between documents. (The phase 1 brief asked to hide it.) |
+| Before a current hit is chosen the count reads "14+ found"; Enter and F3 don't wrap while the search runs | The engine searches from the first page, so the first hit at or after the reader's page may arrive late. Wrapping to page 1 while later hits are still coming would jump away from the reader. |
+| No results colors the find bar's border and focus ring | The input has no border of its own; the bar is its visible box. |
+| Ctrl+F starts from selected page text when it fits on one line | As in browsers: select a word, press Ctrl+F, the search is already running. |
+| Find ticks use `--color-find-tick` (`#E8A200`, from the mockup), the current one `--color-find-hit-current-outline` | 2px marks need a stronger color than the translucent hit fill. |
+| Context menus: Rotate view and Zoom are header groups, not submenus; annotation items, Print and Ask assistant appear with their features | Menu has no submenus yet, and a menu shouldn't offer commands that do nothing. |
+| A drag that starts on a link selects text; a click follows the link | Link areas cover their own text. Without this, text under a link couldn't be selected, and a drag across it opened the link. |
+| The Open link dialog shows the normalized URL with its host (punycode for IDN) on its own line, and refuses links with control or bidi characters | The dialog must show exactly what will open; look-alike and reordered text could make it lie. |
+| In the outline, a lone top entry starts expanded; a folded current entry marks its nearest visible ancestor | A book with one root would otherwise show a single row. The accent bar should always be visible. |
