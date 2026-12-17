@@ -208,6 +208,12 @@
 }
 
 /* The full URL of a link that is about to open (DESIGN.md 2.7). */
+.linkTarget {
+  margin: var(--space-3) 0 0;
+  font-weight: var(--font-weight-semibold);
+  overflow-wrap: anywhere;
+}
+
 .link {
   margin: var(--space-3) 0 0;
   padding: var(--space-2) var(--space-3);

@@ -6,7 +6,7 @@ import { useUi } from "../app/ui";
 import { Button, Segmented } from "../components/controls";
 import { Dialog } from "../components/Dialog";
 import { appVersion } from "../lib/api/app";
-import { externalUrl, openExternal } from "../lib/api/links";
+import { externalLink, openExternal, visibleUri } from "../lib/api/links";
 import { showToast } from "../stores/toasts";
 import type { DocumentInfo } from "../lib/api/types";
 import { BINDINGS } from "../shortcuts/bindings";
@@ -160,12 +160,12 @@ function AboutDialog({ onClose }: { onClose: () => void }) {
 
 /** DESIGN.md 2.7: external links ask first, showing the full URL. */
 function OpenLinkDialog({ uri, onClose }: { uri: string; onClose: () => void }) {
-  const url = externalUrl(uri);
-  const mail = url?.startsWith("mailto:");
+  const link = externalLink(uri);
+  const mail = link?.mail;
   const open = () => {
     onClose();
-    if (!url) return;
-    openExternal(url).catch(() =>
+    if (!link) return;
+    openExternal(link.url).catch(() =>
       showToast({ kind: "error", text: mail ? "Recto couldn't start your email app." : "Recto couldn't open the link in your browser." }),
     );
   };
@@ -176,20 +176,22 @@ function OpenLinkDialog({ uri, onClose }: { uri: string; onClose: () => void }) 
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" disabled={!url} onClick={open}>
+          <Button variant="primary" disabled={!link} onClick={open}>
             {mail ? "Write email" : "Open link"}
           </Button>
         </>
       }
     >
       <p className={styles.text}>
-        {url
+        {link
           ? mail
             ? "It opens a new message in your email app."
             : "It opens in your web browser, outside Recto."
           : "Recto opens only web and email links."}
       </p>
-      <p className={styles.link}>{uri}</p>
+      {/* Show what will open, after normalization: never the raw text. */}
+      {link && <p className={styles.linkTarget}>{link.target}</p>}
+      <p className={styles.link}>{link ? link.url : visibleUri(uri)}</p>
     </Dialog>
   );
 }
