@@ -18,6 +18,11 @@ export interface DocEditState {
   version: number;
   /** A save is running; a second one waits for it. */
   saving: boolean;
+  /**
+   * Pages, annotations or stamps were removed this session: earlier
+   * revisions in the file can still hold them (ARCHITECTURE "Page graph").
+   */
+  removedContentRecoverable: boolean;
 }
 
 export const CLEAN: DocEditState = {
@@ -27,10 +32,11 @@ export const CLEAN: DocEditState = {
   revisions: {},
   version: 0,
   saving: false,
+  removedContentRecoverable: false,
 };
 
-export function initialEditState(dirty = false): DocEditState {
-  return { ...CLEAN, dirty };
+export function initialEditState(dirty = false, removedContentRecoverable = false): DocEditState {
+  return { ...CLEAN, dirty, removedContentRecoverable };
 }
 
 /**
@@ -55,6 +61,7 @@ export function applyEditResult(state: DocEditState | undefined, result: EditRes
     redoLabel: result.canRedo ? result.redoLabel : undefined,
     revisions,
     version: previous.version + 1,
+    removedContentRecoverable: Boolean(result.removedContentRecoverable),
   };
 }
 
@@ -95,8 +102,14 @@ function lowerFirst(text: string) {
 interface EditsState {
   docs: Record<DocId, DocEditState>;
   /** A document opened: start clean (or dirty, if the engine says so). */
-  open(docId: DocId, dirty: boolean): void;
-  apply(docId: DocId, result: EditResult): DocEditState;
+  open(docId: DocId, dirty: boolean, removedContentRecoverable?: boolean): void;
+  /**
+   * Applies a result. `announce` names the pages to report to
+   * `onPagesChanged` instead of those whose revision moved: after a change
+   * of page order every revision moves, but only pages that now show
+   * something else need their data read again.
+   */
+  apply(docId: DocId, result: EditResult, announce?: number[]): DocEditState;
   setSaving(docId: DocId, saving: boolean): void;
   forget(docId: DocId): void;
 }
@@ -112,14 +125,14 @@ export function onPagesChanged(listener: PagesListener) {
 
 export const useEdits = create<EditsState>()((set, get) => ({
   docs: {},
-  open(docId, dirty) {
-    set((state) => ({ docs: { ...state.docs, [docId]: initialEditState(dirty) } }));
+  open(docId, dirty, removedContentRecoverable = false) {
+    set((state) => ({ docs: { ...state.docs, [docId]: initialEditState(dirty, removedContentRecoverable) } }));
   },
-  apply(docId, result) {
+  apply(docId, result, announce) {
     const before = get().docs[docId];
     const after = applyEditResult(before, result);
     set((state) => ({ docs: { ...state.docs, [docId]: after } }));
-    const pages = changedPages(before, after);
+    const pages = announce ?? changedPages(before, after);
     if (pages.length) pageListeners.forEach((listener) => listener(docId, pages));
     return after;
   },

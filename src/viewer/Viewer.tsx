@@ -51,6 +51,8 @@ import {
   type Layout,
 } from "./layout";
 import { PageLayers } from "./PageLayers";
+import { remapAnchor, type PageListChange } from "../document/pageList";
+import { onPageListChange } from "../document/pageListEvents";
 import { QuickAnnotateBar } from "../annotate/QuickAnnotateBar";
 import { annotationAt, annotationMenu } from "../annotate/menus";
 import { PageView, type PageOverlay } from "./PageView";
@@ -241,6 +243,15 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
   const previous = useRef<Layout | null>(null);
   /** Top-left of the viewport as of the last sync, saved when unmounting. */
   const lastAnchor = useRef<Anchor | null>(null);
+  /** The page list changed: the next relayout keeps the view on the same page. */
+  const pageListChange = useRef<PageListChange | null>(null);
+  useEffect(
+    () =>
+      onPageListChange(({ docId, change }) => {
+        if (docId === doc.docId) pageListChange.current = change;
+      }),
+    [doc.docId],
+  );
 
   useEffect(() => {
     if (Math.abs(view.zoom - zoom) > 1e-9) patch(tabId, { zoom });
@@ -338,15 +349,18 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
           sync();
         }, SETTLE_MS);
       }
-      const point = pendingAnchor.current ?? {
-        x: element.clientWidth / 2,
-        y: element.clientHeight / 2,
-      };
+      const change = pageListChange.current;
+      pageListChange.current = null;
+      // After a change of page order, keep the top of the view on its page;
+      // otherwise keep the point under the pointer or the center in place.
+      const point = pendingAnchor.current ??
+        (change ? { x: 0, y: 0 } : { x: element.clientWidth / 2, y: element.clientHeight / 2 });
       const next = anchoredScroll(
         before,
         layout,
         { left: element.scrollLeft, top: element.scrollTop },
         { width: element.clientWidth, height: element.clientHeight, ...point },
+        change ? (anchor) => remapAnchor(change, anchor) : undefined,
       );
       element.scrollLeft = next.left;
       element.scrollTop = next.top;

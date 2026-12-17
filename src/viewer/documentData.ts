@@ -6,7 +6,10 @@ import { handleDocumentError } from "../app/documentErrors";
 import { getPageLinks, getPageText } from "../lib/api";
 import type { PageLink } from "../lib/api/types";
 import { onPagesChanged } from "../stores/edits";
+import { newIndexOf } from "../document/pageList";
+import { onPageListChange } from "../document/pageListEvents";
 import { generationFor, onForgetDocument } from "./engine";
+import { structuralGuard } from "./structuralWindow";
 import { PageDataSource } from "./pageData";
 import { prepareText, type PreparedText } from "./textMeasure";
 
@@ -21,6 +24,7 @@ export function documentData(docId: string): DocumentData {
   let data = registry.get(docId);
   if (data) return data;
   const generations = generationFor(docId, "main");
+  const guard = structuralGuard(docId);
   const onError = (pageIndex: number, error: unknown) => {
     if (!handleDocumentError(docId, error, pageIndex)) {
       console.warn(`Page ${pageIndex + 1}: text or links unavailable`, error);
@@ -29,6 +33,7 @@ export function documentData(docId: string): DocumentData {
   data = {
     text: new PageDataSource({
       generations,
+      guard,
       onError,
       fetch: (pageIndex, generation) =>
         getPageText(docId, pageIndex, "main", generation).then((page) => prepareText(page.runs)),
@@ -38,6 +43,7 @@ export function documentData(docId: string): DocumentData {
     }),
     links: new PageDataSource({
       generations,
+      guard,
       onError,
       fetch: (pageIndex, generation) => getPageLinks(docId, pageIndex, "main", generation),
       equals: (a, b) => JSON.stringify(a) === JSON.stringify(b),
@@ -55,6 +61,16 @@ onPagesChanged((docId, pages) => {
     data.text.refresh(page);
     data.links.refresh(page);
   }
+});
+
+// Text follows its page. Links name destination pages by index, so they are
+// read again.
+onPageListChange(({ docId, change, reliable }) => {
+  const data = registry.get(docId);
+  if (!data) return;
+  if (reliable) data.text.remap((index) => newIndexOf(change, index));
+  else data.text.reset();
+  data.links.reset();
 });
 
 onForgetDocument((docId) => {

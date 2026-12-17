@@ -33,6 +33,9 @@ import { reportEngineDown } from "./documentErrors";
 import { describeFocus, dispatchKey } from "./keyboard";
 import { useUi } from "./ui";
 import { annotateSnapshot, useAnnotate } from "../annotate/store";
+import { followPageLists } from "../document/followPages";
+import { forgetMirror } from "../document/historyMirror";
+import { forgetPageListVersion } from "../document/pageListEvents";
 import { persistedSignatures, useSignatures } from "../signature/library";
 
 type Cleanup = () => void;
@@ -340,7 +343,7 @@ async function captureThumbnail(doc: DocumentInfo) {
 
 function documents(): Cleanup {
   const stopOpened = onDocumentOpened((tab, doc) => {
-    useEdits.getState().open(doc.docId, doc.dirty);
+    useEdits.getState().open(doc.docId, doc.dirty, doc.removedContentRecoverable);
     const recents = useRecents.getState();
     // A tab that reopened its lost document keeps its view as it was.
     if (!useViews.getState().views[tab.id]) {
@@ -355,10 +358,14 @@ function documents(): Cleanup {
     }
     recents.recordOpen(doc.path, doc.pageCount);
   });
-  const stopLost = onDocumentLost((_tab, docId) => {
+  const forgetDoc = (docId: string) => {
     forgetDocument(docId);
+    forgetMirror(docId);
+    forgetPageListVersion(docId);
     useEdits.getState().forget(docId);
-  });
+  };
+  const stopLost = onDocumentLost((_tab, docId) => forgetDoc(docId));
+  const stopFollow = followPageLists();
   const stopClosed = onTabClosed((tab) => {
     useViews.getState().remove(tab.id);
     useAnnotate.getState().forgetTab(tab.id);
@@ -366,10 +373,7 @@ function documents(): Cleanup {
     forgetFind(tab.id);
     forgetOutline(tab.id);
     forgetCommentFilter(tab.id);
-    if (tab.kind === "doc" && tab.doc) {
-      forgetDocument(tab.doc.docId);
-      useEdits.getState().forget(tab.doc.docId);
-    }
+    if (tab.kind === "doc" && tab.doc) forgetDoc(tab.doc.docId);
   });
   // A file that could not be found is marked missing in the recent list.
   const stopMissing = useTabs.subscribe((state, previous) => {
@@ -385,6 +389,7 @@ function documents(): Cleanup {
     stopClosed();
     stopLost();
     stopMissing();
+    stopFollow();
   };
 }
 

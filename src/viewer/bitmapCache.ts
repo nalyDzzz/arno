@@ -16,8 +16,16 @@ export interface CacheEntry<B extends Bitmap = Bitmap> {
   scale: number;
   /** Page revision the bitmap shows (ARCHITECTURE "Editing and saving"). */
   revision: number;
+  /**
+   * Clockwise degrees to turn the bitmap by when drawing it: a page rotated
+   * in Organize keeps showing its old bitmap, turned, until it renders again.
+   */
+  turn?: number;
   bytes: number;
 }
+
+/** Where an entry goes when its page moves; null drops (and closes) it. */
+export type Rekey = { key: string; group: string; revision: number; turn?: number } | null;
 
 /**
  * Least-recently-used bitmap cache with a byte budget. Evicted bitmaps are
@@ -118,6 +126,47 @@ export class BitmapCache<B extends Bitmap = Bitmap> {
   pruneOlder(group: string, revision: number) {
     for (const entry of this.inGroup(group)) {
       if (entry.revision < revision) this.delete(entry.key);
+    }
+  }
+
+  /**
+   * Moves entries to new keys without closing their bitmaps (pages moved to
+   * other indices). `map` is called for every entry `select` accepts; the
+   * others stay as they are. When two entries want one key, the more
+   * recently used one wins.
+   */
+  rekey(select: (entry: CacheEntry<B>) => boolean, map: (entry: CacheEntry<B>) => Rekey) {
+    const moving: CacheEntry<B>[] = [];
+    for (const entry of this.entries.values()) if (select(entry)) moving.push(entry);
+    for (const entry of moving) {
+      this.entries.delete(entry.key);
+      const members = this.groups.get(entry.group);
+      members?.delete(entry.key);
+      if (members?.size === 0) this.groups.delete(entry.group);
+      this.used -= entry.bytes;
+    }
+    for (const entry of moving) {
+      const next = map(entry);
+      if (!next) {
+        entry.bitmap.close();
+        continue;
+      }
+      const moved: CacheEntry<B> = { ...entry, ...next };
+      if (!moved.turn) delete moved.turn;
+      const existing = this.entries.get(moved.key);
+      if (existing) {
+        this.entries.delete(existing.key);
+        const others = this.groups.get(existing.group);
+        others?.delete(existing.key);
+        if (others?.size === 0) this.groups.delete(existing.group);
+        this.used -= existing.bytes;
+        existing.bitmap.close();
+      }
+      this.entries.set(moved.key, moved);
+      let members = this.groups.get(moved.group);
+      if (!members) this.groups.set(moved.group, (members = new Set()));
+      members.add(moved.key);
+      this.used += moved.bytes;
     }
   }
 

@@ -10,6 +10,9 @@ import { handleDocumentError } from "../app/documentErrors";
 import { onPagesChanged } from "../stores/edits";
 import { generationFor, onForgetDocument } from "../viewer/engine";
 import { PageDataSource } from "../viewer/pageData";
+import { structuralGuard } from "../viewer/structuralWindow";
+import { newIndexOf } from "./pageList";
+import { onPageListChange } from "./pageListEvents";
 
 export interface PageEdits {
   annotations: PageDataSource<Annotation[]>;
@@ -40,6 +43,7 @@ export function pageEdits(doc: Pick<DocumentInfo, "docId" | "hasForm">): PageEdi
   let data = registry.get(docId);
   if (data) return data;
   const generations = generationFor(docId, "main");
+  const guard = structuralGuard(docId);
   const onError = (pageIndex: number, error: unknown) => {
     const appError = asAppError(error);
     if (appError.code === "unsupportedXfa") {
@@ -53,6 +57,7 @@ export function pageEdits(doc: Pick<DocumentInfo, "docId" | "hasForm">): PageEdi
   data = {
     annotations: new PageDataSource({
       generations,
+      guard,
       onError,
       limit: 400,
       equals: same,
@@ -60,6 +65,7 @@ export function pageEdits(doc: Pick<DocumentInfo, "docId" | "hasForm">): PageEdi
     }),
     fields: new PageDataSource({
       generations,
+      guard,
       onError,
       equals: same,
       fetch: (pageIndex) => (doc.hasForm ? listFormFields(docId, pageIndex) : Promise.resolve([])),
@@ -80,6 +86,16 @@ onPagesChanged((docId, pages) => {
   for (const page of pages) {
     data.annotations.refresh(page);
     data.fields.refresh(page);
+  }
+});
+
+// Annotations and fields follow their page.
+onPageListChange(({ docId, change, reliable }) => {
+  const data = registry.get(docId);
+  if (!data) return;
+  for (const source of [data.annotations, data.fields]) {
+    if (reliable) source.remap((index) => newIndexOf(change, index));
+    else source.reset();
   }
 });
 

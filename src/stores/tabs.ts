@@ -3,7 +3,7 @@
 // tab order live here; per-tab view state lives in the views store.
 import { create } from "zustand";
 import { closeDocument, openDocument } from "../lib/api";
-import type { AppError, DocumentInfo } from "../lib/api/types";
+import type { AppError, DocumentInfo, PageInfo } from "../lib/api/types";
 import { documentTitle, pathKey } from "../lib/paths";
 
 export type TabStatus = "opening" | "password" | "ready" | "error";
@@ -56,6 +56,8 @@ export interface TabsState {
   closeTab(id: string, force?: boolean): Promise<void>;
   /** The open file moved (Save as): new path, name and size. */
   updateDoc(id: string, patch: Pick<DocumentInfo, "path" | "fileName" | "fileSize">): void;
+  /** Pages were added, removed, moved or turned (ARCHITECTURE "IPC contract (phase 3)"). */
+  setPages(docId: string, pages: PageInfo[]): void;
   newStartTab(): void;
   activate(id: string): void;
   activateIndex(index: number): void;
@@ -205,6 +207,16 @@ export const useTabs = create<TabsState>()((set, get) => {
                 recovered: undefined,
                 doc: tab.doc && { ...tab.doc, ...patch },
               }
+            : tab,
+        ),
+      }));
+    },
+
+    setPages(docId, pages) {
+      set((state) => ({
+        tabs: state.tabs.map((tab) =>
+          tab.kind === "doc" && tab.doc?.docId === docId
+            ? { ...tab, doc: { ...tab.doc, pages, pageCount: pages.length } }
             : tab,
         ),
       }));

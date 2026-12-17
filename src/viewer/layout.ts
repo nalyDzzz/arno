@@ -222,9 +222,11 @@ export function anchoredScroll(
   after: Layout,
   scroll: { left: number; top: number },
   viewport: { width: number; height: number; x: number; y: number },
+  /** Moves the anchor to its page's new index when the page list changed. */
+  mapAnchor: (anchor: Anchor) => Anchor = (anchor) => anchor,
 ) {
   if (before.count === 0 || after.count === 0) return { left: 0, top: 0 };
-  const anchor = anchorAt(before, scroll.left + viewport.x, scroll.top + viewport.y);
+  const anchor = mapAnchor(anchorAt(before, scroll.left + viewport.x, scroll.top + viewport.y));
   const point = pointForAnchor(after, anchor);
   return clampScroll(
     after,

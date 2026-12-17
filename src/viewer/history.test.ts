@@ -66,3 +66,14 @@ describe("navigation history", () => {
     expect(history.goBack(at(3))).toBeUndefined();
   });
 });
+
+test("remapping moves back and forward entries with their pages", () => {
+  const history = new NavigationHistory();
+  history.record(at(4));
+  history.record(at(7));
+  history.goBack(at(9));
+  history.remap((location) => ({ ...location, anchor: { ...location.anchor, page: location.anchor.page + 1 } }));
+  expect(history.goBack(at(0))?.anchor.page).toBe(5);
+  history.goForward(at(0));
+  expect(history.goForward(at(0))?.anchor.page).toBe(10);
+});

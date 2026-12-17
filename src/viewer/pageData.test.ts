@@ -151,3 +151,91 @@ describe("refreshing after an edit", () => {
     expect(source.get(0)).toBe(first);
   });
 });
+
+describe("page data after the page list changed", () => {
+  function guarded() {
+    const window = { epoch: 0, open: false };
+    const calls: Call[] = [];
+    const timers: (() => void)[] = [];
+    const errors: number[] = [];
+    const source = new PageDataSource<string>({
+      generations: new GenerationSource(),
+      onError: (pageIndex) => errors.push(pageIndex),
+      fetch: (pageIndex, generation) =>
+        new Promise((resolve, reject) => calls.push({ pageIndex, generation, resolve, reject })),
+      setTimer: (callback) => timers.push(callback),
+      guard: {
+        epoch: () => window.epoch,
+        stable: (epoch) => !window.open && epoch === window.epoch,
+      },
+    });
+    return { window, calls, timers, errors, source };
+  }
+
+  test("values follow their page; removed pages are dropped", async () => {
+    const { calls, source } = setup();
+    source.want(0);
+    source.want(1);
+    calls[0]!.resolve("a");
+    calls[1]!.resolve("b");
+    await flush();
+    let notified = 0;
+    source.subscribe(() => notified++);
+    // a moved to index 1, b was deleted.
+    source.remap((old) => (old === 0 ? 1 : undefined));
+    expect(source.get(1)).toBe("a");
+    expect(source.has(0)).toBe(false);
+    expect(notified).toBe(1);
+    // Index 0 is still mounted and holds nothing now: it loads again.
+    expect(calls.at(-1)?.pageIndex).toBe(0);
+  });
+
+  test("an answer to a request made before the remap is dropped", async () => {
+    const { calls, source } = setup();
+    source.want(2);
+    source.remap((old) => old);
+    const second = calls.length;
+    calls[0]!.resolve("old order");
+    await flush();
+    expect(source.has(2)).toBe(false);
+    calls[second - 1]!.resolve("new order");
+    await flush();
+    expect(source.get(2)).toBe("new order");
+  });
+
+  test("answers that arrive while the order may be changing are asked for again", async () => {
+    const { window, calls, timers, source } = guarded();
+    source.want(0);
+    window.open = true;
+    window.epoch++;
+    calls[0]!.resolve("maybe new order");
+    await flush();
+    expect(source.has(0)).toBe(false);
+    window.open = false;
+    window.epoch++;
+    timers.shift()!();
+    calls[1]!.resolve("settled");
+    await flush();
+    expect(source.get(0)).toBe("settled");
+  });
+
+  test("a failure while the order changes is retried, not reported", async () => {
+    const { window, calls, timers, errors, source } = guarded();
+    source.want(5);
+    window.open = true;
+    calls[0]!.reject({ code: "pageOutOfRange", message: "" });
+    await flush();
+    expect(errors).toEqual([]);
+    expect(timers).toHaveLength(1);
+  });
+
+  test("reset drops everything and reloads mounted pages", async () => {
+    const { calls, source } = setup();
+    source.want(0);
+    calls[0]!.resolve("links");
+    await flush();
+    source.reset();
+    expect(source.has(0)).toBe(false);
+    expect(calls).toHaveLength(2);
+  });
+});

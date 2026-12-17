@@ -54,6 +54,12 @@ export class NavigationHistory {
     return target;
   }
 
+  /** Moves every entry (the page list changed and indices moved with it). */
+  remap(map: (location: ViewLocation) => ViewLocation) {
+    this.back = this.back.map(map);
+    this.forward = this.forward.map(map);
+  }
+
   goForward(current: ViewLocation): ViewLocation | undefined {
     const target = this.forward.pop();
     if (!target) return undefined;
