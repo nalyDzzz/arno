@@ -1177,3 +1177,42 @@ fn signature_widget_survives_flatten_and_checkbox_keeps_original_on_state() {
         e.close(id).await.unwrap();
     })
 }
+
+#[test]
+fn undo_restores_discarded_objects_after_save_and_rebase() {
+    block_on(async {
+        let e = engine();
+        for name in ["objstm.pdf", "classic.pdf"] {
+            let (_dir, path) = copy(name);
+            let id = open(&path).await;
+            let key = e
+                .create_annotation(id.clone(), 0, annotation("Stamp"))
+                .await
+                .unwrap()
+                .annotation_id
+                .unwrap();
+            let shown = pixels(&id, 0, false).await;
+            e.delete_annotation(id.clone(), 0, key.clone())
+                .await
+                .unwrap();
+            save(e, &id, "").await;
+            assert!(annotations(&id, 0).await.is_empty());
+            e.undo(id.clone()).await.unwrap();
+            assert_eq!(annotations(&id, 0).await[0].id, key);
+            assert_visual(
+                &shown,
+                &pixels(&id, 0, false).await,
+                "restored orphaned image and mask",
+            );
+            save(e, &id, "").await;
+            e.close(id).await.unwrap();
+            let id = open(&path).await;
+            assert_visual(
+                &shown,
+                &pixels(&id, 0, false).await,
+                "reopened restored stamp",
+            );
+            e.close(id).await.unwrap();
+        }
+    })
+}

@@ -130,6 +130,7 @@ impl Change {
             };
             *obj = old.or_else(|| inc.get_prev_documents().objects.get(&id).cloned());
         }
+        editor.collect_orphans(self);
         self.bytes = self
             .objects
             .values()
@@ -154,6 +155,20 @@ pub(super) struct Editor {
     state: u64,
     saved: u64,
     next: u64,
+}
+
+fn read_source(file: &mut File) -> Result<Vec<u8>> {
+    let len = u32::try_from(file.metadata()?.len())
+        .map_err(|_| unsupported("PDF exceeds the incremental size limit"))? as usize;
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(len)
+        .map_err(|_| unsupported("Insufficient memory for editing this PDF"))?;
+    file.take(len as u64).read_to_end(&mut bytes)?;
+    if bytes.len() != len {
+        return Err(invalid("PDF size changed"));
+    }
+    Ok(bytes)
 }
 
 impl Editor {
@@ -227,8 +242,7 @@ impl Editor {
 
     fn new(doc: &Document) -> Result<Self> {
         let mut lock = locked(&doc.path)?;
-        let mut bytes = Vec::new();
-        lock.read_to_end(&mut bytes)?;
+        let bytes = read_source(&mut lock)?;
         let (file, pages) = Self::parse(
             bytes,
             doc.password.as_deref(),

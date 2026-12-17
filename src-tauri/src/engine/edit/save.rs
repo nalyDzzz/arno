@@ -204,18 +204,8 @@ fn references(obj: &Object, ids: &mut Vec<ObjectId>) {
 }
 
 impl Editor {
-    pub(super) fn write_incremental(&mut self, out: &mut impl Write) -> Result<()> {
+    pub(super) fn collect_orphans(&mut self, inverse: &mut Change) {
         let base = self.file.get_prev_documents();
-        if self.file.new_document.objects.is_empty() {
-            return out
-                .write_all(self.file.get_prev_documents_bytes())
-                .map_err(failed);
-        }
-        if base.xref_recovery.is_some() || base.xref_start == 0 {
-            return Err(unsupported(
-                "Cannot append to a repaired cross-reference table",
-            ));
-        }
         // Only new objects reachable through replacements can be part of
         // this revision. Retain orphans in history for undo, never on disk.
         let max = base.max_id;
@@ -234,12 +224,28 @@ impl Editor {
             .filter(|k| !live.contains(k))
             .copied()
             .collect();
-        let mut omitted = Vec::new();
         for id in skipped {
             if let Some(obj) = self.file.new_document.objects.remove(&id) {
-                omitted.push((id, obj));
+                // A later save rebases the editor onto a PDF that omits this
+                // object. Store its body with the inverse that makes it live.
+                inverse.objects.entry(id).or_insert(Some(obj));
             }
         }
+    }
+
+    pub(super) fn write_incremental(&mut self, out: &mut impl Write) -> Result<()> {
+        let base = self.file.get_prev_documents();
+        if self.file.new_document.objects.is_empty() {
+            return out
+                .write_all(self.file.get_prev_documents_bytes())
+                .map_err(failed);
+        }
+        if base.xref_recovery.is_some() || base.xref_start == 0 {
+            return Err(unsupported(
+                "Cannot append to a repaired cross-reference table",
+            ));
+        }
+        let max = base.max_id;
         let reserved = self.file.new_document.max_id;
         // Classic trailers end at the highest serialized id. Stream
         // writers allocate another object, above even reserved history ids.
@@ -262,7 +268,6 @@ impl Editor {
         }
         let result = self.file.save_to(out).map_err(failed);
         self.file.new_document.max_id = reserved;
-        self.file.new_document.objects.extend(omitted);
         result
     }
     fn write_candidate(&self, out: &mut File) -> Result<()> {
@@ -289,7 +294,16 @@ impl Document {
             .editor
             .as_ref()
             .ok_or_else(|| failed("Missing edit state"))?;
-        let bytes = std::fs::read(path).map_err(io_error)?;
+        let bytes = read_source(&mut File::open(path).map_err(io_error)?).map_err(failed)?;
+        let base = editor.file.get_prev_documents_bytes();
+        let suffix = if editor.published != editor.saved {
+            editor.suffix.as_ref()
+        } else {
+            &[]
+        };
+        if !bytes.starts_with(base) || &bytes[base.len()..] != suffix {
+            return Err(failed("Candidate does not match the verified revision"));
+        }
         let password = self.password.as_deref();
         let (file, pages) = Editor::parse(bytes, password, editor.pages.len()).map_err(failed)?;
         if pages != editor.pages {
@@ -408,8 +422,9 @@ impl Document {
             .load_pdf_from_reader(lock.try_clone().map_err(failed)?, password)
             .map_err(failed)?;
         editor.lock = Some(lock);
+        let reserved = editor.file.new_document.max_id;
         editor.file = file;
-        editor.file.new_document.max_id = editor.file.new_document.max_id.max(
+        editor.file.new_document.max_id = reserved.max(editor.file.new_document.max_id).max(
             editor
                 .undo
                 .iter()
