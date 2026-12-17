@@ -97,6 +97,18 @@ impl Handle<'_> {
                     }
                 })
                 .collect();
+            let checked = button.then(|| {
+                if state.is_empty() {
+                    api.FPDFAnnot_IsChecked(form, a) != 0
+                } else {
+                    state != "Off"
+                }
+            });
+            let value = if checked == Some(false) {
+                "Off".into()
+            } else {
+                value
+            };
             FormField {
                 id,
                 rect: self.rect(d, 0),
@@ -114,13 +126,7 @@ impl Handle<'_> {
                         "On".into()
                     }
                 }),
-                checked: button.then(|| {
-                    if state.is_empty() {
-                        api.FPDFAnnot_IsChecked(form, a) != 0
-                    } else {
-                        state != "Off"
-                    }
-                }),
+                checked,
                 read_only: flags & 1 != 0
                     || matches!(kind, Button | Signature | Unknown)
                     || (kind == List && flags & (1 << 21) != 0),

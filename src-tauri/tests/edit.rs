@@ -465,6 +465,8 @@ fn cross_page_radio_choice_values_page_flatten_and_xfa() {
         let b = fields(&id, 1).await;
         assert_eq!(a[0].group_id, b[0].group_id);
         assert_eq!(b[0].kind, FieldKind::Radio);
+        assert_eq!(b[0].checked, Some(false));
+        assert_eq!(b[0].value, "Off");
         assert_eq!(a[1].kind, FieldKind::Combo);
         assert_eq!(b[1].kind, FieldKind::List);
         assert_eq!(a[1].options[0].label, "Denver");
@@ -1165,6 +1167,9 @@ fn signature_widget_survives_flatten_and_checkbox_keeps_original_on_state() {
                 .unwrap();
             save(e, &id, "").await;
             let pdf = lopdf::Document::load(&path).unwrap();
+            let button = &fields(&id, 0).await[0];
+            assert_eq!(button.checked, Some(value != "Off"));
+            assert_eq!(button.value, value);
             let states = widget_ap(&pdf, 0).as_dict().unwrap();
             assert!(states.has(b"Off"));
             assert_eq!(
