@@ -17,7 +17,19 @@ async function command<T>(
   try {
     return await invoke<T>(name, args);
   } catch (error) {
-    throw asAppError(error);
+    const mapped = asAppError(error);
+    if (error && typeof error === "object") {
+      if ("requestId" in error && typeof error.requestId === "string") {
+        mapped.requestId = error.requestId;
+      }
+      if ("reason" in error) {
+        const { reason } = error;
+        if (reason === "tls" || reason === "connect" || reason === "timeout" || reason === "stream") {
+          mapped.reason = reason;
+        }
+      }
+    }
+    throw mapped;
   }
 }
 export function aiChannel(handler: (event: AiEvent) => void) {

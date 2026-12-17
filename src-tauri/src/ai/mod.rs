@@ -110,8 +110,8 @@ pub enum Event {
         stop_reason: String,
     },
     Error {
-        code: ErrorCode,
-        message: String,
+        #[serde(flatten)]
+        error: AppError,
     },
 }
 
@@ -409,10 +409,7 @@ impl Assistant {
                 Err(e) if e.code == ErrorCode::Cancelled => Event::Done {
                     stop_reason: "cancelled".into(),
                 },
-                Err(e) => Event::Error {
-                    code: e.code,
-                    message: e.message,
-                },
+                Err(error) => Event::Error { error },
             })
         });
         Ok(run_id)
@@ -518,6 +515,7 @@ impl Turn {
         let mut rounds = 0;
         let mut emitted = HashSet::new();
         loop {
+            let mut partial = None;
             let answer = self
                 .run
                 .interruptible(wire::complete(
@@ -525,18 +523,20 @@ impl Turn {
                     self.protocol,
                     self.request(),
                     &*self.emit,
+                    &mut partial,
                 ))
-                .await?;
-            self.service
-                .lock()?
-                .chats
-                .get_mut(&self.id)
-                .ok_or_else(cancelled)?
-                .usage
-                .push(answer.usage.clone());
-            (self.emit)(Event::Usage {
-                usage: answer.usage,
-            });
+                .await;
+            if let Some(usage) = answer.as_ref().ok().map(|a| a.usage.clone()).or(partial) {
+                self.service
+                    .lock()?
+                    .chats
+                    .get_mut(&self.id)
+                    .ok_or_else(cancelled)?
+                    .usage
+                    .push(usage.clone());
+                (self.emit)(Event::Usage { usage });
+            }
+            let answer = answer?;
             if answer.reason == "refusal" {
                 self.messages.truncate(before);
                 self.revision = revision;

@@ -55,6 +55,10 @@ pub enum ErrorCode {
 pub struct AppError {
     pub code: ErrorCode,
     pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
 }
 
 impl AppError {
@@ -62,6 +66,8 @@ impl AppError {
         Self {
             code,
             message: message.into(),
+            reason: None,
+            request_id: None,
         }
     }
     pub fn internal(error: impl fmt::Display) -> Self {

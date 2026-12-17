@@ -30,6 +30,7 @@ pub struct Output {
 }
 pub trait Adapter: Send + Sync {
     fn path(&self) -> &'static str;
+    fn reported(&self) -> Option<&Usage>;
     fn body(&self, r: &Request) -> (Value, bool);
     fn user(&self, context: Option<String>, text: String) -> Value;
     fn results(&self, outputs: Vec<Output>) -> Vec<Value>;
@@ -54,23 +55,33 @@ pub async fn complete(
     protocol: Protocol,
     r: Request<'_>,
     emit: &Sink,
+    partial: &mut Option<Usage>,
 ) -> Result<Answer> {
     let mut wire = adapter(protocol);
     let (body, beta) = wire.body(&r);
     let (mut stream, first) = http.request(wire.path(), Some(&body), beta, None).await?;
-    let mut sse = http::Sse::default();
-    let mut events = sse.push(&first)?;
-    loop {
-        for data in events {
-            if wire.event(&data, emit)? {
-                return wire.finish(r.messages.len());
+    let id = http::request_id(stream.headers());
+    async {
+        let mut sse = http::Sse::default();
+        let mut events = sse.push(&first)?;
+        loop {
+            for data in events {
+                let done = wire.event(&data, emit)?;
+                if let Some(usage) = wire.reported() {
+                    *partial = Some(usage.clone())
+                }
+                if done {
+                    return wire.finish(r.messages.len());
+                }
             }
+            let Some(chunk) = stream.chunk().await.map_err(http::transport)? else {
+                return Err(http::network("stream"));
+            };
+            events = sse.push(&chunk)?;
         }
-        let Some(chunk) = stream.chunk().await.map_err(|_| http::network())? else {
-            return Err(http::network());
-        };
-        events = sse.push(&chunk)?;
     }
+    .await
+    .map_err(|e| http::identify(e, id))
 }
 fn append(value: &mut Value, part: &Value) -> Result<()> {
     if let Some(s) = part.as_str() {
@@ -122,9 +133,11 @@ struct Claude {
     reason: String,
     category: Option<String>,
     usage: Usage,
+    reported: bool,
 }
 impl Claude {
     fn usage(&mut self, u: &Value) {
+        self.reported |= u.is_object();
         for (name, out) in [
             ("input_tokens", &mut self.usage.input_tokens),
             ("output_tokens", &mut self.usage.output_tokens),
@@ -144,6 +157,9 @@ impl Claude {
     }
 }
 impl Adapter for Claude {
+    fn reported(&self) -> Option<&Usage> {
+        self.reported.then_some(&self.usage)
+    }
     fn path(&self) -> &'static str {
         "messages"
     }
@@ -337,8 +353,12 @@ struct Chat {
     tools: BTreeMap<u64, Value>,
     reason: String,
     usage: Usage,
+    reported: bool,
 }
 impl Adapter for Chat {
+    fn reported(&self) -> Option<&Usage> {
+        self.reported.then_some(&self.usage)
+    }
     fn path(&self) -> &'static str {
         "chat/completions"
     }
@@ -386,6 +406,7 @@ impl Adapter for Chat {
         }
         let u = &v["usage"];
         if u.is_object() {
+            self.reported = true;
             self.usage.input_tokens = u["prompt_tokens"].as_u64().unwrap_or_default();
             self.usage.output_tokens = u["completion_tokens"].as_u64().unwrap_or_default();
             self.usage.cache_read_input_tokens = u["prompt_tokens_details"]["cached_tokens"]

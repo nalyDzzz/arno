@@ -52,7 +52,7 @@ impl Http {
             .connect_timeout(Duration::from_secs(15))
             .read_timeout(Duration::from_secs(120))
             .build()
-            .map_err(|_| network())?;
+            .map_err(transport)?;
         Ok(Self {
             client,
             base: url.as_str().trim_end_matches('/').to_string(),
@@ -91,32 +91,48 @@ impl Http {
                     // bytes arrive the caller exclusively owns the response.
                     match res.chunk().await {
                         Ok(Some(first)) => return Ok((res, first.to_vec())),
-                        _ if attempt == 2 => return Err(network()),
+                        result if attempt == 2 || !retry_allowed(res.headers(), 500) => {
+                            let error = result
+                                .err()
+                                .map(transport)
+                                .unwrap_or_else(|| network("stream"));
+                            return Err(identify(error, request_id(res.headers())));
+                        }
                         _ => {}
                     }
                 }
                 Ok(res) => {
                     let status = res.status().as_u16();
-                    if attempt == 2 || !matches!(status, 408 | 429 | 500..=599) {
-                        let data = read_json((res, vec![])).await.unwrap_or_default();
-                        return Err(provider_error(status, &data["error"]));
+                    let headers = res.headers();
+                    let retry = retry_allowed(headers, status);
+                    let id = request_id(headers);
+                    if let Some(wait) = retry_after(headers) {
+                        delay = wait;
                     }
-                    if let Some(value) =
-                        res.headers().get(RETRY_AFTER).and_then(|h| h.to_str().ok())
-                    {
-                        if let Ok(secs) = value.parse::<u64>() {
-                            delay = Duration::from_secs(secs)
-                        } else if let Ok(date) = httpdate::parse_http_date(value) {
-                            delay = date.duration_since(SystemTime::now()).unwrap_or_default()
-                        }
+                    let data = read_json((res, vec![])).await.unwrap_or_default();
+                    let err = provider_error(status, &data["error"]);
+                    if err.code == ErrorCode::AiSpendLimit || !retry {
+                        return Err(identify(err, id));
+                    }
+                    if delay > Duration::from_secs(60) {
+                        return Err(identify(
+                            AppError::new(
+                                ErrorCode::AiRateLimited,
+                                "Provider retry delay exceeds 60 seconds.",
+                            ),
+                            id,
+                        ));
+                    }
+                    if attempt == 2 {
+                        return Err(identify(err, id));
                     }
                 }
-                Err(_) if attempt == 2 => return Err(network()),
+                Err(e) if attempt == 2 => return Err(transport(e)),
                 Err(_) => {}
             }
             tokio::time::sleep(delay).await;
         }
-        Err(network())
+        Err(network("connect"))
     }
     pub async fn models(&self) -> Result<Vec<Model>> {
         let mut models = vec![];
@@ -160,17 +176,70 @@ impl Http {
     }
 }
 
-pub fn network() -> AppError {
-    AppError::new(
+fn retry_allowed(headers: &HeaderMap, status: u16) -> bool {
+    match headers.get("x-should-retry").and_then(|h| h.to_str().ok()) {
+        Some("false") => false,
+        Some("true") => true,
+        _ => matches!(status, 408 | 429 | 500..=599),
+    }
+}
+fn retry_after(headers: &HeaderMap) -> Option<Duration> {
+    let value = headers.get(RETRY_AFTER)?.to_str().ok()?;
+    if let Ok(secs) = value.parse::<u64>() {
+        return Some(Duration::from_secs(secs));
+    }
+    httpdate::parse_http_date(value)
+        .ok()
+        .map(|date| date.duration_since(SystemTime::now()).unwrap_or_default())
+}
+pub fn request_id(headers: &HeaderMap) -> Option<String> {
+    let id = headers.get("request-id")?.to_str().ok()?;
+    (!id.is_empty()
+        && id.len() <= 128
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b)))
+    .then(|| id.to_owned())
+}
+pub fn identify(mut error: AppError, id: Option<String>) -> AppError {
+    if let Some(id) = id {
+        error.message.push_str(&format!(" (request-id: {id})"));
+        error.request_id = Some(id);
+    }
+    error
+}
+pub fn transport(e: reqwest::Error) -> AppError {
+    use std::error::Error;
+    if e.is_timeout() {
+        return network("timeout");
+    }
+    let mut cause = e.source();
+    while let Some(err) = cause {
+        if err.is::<rustls::Error>()
+            || err
+                .downcast_ref::<std::io::Error>()
+                .and_then(|e| e.get_ref())
+                .is_some_and(|e| e.is::<rustls::Error>())
+        {
+            return network("tls");
+        }
+        cause = err.source();
+    }
+    network(if e.is_connect() { "connect" } else { "stream" })
+}
+pub fn network(reason: &'static str) -> AppError {
+    let mut e = AppError::new(
         ErrorCode::AiNetwork,
-        "Provider connection failed or stream ended unexpectedly.",
-    )
+        format!("Provider network failure ({reason})."),
+    );
+    e.reason = Some(reason);
+    e
 }
 async fn read_json((mut response, mut bytes): (Response, Vec<u8>)) -> Result<Value> {
     if bytes.len() > 8 * 1024 * 1024 {
         return Err(invalid());
     }
-    while let Some(chunk) = response.chunk().await.map_err(|_| network())? {
+    while let Some(chunk) = response.chunk().await.map_err(transport)? {
         if bytes.len() + chunk.len() > 8 * 1024 * 1024 {
             return Err(invalid());
         }
@@ -180,6 +249,9 @@ async fn read_json((mut response, mut bytes): (Response, Vec<u8>)) -> Result<Val
 }
 pub fn provider_error(status: u16, error: &Value) -> AppError {
     use ErrorCode::*;
+    if status == 408 {
+        return network("timeout");
+    }
     let code = match status {
         401 => AiAuth,
         402 => AiBilling,
@@ -190,7 +262,6 @@ pub fn provider_error(status: u16, error: &Value) -> AppError {
         429 => AiRateLimited,
         529 => AiOverloaded,
         500..=599 => AiServer,
-        408 => AiNetwork,
         0 => match error["type"].as_str().unwrap_or("") {
             "authentication_error" => AiAuth,
             "billing_error" => AiBilling,
@@ -205,14 +276,19 @@ pub fn provider_error(status: u16, error: &Value) -> AppError {
         _ => AiInvalidRequest,
     };
     // Servers and proxies sometimes echo headers or the entire request.
-    AppError::new(
+    let mut e = AppError::new(
         code,
         if status == 0 {
             "Provider reported a streaming error.".to_string()
         } else {
             format!("Provider returned HTTP {status}.")
         },
-    )
+    );
+    if status == 0 {
+        e.reason = Some("stream");
+        e.message.push_str(" (stream)");
+    }
+    e
 }
 
 #[derive(Default)]

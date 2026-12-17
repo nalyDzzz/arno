@@ -68,6 +68,8 @@ export const errorCodes = [
 ] as const;
 export type ErrorCode = (typeof errorCodes)[number];
 export interface AppError {
+  reason?: "tls" | "timeout" | "connect" | "stream";
+  requestId?: string;
   code: ErrorCode;
   message: string;
 }

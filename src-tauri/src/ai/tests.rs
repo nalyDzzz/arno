@@ -1068,3 +1068,110 @@ fn fallback_models_and_refusal_category() {
         }
     })
 }
+
+#[test]
+fn retry_limits_and_request_ids() {
+    with_engine(async |engine, dir| {
+        let error = |status, headers: &str, body: &str| {
+            format!(
+                "HTTP/1.1 {status} Error\r\nConnection: close\r\nrequest-id: req_123\r\n{headers}\r\n{body}"
+            )
+        };
+        let limit = error(
+            429,
+            "x-should-retry: true\r\n",
+            r#"{"error":{"message":"x","details":{"error_code":"enforced_spend_limit_reached"}}}"#,
+        );
+        let retry = error(529, "Retry-After: 0\r\n", "");
+        let date = httpdate::fmt_http_date(std::time::SystemTime::now() + Duration::from_secs(600));
+        let server = Mock::new(vec![
+            limit,
+            error(400, "", ""),
+            error(401, "", ""),
+            error(402, "", ""),
+            error(403, "", ""),
+            error(404, "", ""),
+            error(413, "", ""),
+            error(529, "x-should-retry: false\r\n", ""),
+            error(429, "Retry-After: 61\r\n", ""),
+            error(503, &format!("Retry-After: {date}\r\n"), ""),
+            retry.clone(),
+            retry.clone(),
+            retry,
+            error(409, "x-should-retry: true\r\nRetry-After: 0\r\n", ""),
+            done(),
+        ]);
+        let ai = server.service(engine, dir);
+        let id = ai.start(None, "anthropic".into(), "".into()).await.unwrap();
+        for (index, code) in [
+            "aiSpendLimit",
+            "aiInvalidRequest",
+            "aiAuth",
+            "aiBilling",
+            "aiPermission",
+            "aiNotFound",
+            "aiTooLarge",
+            "aiOverloaded",
+            "aiRateLimited",
+            "aiRateLimited",
+            "aiOverloaded",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let e = until(&send(&ai, &id, "go").1, "error").pop().unwrap();
+            assert_eq!(e["code"], code);
+            assert_eq!(e["requestId"], "req_123");
+            assert!(e["message"].as_str().unwrap().contains("req_123"));
+            for _ in 0..if index == 10 { 3 } else { 1 } {
+                server.take();
+            }
+            assert!(server.requests.try_recv().is_err());
+        }
+        until(&send(&ai, &id, "last").1, "done");
+    })
+}
+#[test]
+fn partial_stream_usage_and_errors() {
+    with_engine(async |engine, dir| {
+        let cases = [
+            ("authentication_error", "aiAuth"),
+            ("billing_error", "aiBilling"),
+            ("permission_error", "aiPermission"),
+            ("not_found_error", "aiNotFound"),
+            ("request_too_large", "aiTooLarge"),
+            ("rate_limit_error", "aiRateLimited"),
+            ("overloaded_error", "aiOverloaded"),
+            ("invalid_request_error", "aiInvalidRequest"),
+            ("api_error", "aiServer"),
+        ];
+        let mut responses = vec![
+            ok(events(vec![
+                json!({"type":"message_start","message":{"usage":{"input_tokens":99}}}),
+                json!({"type":"message_delta","usage":{"output_tokens":5}}),
+            ]))
+            .replace("200 OK", "200 OK\r\nrequest-id: req_ab"),
+        ];
+        for (kind, _) in cases {
+            responses.push(ok(events(vec![
+                json!({"type":"error","error":{"type":kind}}),
+            ])));
+        }
+        let server = Mock::new(responses);
+        let ai = server.service(engine, dir);
+        let id = ai.start(None, "anthropic".into(), "".into()).await.unwrap();
+        let e = until(&send(&ai, &id, "go").1, "error").pop().unwrap();
+        assert_eq!(e["code"], "aiNetwork");
+        assert_eq!(e["reason"], "stream");
+        assert_eq!(e["requestId"], "req_ab");
+        for (_, code) in cases {
+            assert_eq!(
+                until(&send(&ai, &id, "go").1, "error").pop().unwrap()["code"],
+                code
+            );
+        }
+        let u = ai.usage(&id).unwrap();
+        assert_eq!(u.len(), 1);
+        assert_eq!((u[0].input_tokens, u[0].output_tokens), (99, 5));
+    })
+}
