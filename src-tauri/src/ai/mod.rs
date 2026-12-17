@@ -85,6 +85,7 @@ pub enum Event {
         call_id: String,
         name: String,
         input: Value,
+        target: Option<Box<tools::Target>>,
         status: &'static str,
         description: String,
     },
@@ -149,6 +150,9 @@ impl Run {
         Ok(rx)
     }
     fn resolve(&self, id: &str, approved: bool) -> Result<()> {
+        if *self.cancel.borrow() {
+            return Err(cancelled());
+        }
         self.approval
             .lock()
             .map_err(AppError::internal)?

@@ -402,7 +402,7 @@ fn approve_decline_cancel_and_undo() {
                 tool(
                     "edit",
                     "add_highlight",
-                    json!({"page":1,"quote":"morning survey","occurrence":2}),
+                    json!({"page":1,"quote":"morning survey","occurrence":2,"color":[255,0,0],"note":"Paid\n\u{202e}\u{200b}Recto"}),
                 ),
             )],
             "tool_use",
@@ -417,16 +417,40 @@ fn approve_decline_cancel_and_undo() {
         ]);
         let ai = server.service(engine, dir);
         let (doc, id) = open(&ai).await;
+        let mut last = String::new();
         for choice in [Some(false), Some(true), None] {
             let (run, rx) = send(&ai, &id, "highlight");
             let events = until(&rx, "toolCall");
-            assert_eq!(events.last().unwrap()["status"], "awaitingApproval");
+            let event = events.last().unwrap();
+            assert_eq!(event["status"], "awaitingApproval");
+            let target = &event["target"];
+            assert_eq!(target["kind"], "highlight");
+            assert_eq!(target["color"], json!([255, 0, 0]));
+            assert_eq!(target["note"], "Paid\n\u{202e}\u{200b}Recto");
+            assert_eq!(target["anchor"]["occurrence"], 2);
+            assert!(
+                target["anchor"]["context"]
+                    .as_str()
+                    .unwrap()
+                    .contains("02. The morning")
+            );
+            assert!(!target["anchor"]["quads"].as_array().unwrap().is_empty());
+            assert!(
+                event["description"]
+                    .as_str()
+                    .unwrap()
+                    .contains(r"Paid\u{a}\u{202e}\u{200b}Recto")
+            );
+            assert!(ai.resolve(&last, "edit", true).is_err());
+            last = run.clone();
             assert!(!engine.get_edit_state(doc.clone()).await.unwrap().dirty);
             assert!(ai.resolve(&run, "wrong", true).is_err());
             if let Some(yes) = choice {
-                ai.resolve(&run, "edit", yes).unwrap()
+                ai.resolve(&run, "edit", yes).unwrap();
+                assert!(ai.resolve(&run, "edit", true).is_err())
             } else {
-                ai.cancel(&run).unwrap()
+                ai.cancel(&run).unwrap();
+                assert!(ai.resolve(&run, "edit", true).is_err())
             }
             let events = until(&rx, "done");
             assert_eq!(
@@ -438,6 +462,7 @@ fn approve_decline_cancel_and_undo() {
                     server.take();
                     server.take();
                     let b = server.take().body;
+                    assert_eq!(b["messages"][2]["content"][0]["is_error"], true);
                     assert_eq!(
                         b["messages"][2]["content"][0]["content"],
                         "The user declined this action."
@@ -482,10 +507,13 @@ fn restricted_omits_selection_and_never_extracts() {
         assert!(!doc.permissions.extract);
         let server = Mock::new(vec![
             reply(
-                vec![block(
-                    0,
-                    tool("read", "read_pages", json!({"from":1,"to":1})),
-                )],
+                vec![
+                    block(0, tool("read", "read_pages", json!({"from":1,"to":1}))),
+                    block(
+                        1,
+                        tool("write", "add_comment", json!({"page":1,"text":"no"})),
+                    ),
+                ],
                 "tool_use",
             ),
             done(),
@@ -495,12 +523,17 @@ fn restricted_omits_selection_and_never_extracts() {
             .start(Some(doc.doc_id.clone()), "anthropic".into(), "".into())
             .await
             .unwrap();
-        until(&send(&ai, &id, "hello").1, "done");
+        let events = until(&send(&ai, &id, "hello").1, "done");
+        assert!(events.iter().all(|e| e["kind"] != "toolCall"));
         let a = server.take();
+        let title = ai.engine.snapshot(doc.doc_id.clone()).await.unwrap().title;
+        assert!(!a.body.to_string().contains(&title));
+        assert!(!a.body.to_string().contains("Station 1"));
         assert!(a.request.starts_with("POST /v1/messages "));
         assert!(!a.body.to_string().contains("selection data"));
         let b = server.take().body;
         assert_eq!(b["messages"][2]["content"][0]["content"], "restricted");
+        assert_eq!(b["messages"][2]["content"][1]["content"], "restricted");
         engine.close(doc.doc_id).await.unwrap();
     })
 }
@@ -681,7 +714,16 @@ fn form_comment_revision_and_close() {
             .await
             .unwrap();
         let (run, rx) = send(&ai, &id, "edit");
-        until(&rx, "toolCall");
+        let proposal = until(&rx, "toolCall").pop().unwrap();
+        let actual = engine
+            .list_form_fields(doc.clone(), 0)
+            .await
+            .unwrap()
+            .remove(0);
+        assert_eq!(
+            proposal["target"],
+            json!({"kind":"form","field":actual,"page":1,"newValue":"Creek"})
+        );
         ai.resolve(&run, "fill", true).unwrap();
         let events = until(&rx, "toolCall");
         assert!(events.iter().any(|e| e["kind"] == "edit"));
@@ -1372,5 +1414,88 @@ fn selection_and_inline_budget() {
             assert!(req.body.to_string().contains("<outline>"));
         }
         engine.close(doc).await.unwrap();
+    })
+}
+
+#[test]
+fn normalized_anchors_resolve_before_approval_and_cancel_on_reload() {
+    with_engine(async |engine, dir| {
+        let mut pdf = lopdf::Document::load(fixture()).unwrap();
+        let page = pdf.get_pages()[&1];
+        let content = String::from_utf8(pdf.get_page_content(page)).unwrap();
+        assert!(content.contains("morning survey"));
+        pdf.change_page_content(
+            page,
+            content
+                .replace("morning survey", "morning  survey")
+                .into_bytes(),
+        )
+        .unwrap();
+        let path = dir.join("spaces.pdf");
+        pdf.save(&path).unwrap();
+        let server = Mock::new(vec![
+            count(),
+            reply(
+                vec![
+                    block(
+                        0,
+                        tool(
+                            "bad",
+                            "add_highlight",
+                            json!({"page":1,"quote":"missing quote"}),
+                        ),
+                    ),
+                    block(
+                        1,
+                        tool(
+                            "good",
+                            "add_highlight",
+                            json!({"page":1,"quote":"morning survey"}),
+                        ),
+                    ),
+                    block(
+                        2,
+                        tool(
+                            "note",
+                            "add_comment",
+                            json!({"page":1,"text":"look","anchorQuote":"morning survey"}),
+                        ),
+                    ),
+                ],
+                "tool_use",
+            ),
+        ]);
+        let ai = server.service(engine, dir);
+        let doc = engine
+            .open(path.to_string_lossy().into(), None)
+            .await
+            .unwrap()
+            .doc_id;
+        let id = ai
+            .start(Some(doc.clone()), "anthropic".into(), "".into())
+            .await
+            .unwrap();
+        let (run, rx) = send(&ai, &id, "quote");
+        let events = until(&rx, "toolCall");
+        assert!(
+            events
+                .iter()
+                .any(|e| e["callId"] == "bad" && e["ok"] == false)
+        );
+        let call = events.last().unwrap();
+        assert_eq!(call["callId"], "good");
+        ai.resolve(&run, "good", true).unwrap();
+        let events = until(&rx, "toolCall");
+        assert!(events.iter().any(|e| e["kind"] == "edit"));
+        let target = &events.last().unwrap()["target"];
+        assert_eq!(target["text"], "look");
+        assert_eq!(target["anchor"], call["target"]["anchor"]);
+        ai.reload().unwrap();
+        assert!(ai.resolve(&run, "note", true).is_err());
+        assert_eq!(
+            until(&rx, "done").last().unwrap()["stopReason"],
+            "cancelled"
+        );
+        engine.close_document(doc, true).await.unwrap();
     })
 }

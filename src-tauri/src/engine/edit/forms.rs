@@ -14,14 +14,14 @@ pub enum FieldKind {
     Unknown,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FormOption {
     pub value: String,
     pub label: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FormField {
     pub id: String,
@@ -552,10 +552,18 @@ impl Engine {
         page: u32,
         id: String,
         value: String,
-        expected: Option<u64>,
+        expected: Option<(u64, FormField)>,
     ) -> Result<EditResult> {
         self.document(doc_id, move |doc| {
-            doc.check_revision(expected)?;
+            if let Some((revision, field)) = expected {
+                doc.check_revision(Some(revision))?;
+                if field.id != id || !doc.list(page, true)?.1.contains(&field) {
+                    return Err(AppError::new(
+                        ErrorCode::DocumentChanged,
+                        "The form field changed during approval.",
+                    ));
+                }
+            }
             doc.fill(Some((page, id, value)))
         })
         .await

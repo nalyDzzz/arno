@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use super::*;
-use crate::engine::{AnnotationPatch, NewAnnotation, Rect, SearchOptions, Snapshot};
+use crate::engine::{
+    Anchor, AnnotationPatch, FormField, NewAnnotation, Rect, SearchOptions, Snapshot,
+};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use wire::{Call, Output};
 
@@ -166,19 +168,197 @@ impl Tool {
         };
         valid.then_some((tool, input))
     }
-    fn effect(&self) -> Option<String> {
-        match self {
-            Self::AddHighlight { page, quote, .. } => {
-                Some(format!("Highlight “{quote}” on page {page}"))
+}
+
+#[derive(Clone, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum Target {
+    Highlight {
+        page: u32,
+        anchor: Anchor,
+        color: [u8; 3],
+        note: Option<String>,
+    },
+    Comment {
+        page: u32,
+        anchor: Option<Anchor>,
+        rect: Rect,
+        text: String,
+    },
+    Form {
+        page: u32,
+        field: FormField,
+        new_value: String,
+    },
+}
+
+fn visible(s: &str) -> String {
+    let mut result = String::from("\"");
+    for c in s.chars() {
+        if c.is_control()
+            || matches!(c,'\u{ad}'|'\u{34f}'|'\u{61c}'|'\u{180e}'|'\u{200b}'..='\u{200f}'|'\u{2028}'..='\u{202e}'|'\u{2060}'..='\u{206f}'|'\u{feff}')
+        {
+            result.extend(c.escape_unicode());
+        } else {
+            if matches!(c, '"' | '\\') {
+                result.push('\\');
             }
-            Self::AddComment { page, text, .. } => {
-                Some(format!("Comment on page {page}: “{text}”"))
-            }
-            Self::FillFormField { field_id, value } => {
-                Some(format!("Set field {field_id} to “{value}”"))
-            }
-            _ => None,
+            result.push(c);
         }
+    }
+    result.push('"');
+    result
+}
+impl Target {
+    fn description(&self) -> String {
+        let location = |a: &Anchor| {
+            format!(
+                "{} (occurrence {}, context {})",
+                visible(&a.quote),
+                a.occurrence,
+                visible(&a.context)
+            )
+        };
+        match self {
+            Self::Highlight {
+                page,
+                anchor,
+                color,
+                note,
+            } => format!(
+                "Highlight {} on page {page}, RGB {color:?}, note {}",
+                location(anchor),
+                note.as_deref()
+                    .map(visible)
+                    .unwrap_or_else(|| "none".into())
+            ),
+            Self::Comment {
+                page, anchor, text, ..
+            } => format!(
+                "Comment {} on page {page} at {}",
+                visible(text),
+                anchor
+                    .as_ref()
+                    .map(location)
+                    .unwrap_or_else(|| "top left".into())
+            ),
+            Self::Form {
+                page,
+                field,
+                new_value,
+            } => format!(
+                "Set {:?} field {} on page {page} from {} to {}",
+                field.kind,
+                visible(&field.name),
+                visible(&field.value),
+                visible(new_value)
+            ),
+        }
+    }
+    async fn apply(self, doc: &Document<'_>, emit: &Sink) -> Result<String> {
+        let id = doc.id.to_owned();
+        let rev = doc.info.revision;
+        let (result, summary) = match self {
+            Self::Form {
+                page,
+                field,
+                new_value,
+            } => (
+                doc.engine
+                    .set_form_value_at(
+                        id,
+                        page - 1,
+                        field.id.clone(),
+                        new_value,
+                        Some((rev, field)),
+                    )
+                    .await?,
+                "Updated field",
+            ),
+            Self::Highlight {
+                page,
+                anchor,
+                color,
+                note,
+            } => {
+                let props = AnnotationPatch {
+                    rect: Some(bounds(&anchor)),
+                    quads: Some(anchor.quads.clone()),
+                    color: Some(color),
+                    contents: note,
+                    ..Default::default()
+                };
+                (
+                    doc.engine
+                        .create_annotation_at(
+                            id,
+                            page - 1,
+                            NewAnnotation {
+                                subtype: "Highlight".into(),
+                                props,
+                            },
+                            Some((rev, Some(anchor))),
+                        )
+                        .await?,
+                    "Added highlight",
+                )
+            }
+            Self::Comment {
+                page,
+                anchor,
+                rect,
+                text,
+            } => {
+                let props = AnnotationPatch {
+                    rect: Some(rect),
+                    contents: Some(text),
+                    ..Default::default()
+                };
+                (
+                    doc.engine
+                        .create_annotation_at(
+                            id,
+                            page - 1,
+                            NewAnnotation {
+                                subtype: "Text".into(),
+                                props,
+                            },
+                            Some((rev, anchor)),
+                        )
+                        .await?,
+                    "Added comment",
+                )
+            }
+        };
+        emit(Event::Edit {
+            result: Box::new(result),
+        });
+        Ok(summary.into())
+    }
+}
+
+fn bounds(anchor: &Anchor) -> Rect {
+    let (mut x, mut y, mut right, mut bottom) = (
+        f32::INFINITY,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NEG_INFINITY,
+    );
+    for p in anchor.quads.iter().flatten() {
+        x = x.min(p.x);
+        y = y.min(p.y);
+        right = right.max(p.x);
+        bottom = bottom.max(p.y);
+    }
+    Rect {
+        x,
+        y,
+        width: right - x,
+        height: bottom - y,
     }
 }
 
@@ -250,48 +430,76 @@ impl Document<'_> {
             escape(&self.outline().await?)
         ))
     }
-    async fn anchor(
-        &self,
-        page: u32,
-        quote: String,
-        occurrence: usize,
-    ) -> Result<(Vec<crate::engine::Quad>, Rect)> {
-        let quads = self
-            .engine
-            .quote_quads(self.id.into(), page - 1, quote, occurrence)
-            .await?;
-        if quads.is_empty() {
-            return Err(AppError::new(
-                ErrorCode::InvalidEdit,
-                "Exact quote not found.",
-            ));
-        }
-        let (mut x, mut y, mut right, mut bottom) = (
-            f32::INFINITY,
-            f32::INFINITY,
-            f32::NEG_INFINITY,
-            f32::NEG_INFINITY,
-        );
-        for p in quads.iter().flatten() {
-            x = x.min(p.x);
-            y = y.min(p.y);
-            right = right.max(p.x);
-            bottom = bottom.max(p.y)
-        }
-        Ok((
-            quads,
-            Rect {
-                x,
-                y,
-                width: right - x,
-                height: bottom - y,
+    async fn resolve(&self, tool: &Tool) -> Result<Option<Target>> {
+        let anchor = |page: u32, q: &String, n| {
+            self.engine
+                .quote_anchor(self.id.into(), page - 1, q.clone(), n)
+        };
+        Ok(Some(match tool {
+            Tool::AddHighlight {
+                page,
+                quote,
+                occurrence,
+                color,
+                note,
+            } => Target::Highlight {
+                page: *page,
+                anchor: anchor(*page, quote, occurrence.unwrap_or(1)).await?,
+                color: color.unwrap_or([255, 235, 0]),
+                note: note.clone(),
             },
-        ))
+            Tool::AddComment {
+                page,
+                text,
+                anchor_quote,
+            } => {
+                let anchor = match anchor_quote {
+                    Some(q) => Some(anchor(*page, q, 1).await?),
+                    None => None,
+                };
+                let (x, y) = anchor
+                    .as_ref()
+                    .map(|a| {
+                        let r = bounds(a);
+                        ((r.x - 22.).max(0.), r.y.max(0.))
+                    })
+                    .unwrap_or((8., 8.));
+                Target::Comment {
+                    page: *page,
+                    anchor,
+                    rect: Rect {
+                        x,
+                        y,
+                        width: 20.,
+                        height: 20.,
+                    },
+                    text: text.clone(),
+                }
+            }
+            Tool::FillFormField { field_id, value } => {
+                for page in 1..=self.info.pages {
+                    if let Some(field) = self
+                        .engine
+                        .background_fields(self.id.into(), page - 1)
+                        .await?
+                        .into_iter()
+                        .find(|f| f.id == *field_id)
+                    {
+                        return Ok(Some(Target::Form {
+                            page,
+                            field,
+                            new_value: value.clone(),
+                        }));
+                    }
+                }
+                return Err(AppError::new(ErrorCode::InvalidEdit, "Field not found."));
+            }
+            _ => return Ok(None),
+        }))
     }
-    async fn execute(&self, tool: Tool, emit: &Sink, out: &mut Output, run: &Run) -> Result<()> {
+    async fn read(&self, tool: Tool, out: &mut Output) -> Result<()> {
         let engine = self.engine;
         let id = self.id.to_string();
-        let mut edit = None;
         out.content = match tool {
             Tool::ReadPages { from, to } => {
                 let mut text = String::new();
@@ -369,106 +577,8 @@ impl Document<'_> {
                 );
                 format!("Image of page {page}")
             }
-            Tool::AddHighlight {
-                page,
-                quote,
-                occurrence,
-                color,
-                note,
-            } => {
-                let (quads, rect) = self.anchor(page, quote, occurrence.unwrap_or(1)).await?;
-                edit = Some(
-                    engine
-                        .create_annotation_at(
-                            id,
-                            page - 1,
-                            NewAnnotation {
-                                subtype: "Highlight".into(),
-                                props: AnnotationPatch {
-                                    rect: Some(rect),
-                                    quads: Some(quads),
-                                    color: Some(color.unwrap_or([255, 235, 0])),
-                                    contents: note,
-                                    ..Default::default()
-                                },
-                            },
-                            Some(self.info.revision),
-                        )
-                        .await?,
-                );
-                "Added highlight".into()
-            }
-            Tool::AddComment {
-                page,
-                text,
-                anchor_quote,
-            } => {
-                let (x, y) = if let Some(q) = anchor_quote {
-                    let (_, r) = self.anchor(page, q, 1).await?;
-                    ((r.x - 22.).max(0.), r.y.max(0.))
-                } else {
-                    (8., 8.)
-                };
-                edit = Some(
-                    engine
-                        .create_annotation_at(
-                            id,
-                            page - 1,
-                            NewAnnotation {
-                                subtype: "Text".into(),
-                                props: AnnotationPatch {
-                                    rect: Some(Rect {
-                                        x,
-                                        y,
-                                        width: 20.,
-                                        height: 20.,
-                                    }),
-                                    contents: Some(text),
-                                    ..Default::default()
-                                },
-                            },
-                            Some(self.info.revision),
-                        )
-                        .await?,
-                );
-                "Added comment".into()
-            }
-            Tool::FillFormField { field_id, value } => {
-                for page in 0..self.info.pages {
-                    if *run.cancel.borrow() {
-                        return Err(cancelled());
-                    }
-                    if engine
-                        .background_fields(id.clone(), page)
-                        .await?
-                        .iter()
-                        .any(|f| f.id == field_id)
-                    {
-                        edit = Some(
-                            engine
-                                .set_form_value_at(
-                                    id,
-                                    page,
-                                    field_id,
-                                    value,
-                                    Some(self.info.revision),
-                                )
-                                .await?,
-                        );
-                        break;
-                    }
-                }
-                if edit.is_none() {
-                    return Err(AppError::new(ErrorCode::InvalidEdit, "Field not found."));
-                }
-                "Updated field".into()
-            }
+            _ => return Err(invalid()),
         };
-        if let Some(result) = edit {
-            emit(Event::Edit {
-                result: Box::new(result),
-            })
-        }
         Ok(())
     }
 }
@@ -495,47 +605,60 @@ pub async fn run(
     } else if let Some(doc) = doc
         && let Some((tool, input)) = Tool::parse(&call, tools, doc.info.pages)
     {
-        let effect = tool.effect();
-        description = effect
-            .clone()
-            .unwrap_or_else(|| call.name.replace('_', " "));
-        let approval = if effect.is_some() {
-            Some(run.wait_for(&call.id)?)
-        } else {
-            None
-        };
-        emit(Event::ToolCall {
-            call_id: call.id.clone(),
-            name: call.name,
-            input,
-            status: if approval.is_some() {
-                "awaitingApproval"
-            } else {
-                "running"
-            },
-            description: description.clone(),
-        });
-        // Cancellation can drop all read futures. Once an approved edit enters
-        // the engine queue, always deliver its invalidation before finishing.
-        let result = if let Some(approval) = approval {
-            if run
-                .interruptible(async { approval.await.map_err(|_| cancelled()) })
-                .await?
-            {
-                doc.execute(tool, emit, &mut out, run).await.map(|_| false)
-            } else {
-                out.content = "The user declined this action.".into();
-                Ok(true)
-            }
-        } else {
-            run.interruptible(doc.execute(tool, emit, &mut out, run))
-                .await
-                .map(|_| false)
-        };
-        match result {
-            Ok(declined) => out.error = declined,
+        let resolved = run.interruptible(doc.resolve(&tool)).await;
+        match resolved {
             Err(e) if e.code == ErrorCode::Cancelled => return Err(e),
-            Err(e) => out.content = json!(e).to_string(),
+            Err(e) => {
+                description = "Invalid target".into();
+                out.content = json!(e).to_string();
+            }
+            Ok(target) => {
+                description = target
+                    .as_ref()
+                    .map(Target::description)
+                    .unwrap_or_else(|| call.name.replace('_', " "));
+                let approval = if target.is_some() {
+                    Some(run.wait_for(&call.id)?)
+                } else {
+                    None
+                };
+                emit(Event::ToolCall {
+                    call_id: call.id.clone(),
+                    name: call.name,
+                    input,
+                    target: target.clone().map(Box::new),
+                    status: if approval.is_some() {
+                        "awaitingApproval"
+                    } else {
+                        "running"
+                    },
+                    description: description.clone(),
+                });
+                // Once approved, always deliver the edit invalidation.
+                let result = if let (Some(target), Some(approval)) = (target, approval) {
+                    if run
+                        .interruptible(async { approval.await.map_err(|_| cancelled()) })
+                        .await?
+                    {
+                        target.apply(doc, emit).await.map(|content| {
+                            out.content = content;
+                            false
+                        })
+                    } else {
+                        out.content = "The user declined this action.".into();
+                        Ok(true)
+                    }
+                } else {
+                    run.interruptible(doc.read(tool, &mut out))
+                        .await
+                        .map(|_| false)
+                };
+                match result {
+                    Ok(declined) => out.error = declined,
+                    Err(e) if e.code == ErrorCode::Cancelled => return Err(e),
+                    Err(e) => out.content = json!(e).to_string(),
+                }
+            }
         }
     } else {
         out.content = json!({"INVALID_JSON":call.raw}).to_string();

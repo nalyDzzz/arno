@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 mod assistant;
 pub(crate) use assistant::Snapshot;
+pub(crate) use text::Anchor;
 mod document;
 mod edit;
 pub use edit::{

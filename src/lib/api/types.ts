@@ -497,9 +497,19 @@ export interface AiContext {
   pageIndex?: number;
   selection?: { pageIndex: number; text: string };
 }
+export interface AiAnchor {
+  quote: string;
+  occurrence: number;
+  context: string;
+  quads: Quad[];
+}
+export type AiTarget =
+  | { kind: "highlight"; page: number; anchor: AiAnchor; color: [number, number, number]; note: string | null }
+  | { kind: "comment"; page: number; anchor: AiAnchor | null; rect: Rect; text: string }
+  | { kind: "form"; page: number; field: FormField; newValue: string };
 export type AiEvent =
   | { kind: "textDelta" | "reasoningDelta"; text: string }
-  | { kind: "toolCall"; callId: string; name: string; input: Record<string, unknown>; status: "running" | "awaitingApproval"; description: string }
+  | { kind: "toolCall"; callId: string; name: string; input: Record<string, unknown>; status: "running" | "awaitingApproval"; description: string; target: AiTarget | null }
   | { kind: "toolResult"; callId: string; ok: boolean; summary: string }
   | { kind: "edit"; result: EditResult }
   | { kind: "fallback"; from: string; to: string }

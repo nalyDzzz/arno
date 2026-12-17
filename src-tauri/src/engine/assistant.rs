@@ -71,13 +71,13 @@ impl Engine {
         self.slice(id, move |doc| doc.list(page, true).map(|v| v.1))
             .await
     }
-    pub(crate) async fn quote_quads(
+    pub(crate) async fn quote_anchor(
         &self,
         id: DocId,
         page: u32,
         quote: String,
         occurrence: usize,
-    ) -> Result<Vec<Quad>, AppError> {
+    ) -> Result<Anchor, AppError> {
         self.slice(id, move |doc| text::quote(doc, page, &quote, occurrence))
             .await
     }
