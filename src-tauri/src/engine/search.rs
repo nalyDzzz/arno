@@ -122,6 +122,24 @@ impl Search {
         true
     }
 
+    pub(super) fn single(
+        doc: &super::document::Document,
+        page: u32,
+        query: String,
+        options: SearchOptions,
+    ) -> Result<Vec<SearchHit>, AppError> {
+        let mut search = Self::new(
+            String::new(),
+            String::new(),
+            query,
+            options,
+            Box::new(|_| true),
+        );
+        search.next = page;
+        search.total = TOTAL_LIMIT - 50;
+        search.page_hits(doc)
+    }
+
     fn page_hits(&mut self, doc: &super::document::Document) -> Result<Vec<SearchHit>, AppError> {
         let page = doc.page(self.next)?;
         let display = doc.display(self.next, &page)?;

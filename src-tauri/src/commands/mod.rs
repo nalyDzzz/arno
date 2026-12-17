@@ -26,6 +26,7 @@ pub async fn close_document(
     engine.close_document(doc_id, force.unwrap_or(false)).await
 }
 
+pub mod ai;
 pub mod edit;
 pub mod launch;
 #[cfg(windows)]

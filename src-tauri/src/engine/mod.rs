@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+mod assistant;
+pub(crate) use assistant::Snapshot;
 mod document;
 mod edit;
 pub use edit::{
@@ -568,14 +570,14 @@ impl Worker<'_> {
 #[path = "../../tests/common/mod.rs"]
 mod common;
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::error::ErrorCode;
     use tauri::async_runtime::block_on;
 
     // PDFium has one binding per test process. Serialize these tests since
     // the recovery test deliberately closes every open document.
-    pub(super) fn with_engine(run: impl AsyncFnOnce(&Engine, &std::path::Path)) {
+    pub(crate) fn with_engine(run: impl AsyncFnOnce(&Engine, &std::path::Path)) {
         static ENGINE: std::sync::OnceLock<std::sync::Mutex<Engine>> = std::sync::OnceLock::new();
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path().join("recovery");

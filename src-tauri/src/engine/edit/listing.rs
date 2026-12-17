@@ -247,7 +247,7 @@ pub(super) fn slot(page: u32, i: usize, nm: &str) -> String {
     }
 }
 impl Document {
-    pub(super) fn list(
+    pub(in crate::engine) fn list(
         &self,
         index: u32,
         forms: bool,

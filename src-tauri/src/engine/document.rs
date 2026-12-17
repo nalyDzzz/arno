@@ -99,6 +99,7 @@ fn open_error(error: PdfiumError, supplied: bool) -> AppError {
 pub struct Permissions {
     pub assemble: bool,
     pub copy: bool,
+    pub extract: bool,
     pub annotate: bool,
     pub fill_forms: bool,
     pub modify: bool,
@@ -135,6 +136,8 @@ fn needs_repair(file: &File, password: Option<&str>) -> bool {
 
 pub(super) struct Document {
     pub certified: bool,
+    pub lifetime: tokio::sync::watch::Sender<()>,
+    pub title: String,
     pub signed: bool,
     pub page_epoch: u64,
     #[cfg(windows)]
@@ -214,7 +217,7 @@ impl Document {
 
 // The wrapper exposes labels only on loaded pages. Read the document's
 // page label number tree through the underlying binding instead.
-fn page_label(doc: &PdfDocument<'_>, index: i32) -> Option<String> {
+pub(super) fn page_label(doc: &PdfDocument<'_>, index: i32) -> Option<String> {
     let bindings = doc.bindings();
     let handle = bindings.get_handle_from_document(doc);
     // SAFETY: the document remains live for both calls. Query the byte count
@@ -321,6 +324,7 @@ pub(super) fn open(
         needs_repair: !valid_xref(&doc) || needs_repair(&file, password),
         permissions: Permissions {
             copy: bits & 16 != 0,
+            extract: bits & 16 != 0,
             // Security handler revision 2 predates the assembly bit.
             // Read effective permissions for revisions 5/6 too.
             assemble: policy == 4
@@ -373,6 +377,12 @@ pub(super) fn open(
     Ok((
         Document {
             certified: policy < 4,
+            lifetime: tokio::sync::watch::channel(()).0,
+            title: info
+                .metadata
+                .title
+                .clone()
+                .unwrap_or_else(|| info.file_name.clone()),
             signed,
             page_epoch: 0,
             #[cfg(windows)]

@@ -52,6 +52,19 @@ export const errorCodes = [
   "cancelled",
   "engineUnavailable",
   "internal",
+  "aiConsentRequired",
+  "aiAuth",
+  "aiBilling",
+  "aiPermission",
+  "aiNotFound",
+  "aiTooLarge",
+  "aiRateLimited",
+  "aiSpendLimit",
+  "aiOverloaded",
+  "aiServer",
+  "aiInvalidRequest",
+  "aiNetwork",
+  "aiNotConfigured",
 ] as const;
 export type ErrorCode = (typeof errorCodes)[number];
 export interface AppError {
@@ -93,7 +106,7 @@ export interface DocumentInfo {
   };
   isEncrypted: boolean;
   needsRepair: boolean;
-  permissions: { annotate: boolean; fillForms: boolean; modify: boolean; assemble?: boolean; copy?: boolean };
+  permissions: { annotate: boolean; fillForms: boolean; modify: boolean; assemble?: boolean; copy?: boolean; extract?: boolean };
   hasForm: boolean;
   hasOutline: boolean;
 }
@@ -442,3 +455,51 @@ export interface JobResult {
   paths: string[];
   edit?: EditResult;
 }
+
+// AI assistant (phase 5)
+export interface AiProvider {
+  id: string;
+  protocol: "anthropic" | "openAi";
+  baseUrl: string;
+  model: string;
+  images: boolean;
+  chatOnly: boolean;
+  /** Exact baseUrl acknowledged for document sharing, or null. */
+  consentFor: string | null;
+}
+export interface AiSettings {
+  providers: AiProvider[];
+  providerId: string;
+  inlineTokens: number;
+  effort: "low" | "medium" | "high";
+  refusalFallback: boolean;
+}
+export interface AiModel {
+  id: string;
+  displayName: string | null;
+  maxInputTokens: number | null;
+  maxTokens: number | null;
+  capabilities: unknown;
+}
+export interface AiUsage {
+  model: string;
+  messageId: string | null;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadInputTokens: number;
+  cacheCreationInputTokens: number;
+}
+export interface AiContext {
+  pageIndex?: number;
+  selection?: { pageIndex: number; text: string };
+}
+export type AiEvent =
+  | { kind: "textDelta" | "reasoningDelta"; text: string }
+  | { kind: "toolCall"; callId: string; name: string; input: Record<string, unknown>; status: "running" | "awaitingApproval"; description: string }
+  | { kind: "toolResult"; callId: string; ok: boolean; summary: string }
+  | { kind: "edit"; result: EditResult }
+  | { kind: "fallback"; from: string; to: string }
+  | { kind: "usage"; usage: AiUsage }
+  | { kind: "refused"; category: string | null }
+  | { kind: "done"; stopReason: string }
+  | ({ kind: "error" } & AppError);

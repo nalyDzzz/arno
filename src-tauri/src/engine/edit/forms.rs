@@ -544,8 +544,21 @@ impl Engine {
         id: String,
         value: String,
     ) -> Result<EditResult> {
-        self.document(doc_id, move |doc| doc.fill(Some((page, id, value))))
-            .await
+        self.set_form_value_at(doc_id, page, id, value, None).await
+    }
+    pub(crate) async fn set_form_value_at(
+        &self,
+        doc_id: DocId,
+        page: u32,
+        id: String,
+        value: String,
+        expected: Option<u64>,
+    ) -> Result<EditResult> {
+        self.document(doc_id, move |doc| {
+            doc.check_revision(expected)?;
+            doc.fill(Some((page, id, value)))
+        })
+        .await
     }
     pub async fn reset_form(&self, id: DocId) -> Result<EditResult> {
         self.document(id, |doc| doc.fill(None)).await

@@ -583,7 +583,15 @@ impl Document {
             .copied()
             .unwrap_or_default()
     }
-    #[cfg(windows)]
+    fn check_revision(&self, expected: Option<u64>) -> Result<()> {
+        if expected.is_some_and(|revision| self.print_revision() != revision) {
+            return Err(AppError::new(
+                ErrorCode::DocumentChanged,
+                "The PDF changed during approval. Request a new proposal.",
+            ));
+        }
+        Ok(())
+    }
     pub(super) fn print_revision(&self) -> u64 {
         self.editor.as_ref().map_or(0, |e| e.published)
     }
