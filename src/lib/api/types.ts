@@ -364,7 +364,7 @@ export type RewriteOptions = { allowInvalidatingSignatures?: boolean } & (
   | { action: "repair" }
   | ({ path?: string; linearize?: boolean } & (
       | { action: "clean" }
-      | { action: "compress"; preset: "lossless" }
+      | { action: "compress"; preset: "lossless" | "balanced" | "strong" }
       | { action: "encrypt"; currentOwnerPassword?: string; userPassword: string;
           ownerPassword: string; permissions: PdfPermissions }
       | { action: "decrypt"; currentOwnerPassword?: string }

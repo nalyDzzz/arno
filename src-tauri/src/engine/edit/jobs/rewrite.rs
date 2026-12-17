@@ -43,6 +43,8 @@ enum Action {
 #[serde(rename_all = "camelCase")]
 enum Preset {
     Lossless,
+    Balanced,
+    Strong,
 }
 
 #[derive(Deserialize)]
@@ -164,7 +166,7 @@ impl Rewrite {
     ) -> Result<Option<Candidate>> {
         let mut password = source.password.clone();
         let count = source.count;
-        let input = source.materialize(progress)?;
+        let mut input = source.materialize(progress)?;
         let bytes_before = input.as_file().metadata()?.len();
         progress.report(1, 4)?;
         let mut args = structure();
@@ -237,8 +239,15 @@ impl Rewrite {
                 output_encrypted = false;
             }
             Action::Compress {
-                preset: Preset::Lossless,
-            } => {}
+                preset: Preset::Balanced,
+            } => {
+                input = compress::downsample(input, password.as_deref(), count, 180., 82, progress)?
+            }
+            Action::Compress {
+                preset: Preset::Strong,
+            } => {
+                input = compress::downsample(input, password.as_deref(), count, 100., 60, progress)?
+            }
             _ => {}
         }
         progress.report(2, 4)?;
@@ -290,6 +299,12 @@ impl Engine {
             preflight(std::iter::once(Ok(path.into())))?;
         }
         let allow = options.allow_invalidating_signatures;
+        let lossy = matches!(
+            options.action,
+            Action::Compress {
+                preset: Preset::Balanced | Preset::Strong
+            }
+        );
         let (source, path, version, encrypted, bytes_before) = self
             .document(id.clone(), move |doc| {
                 if doc.signed && !allow {
@@ -303,6 +318,9 @@ impl Engine {
                 }
                 if repairing && !doc.needs_repair {
                     return Err(invalid("This document does not require repair"));
+                }
+                if lossy {
+                    require(doc.permissions.modify)?;
                 }
                 let source = Source::current(doc, false)?;
                 let size = source

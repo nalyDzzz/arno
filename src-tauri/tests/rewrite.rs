@@ -116,10 +116,42 @@ fn clean_matrix_preserves_contents_and_security() {
             assert_eq!(info.has_outline, doc.has_outline);
             assert_eq!(info.has_form, doc.has_form);
             assert!(
+                doc.pages
+                    .iter()
+                    .zip(&info.pages)
+                    .all(|(a, b)| a.label == b.label && a.width == b.width && a.height == b.height)
+            );
+            let pdf =
+                lopdf::Document::load_with_password(&path, password.as_deref().unwrap_or_default())
+                    .unwrap();
+            let catalog = pdf.catalog().unwrap();
+            if name == "dests" {
+                for key in ["StructTreeRoot", "PageLabels", "Outlines", "Names", "Dests"] {
+                    assert!(
+                        catalog.get_deref(key.as_bytes(), &pdf).is_ok(),
+                        "missing {key}"
+                    );
+                }
+            }
+            if name == "ocg" {
+                assert!(catalog.has(b"OCProperties"));
+            }
+            if name == "form" {
+                assert!(catalog.has(b"AcroForm"));
+            }
+            if name == "annotation" {
+                assert!(
+                    !pdf.get_page_annotations(pdf.get_pages()[&1])
+                        .unwrap()
+                        .is_empty()
+                );
+            }
+            assert!(
                 raster(id, doc.page_count).await == before,
                 "render changed: {name}"
             );
-            check(&info.path, password.as_deref().unwrap_or_default(), false);
+            let pw = password.as_deref().unwrap_or_default();
+            common::check_against(&info.path, pw, false, Some((&doc.path, pw)));
             if name == "linearized" {
                 assert!(
                     fs::read(path)
@@ -139,6 +171,9 @@ fn clean_replaces_pending_revision_and_discards_history() {
         let (_dir, doc) = open("classic.pdf").await;
         let id = &doc.doc_id;
         let before = raster(id, doc.page_count).await;
+        let original = lopdf::Document::load(&doc.path).unwrap();
+        let deleted = original.get_page_content(original.get_pages()[&2]);
+        assert!(!deleted.is_empty());
         let state = edit(id, json!({"kind":"delete","pages":[1]}))
             .await
             .unwrap();
@@ -154,6 +189,18 @@ fn clean_replaces_pending_revision_and_discards_history() {
                 && !state.removed_content_recoverable
         );
         let bytes = fs::read(&doc.path).unwrap();
+        let clean = lopdf::Document::load_mem(&bytes).unwrap();
+        assert!(!clean.trailer.has(b"Prev"));
+        assert!(
+            !clean
+                .objects
+                .values()
+                .filter_map(|o| o.as_stream().ok())
+                .any(|s| s.get_plain_content().is_ok_and(|mut data| {
+                    data.push(b'\n');
+                    data == deleted
+                }))
+        );
         assert_eq!(bytes.windows(5).filter(|s| *s == b"%%EOF").count(), 1);
         assert!(raster(id, 2).await == [before[0].clone(), before[2].clone()]);
         assert_eq!(
@@ -256,7 +303,19 @@ fn security_requires_owner_and_honors_permissions() {
         let result = rewrite(id, options.clone()).await.unwrap();
         assert!(result.rewrite.unwrap().document.unwrap().is_encrypted);
         assert!(raster(id, doc.page_count).await == before);
-        check(&doc.path, "read", false);
+        common::check_against(&doc.path, "read", false, Some((&fixture("mixed.pdf"), "")));
+        let settings = std::process::Command::new(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("vendor/qpdf/qpdf.exe"),
+        )
+        .args(["--password=read", "--json", "--json-key=encrypt", &doc.path])
+        .output()
+        .unwrap();
+        assert!(settings.status.success());
+        let settings: Value = serde_json::from_slice(&settings.stdout).unwrap();
+        assert_eq!(settings["encrypt"]["parameters"]["bits"], 256);
+        assert_eq!(settings["encrypt"]["parameters"]["method"], "AESv3");
+        assert_eq!(settings["encrypt"]["capabilities"]["printhigh"], false);
+        assert_eq!(settings["encrypt"]["capabilities"]["printlow"], true);
         engine().close(id.clone()).await.unwrap();
         let doc = engine().open(doc.path, Some("read".into())).await.unwrap();
         let id = &doc.doc_id;
@@ -293,7 +352,7 @@ fn security_requires_owner_and_honors_permissions() {
         );
         options["currentOwnerPassword"] = json!("manage");
         rewrite(id, options).await.unwrap();
-        check(&doc.path, "next", false);
+        common::check_against(&doc.path, "next", false, Some((&fixture("mixed.pdf"), "")));
         engine().close(id.clone()).await.unwrap();
         assert_eq!(
             engine()
@@ -318,7 +377,7 @@ fn security_requires_owner_and_honors_permissions() {
             .unwrap();
         assert!(!result.rewrite.unwrap().document.unwrap().is_encrypted);
         assert!(raster(&owner.doc_id, doc.page_count).await == before);
-        check(&doc.path, "", false);
+        common::check_against(&doc.path, "", false, Some((&fixture("mixed.pdf"), "")));
         engine().close(owner.doc_id).await.unwrap();
     });
 }
@@ -351,6 +410,152 @@ fn normalized_merge_and_encrypted_subsets() {
                 }
             }
             engine().close(source.doc_id).await.unwrap();
+        }
+    });
+}
+
+fn image_pdf(path: &Path) {
+    use lopdf::{Object, Stream, dictionary};
+    let mut pdf = lopdf::Document::with_version("1.7");
+    let mut rgb = Vec::new();
+    let mut alpha = Vec::new();
+    let mut seed = 47u32;
+    for y in 0..900 {
+        for x in 0..1200 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let noise = (seed >> 28) as u8;
+            rgb.extend([
+                (x / 5) as u8 + noise,
+                (y / 4) as u8 + noise,
+                if (x / 100 + y / 100) % 2 == 0 {
+                    220
+                } else {
+                    40
+                },
+            ]);
+            alpha.push(if x < 300 {
+                0
+            } else if x > 900 {
+                255
+            } else {
+                ((x - 300) * 255 / 600) as u8
+            });
+        }
+    }
+    let mut img = dictionary! {"Type"=>"XObject","Subtype"=>"Image","Width"=>1200,"Height"=>900,"BitsPerComponent"=>8,"ColorSpace"=>"DeviceGray"};
+    let mask = pdf.add_object(Stream::new(img.clone(), alpha));
+    img.set("ColorSpace", "DeviceRGB");
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 98)
+        .encode(&rgb, 1200, 900, image::ExtendedColorType::Rgb8)
+        .unwrap();
+    img.set("Filter", "DCTDecode");
+    let photo = pdf.add_object(Stream::new(img.clone(), jpeg));
+    img.remove(b"Filter");
+    img.set("SMask", mask);
+    let mut stream = Stream::new(img, rgb);
+    stream.compress().unwrap();
+    assert!(stream.dict.has(b"Filter"));
+    let transparent = pdf.add_object(stream);
+    let form=pdf.add_object(Stream::new(dictionary!{"Type"=>"XObject","Subtype"=>"Form","BBox"=>vec![0.into(),0.into(),1.into(),1.into()],"Resources"=>dictionary!{"XObject"=>dictionary!{"T"=>transparent}}}, b"/T Do\n".to_vec()));
+    let tree = pdf.new_object_id();
+    let mut pages = vec![];
+    for (w, h) in [(108, 81), (216, 162)] {
+        let content = format!(
+            "q 0 0 1 rg 0 0 500 210 re f Q\nq {w} 0 0 {h} 10 20 cm /F Do Q\nq 0 {w} -{h} 0 480 0 cm /J Do Q\n"
+        );
+        let content = pdf.add_object(Stream::new(dictionary! {}, content.into_bytes()));
+        pages.push(Object::Reference(pdf.add_object(dictionary!{"Type"=>"Page","Parent"=>tree,"MediaBox"=>vec![0.into(),0.into(),500.into(),240.into()],"Contents"=>content})));
+    }
+    pdf.set_object(tree,dictionary!{"Type"=>"Pages","Count"=>2,"Kids"=>pages,"Resources"=>dictionary!{"XObject"=>dictionary!{"F"=>form,"J"=>photo}}});
+    let root = pdf.add_object(dictionary! {"Type"=>"Catalog","Pages"=>tree});
+    pdf.trailer.set("Root", root);
+    pdf.save(path).unwrap();
+}
+
+fn images(path: &Path) -> (Vec<i64>, Vec<u8>) {
+    let file = lopdf::Document::load(path).unwrap();
+    let mut widths = vec![];
+    let mut alpha = vec![];
+    for stream in file
+        .objects
+        .values()
+        .filter_map(|o| o.as_stream().ok())
+        .filter(|s| s.dict.get(b"Subtype").and_then(lopdf::Object::as_name).ok() == Some(b"Image"))
+    {
+        if stream.dict.get(b"ColorSpace").unwrap().as_name().unwrap() == b"DeviceRGB" {
+            widths.push(stream.dict.get(b"Width").unwrap().as_i64().unwrap());
+        }
+        if let Ok(mask) = stream.dict.get_deref(b"SMask", &file) {
+            alpha = mask.as_stream().unwrap().get_plain_content().unwrap();
+        }
+    }
+    (widths, alpha)
+}
+
+#[test]
+fn compression_measures_largest_placement_and_retains_alpha() {
+    block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("photos.pdf");
+        image_pdf(&input);
+        let size = input.metadata().unwrap().len();
+        let source = images(&input);
+        assert_eq!(source.1.len(), 1200 * 900);
+        let mut previous = size;
+        for (preset, width, tolerance) in [
+            ("lossless", 1200, 0.),
+            ("balanced", 540, 3.),
+            ("strong", 300, 6.),
+        ] {
+            let doc = engine()
+                .open(input.to_string_lossy().into_owned(), None)
+                .await
+                .unwrap();
+            let id = &doc.doc_id;
+            let before = raster(id, 2).await;
+            let path = dir.path().join(format!("{preset}.pdf"));
+            let result = rewrite(id, json!({"action":"compress","preset":preset,"path":path}))
+                .await
+                .unwrap();
+            let stats = result.rewrite.unwrap();
+            assert_eq!(stats.bytes_before, size);
+            assert_eq!(stats.bytes_after, path.metadata().unwrap().len());
+            let after = raster(id, 2).await;
+            let diff = before
+                .iter()
+                .flatten()
+                .zip(after.iter().flatten())
+                .map(|(a, b)| a.abs_diff(*b) as f64)
+                .sum::<f64>()
+                / (before.iter().map(Vec::len).sum::<usize>() as f64 * 0.75);
+            eprintln!(
+                "{preset}: {size} -> {} bytes, mean RGB error {diff:.3}/255",
+                stats.bytes_after
+            );
+            assert!(stats.bytes_after < previous && diff <= tolerance);
+            previous = stats.bytes_after;
+            let (widths, mask) = images(&path);
+            assert_eq!(widths, [width, width]);
+            assert!(mask == source.1);
+            common::check_against(
+                path.to_str().unwrap(),
+                "",
+                false,
+                Some((input.to_str().unwrap(), "")),
+            );
+            if preset == "lossless" {
+                let unused = dir.path().join("larger.pdf");
+                let unchanged = rewrite(
+                    id,
+                    json!({"action":"compress","path":unused,"preset":"lossless","linearize":true}),
+                )
+                .await
+                .unwrap();
+                assert!(unchanged.rewrite.unwrap().kept_original);
+                assert!(!unused.exists() && unchanged.paths.is_empty());
+            }
+            engine().close(id.clone()).await.unwrap();
         }
     });
 }

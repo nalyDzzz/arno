@@ -514,7 +514,7 @@ type RewriteOptions = { allowInvalidatingSignatures?: boolean } & (
   | { action: "repair" }
   | ({ path?: string, linearize?: boolean } & (
       | { action: "clean" }
-      | { action: "compress", preset: "lossless" }
+      | { action: "compress", preset: "lossless" | "balanced" | "strong" }
       | { action: "encrypt", currentOwnerPassword?: string, userPassword: string,
           ownerPassword: string, permissions: PdfPermissions }
       | { action: "decrypt", currentOwnerPassword?: string }
@@ -542,6 +542,18 @@ interface RewriteResult {
   current snapshot including pending edits. If the result is no smaller,
   keptOriginal is true, both sizes equal the input size, paths is empty,
   document and edit are absent, and no file or state changes.
+- Lossless only rewrites structure and streams. Balanced targets 180 DPI at
+  JPEG quality 82, strong 100 DPI at quality 60. Both require modify permission.
+  Walk page and Form XObject content with the graphics state stack, matrices,
+  inherited resources and UserUnit. Use the largest physical placement on
+  either axis across uses, preserving aspect ratio. Keep native resolution
+  when placement is unknown. Limit decoded images to 32 Mi pixels each and
+  content analysis to 4 MiB per stream/page, 128 MiB total and 12 nested
+  forms. Only downsample supported 8-bit DeviceRGB/DeviceGray JPEG and
+  Flate streams when the replacement is smaller. Preserve soft masks at
+  original resolution. Skip masks, color keys, custom Decode, JPX, JBIG2,
+  CCITT and unsupported color spaces. Write replacements into a private
+  incremental revision for qpdf to collect in the final rewrite.
 - Encrypt sets or changes AES-256 security. A blank user password allows
   opening without a prompt. Require a distinct nonempty owner password.
   Limit new passwords to 127 UTF-8 bytes. Reject NUL, CR, LF and Ctrl-Z in

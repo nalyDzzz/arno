@@ -2,6 +2,7 @@
 //! Jobs own their file handles, snapshots and temporary paths. Only small
 //! requests, page probes and publication need to enter the PDFium queue.
 use super::*;
+mod compress;
 mod images;
 mod qpdf;
 mod rewrite;
