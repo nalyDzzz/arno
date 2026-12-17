@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import { describe, expect, test } from "vitest";
+import { computeLayout, type PageSize, type Rotation } from "./layout";
+import {
+  describeDestination,
+  destinationScroll,
+  destinationZoom,
+  pageToBox,
+  rectToBox,
+} from "./destinations";
+
+const letter: PageSize = { width: 612, height: 792 };
+const pages = [letter, letter, { width: 792, height: 612 }];
+
+function layoutAt(rotation: Rotation = 0, zoom = 1) {
+  // zoom 0.75 at dpr 1 makes 1 point = 1 CSS px (0.75 * 96/72).
+  return computeLayout({ pages, zoom, dpr: 1, rotation, gap: 16, padding: 24, viewportWidth: 2000 });
+}
+
+describe("destinations", () => {
+  test("x and y put that point at the viewport's top-left", () => {
+    const layout = layoutAt(0, 0.75);
+    const target = destinationScroll(layout, pages, { pageIndex: 1, x: 100, y: 200 });
+    expect(target.top).toBeCloseTo(layout.tops[1]! + 200);
+    expect(target.left).toBeCloseTo(layout.lefts[1]! + 100);
+  });
+
+  test("a page-only destination shows the top of the page and keeps the horizontal scroll", () => {
+    const layout = layoutAt(0, 0.75);
+    const target = destinationScroll(layout, pages, { pageIndex: 2 });
+    expect(target.top).toBeCloseTo(layout.tops[2]! - 8);
+    expect(target.left).toBeUndefined();
+    expect(destinationScroll(layout, pages, { pageIndex: 0 }).top).toBe(0);
+  });
+
+  test("a y-only destination (FitH) keeps the horizontal scroll", () => {
+    const layout = layoutAt(0, 0.75);
+    const target = destinationScroll(layout, pages, { pageIndex: 1, y: 300 });
+    expect(target.top).toBeCloseTo(layout.tops[1]! + 300);
+    expect(target.left).toBeUndefined();
+  });
+
+  test("zoom scales the offsets", () => {
+    const layout = layoutAt(0, 1.5);
+    const target = destinationScroll(layout, pages, { pageIndex: 1, x: 100, y: 200 });
+    expect(target.top).toBeCloseTo(layout.tops[1]! + 200 * 2);
+    expect(target.left).toBeCloseTo(layout.lefts[1]! + 100 * 2);
+  });
+
+  test("view rotation moves page points into the turned page box", () => {
+    const layout = layoutAt(90, 0.75);
+    // Letter turned clockwise: the box is 792 wide and 612 tall.
+    expect(layout.widths[0]).toBe(792);
+    // The page's top-left corner ends up at the box's top-right.
+    expect(pageToBox(layout, letter, 0, 0, 0)).toEqual({ x: 792, y: 0 });
+    expect(pageToBox(layout, letter, 0, 612, 792)).toEqual({ x: 0, y: 612 });
+    // A point 100 pt from the left edge is 100 px down the turned box.
+    const target = destinationScroll(layout, pages, { pageIndex: 1, x: 100, y: 200 });
+    expect(target.top).toBeCloseTo(layout.tops[1]! + 100);
+    expect(target.left).toBeCloseTo(layout.lefts[1]! + 792 - 200);
+    // y alone becomes a horizontal position when the view is turned.
+    const yOnly = destinationScroll(layout, pages, { pageIndex: 1, y: 200 });
+    expect(yOnly.top).toBeCloseTo(layout.tops[1]! - 8);
+    expect(yOnly.left).toBeCloseTo(layout.lefts[1]! + 592);
+  });
+
+  test("upside down and counterclockwise views", () => {
+    const upside = layoutAt(180, 0.75);
+    expect(pageToBox(upside, letter, 0, 10, 20)).toEqual({ x: 602, y: 772 });
+    const left = layoutAt(270, 0.75);
+    expect(pageToBox(left, letter, 0, 10, 20)).toEqual({ x: 20, y: 602 });
+  });
+
+  test("rectangles stay axis-aligned in the turned box", () => {
+    const layout = layoutAt(90, 0.75);
+    expect(rectToBox(layout, letter, 0, { x: 10, y: 20, width: 30, height: 40 })).toEqual({
+      x: 792 - 60,
+      y: 10,
+      width: 40,
+      height: 30,
+    });
+  });
+
+  test("zoom from a destination is used only when positive", () => {
+    expect(destinationZoom({ pageIndex: 0, zoom: 2 })).toBe(2);
+    expect(destinationZoom({ pageIndex: 0, zoom: 0 })).toBeUndefined();
+    expect(destinationZoom({ pageIndex: 0 })).toBeUndefined();
+  });
+
+  test("describes the target with page labels", () => {
+    expect(describeDestination({ pageIndex: 1 }, [{}, { label: "ii" }])).toBe("Go to page ii");
+    expect(describeDestination({ pageIndex: 4 }, [])).toBe("Go to page 5");
+  });
+});
