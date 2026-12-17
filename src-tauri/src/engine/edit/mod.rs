@@ -8,8 +8,21 @@ mod forms;
 mod layout;
 mod listing;
 pub use forms::{FieldKind, FormField, FormOption};
+mod copy;
+mod destinations;
+mod jobs;
+mod labels;
+mod layers;
+pub(super) use jobs::Jobs;
+pub use jobs::{
+    ImageFormat, ImageOrientation, ImageSize, JobProgress, JobResult, OrganizeJob, SplitMode,
+};
+mod organize;
+pub use organize::OrganizeEdit;
 mod preview;
 mod save;
+mod stamps;
+mod tags;
 pub use annotations::{Annotation, AnnotationPatch, NewAnnotation};
 pub use save::{SaveOptions, SaveResult};
 
@@ -62,6 +75,11 @@ pub struct PageRevision {
 #[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EditResult {
+    pub removed_destinations: usize,
+    pub stripped_java_script: usize,
+    pub removed_content_recoverable: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pages: Option<Vec<super::PageInfo>>,
     pub changed_pages: Vec<PageRevision>,
     pub dirty: bool,
     pub can_undo: bool,
@@ -94,6 +112,10 @@ fn object_bytes(o: &Object) -> usize {
 }
 
 struct Change {
+    removed_destinations: usize,
+    stripped_java_script: usize,
+    removes_content: bool,
+    order: Option<Vec<ObjectId>>,
     bytes: usize,
     label: String,
     pages: BTreeSet<u32>,
@@ -130,25 +152,38 @@ impl Change {
             };
             *obj = old.or_else(|| inc.get_prev_documents().objects.get(&id).cloned());
         }
+        if let Some(order) = &mut self.order {
+            std::mem::swap(&mut editor.pages, order);
+        }
         editor.collect_orphans(self);
         self.bytes = self
             .objects
             .values()
             .map(|o| 64 + o.as_ref().map_or(0, object_bytes))
             .sum::<usize>()
+            + self
+                .order
+                .as_ref()
+                .map_or(0, |o| o.len() * size_of::<ObjectId>())
             + self.pages.len() * 32
             + self.label.len();
         std::mem::swap(&mut editor.state, &mut self.state);
     }
 }
 
+type ImageRanges = BTreeMap<ObjectId, std::ops::Range<usize>>;
+
 pub(super) struct Editor {
+    deferred_images: ImageRanges,
+    removed_content_recoverable: bool,
     file: IncrementalDocument,
-    ids: BTreeMap<(u32, ObjectId), String>,
+    ids: BTreeMap<(ObjectId, ObjectId), String>,
+    initial: BTreeMap<ObjectId, usize>,
+    published_pages: Vec<ObjectId>,
     original_max: u32,
     pages: Vec<ObjectId>,
     lock: Option<File>,
-    suffix: std::sync::Arc<[u8]>,
+    suffix: preview::Tail,
     published: u64,
     undo: Vec<Change>,
     redo: Vec<Change>,
@@ -162,14 +197,52 @@ fn read_source(file: &mut File) -> Result<Vec<u8>> {
     let len = u32::try_from(file.metadata()?.len())
         .map_err(|_| unsupported("PDF exceeds the incremental size limit"))? as usize;
     let mut bytes = Vec::new();
-    bytes
-        .try_reserve_exact(len)
-        .map_err(|_| unsupported("Insufficient memory for editing this PDF"))?;
+    bytes.try_reserve_exact(len).map_err(|_| {
+        AppError::new(
+            ErrorCode::TooLarge,
+            "Insufficient memory for editing this PDF",
+        )
+    })?;
     file.take(len as u64).read_to_end(&mut bytes)?;
     if bytes.len() != len {
         return Err(invalid("PDF size changed"));
     }
     Ok(bytes)
+}
+
+// lopdf owns each decoded object as well as the input buffer. In a read-only
+// job snapshot, release large image bodies when they exactly match a range of
+// that immutable buffer. Encrypted or unusual streams simply stay owned.
+fn defer_images(pdf: &mut lopdf::Document, bytes: &[u8], ranges: &mut ImageRanges) {
+    for (&key @ (id, _), obj) in &mut pdf.objects {
+        let Object::Stream(stream) = obj else {
+            continue;
+        };
+        if stream.content.len() < 64 * 1024
+            || stream.dict.get(b"Subtype").and_then(Object::as_name).ok() != Some(b"Image")
+            || stream.dict.get(b"Length").and_then(Object::as_i64).ok()
+                != Some(stream.content.len() as i64)
+        {
+            continue;
+        }
+        let Some(lopdf::xref::XrefEntry::Normal { offset, .. }) = pdf.reference_table.get(id)
+        else {
+            continue;
+        };
+        let start = *offset as usize;
+        let Some(slice) = bytes.get(start..) else {
+            continue;
+        };
+        // A short, bounded search for the start. Never rely on scanning PDF
+        // syntax to choose data: require equality of the entire stream.
+        let header = &slice[..slice.len().min(65536)];
+        if let Some(pos) = header.windows(16).position(|s| s == &stream.content[..16])
+            && slice[pos..].starts_with(&stream.content)
+        {
+            ranges.insert(key, start + pos..start + pos + stream.content.len());
+            stream.content = Vec::new();
+        }
+    }
 }
 
 impl Editor {
@@ -178,21 +251,33 @@ impl Editor {
         password: Option<&str>,
         count: usize,
     ) -> Result<(IncrementalDocument, Vec<ObjectId>)> {
-        let pdf = lopdf::Document::load_mem_with_options(
+        Self::parse_objects(bytes, password, count, None)
+    }
+    fn parse_objects(
+        bytes: Vec<u8>,
+        password: Option<&str>,
+        count: usize,
+        images: Option<&mut ImageRanges>,
+    ) -> Result<(IncrementalDocument, Vec<ObjectId>)> {
+        let mut pdf = lopdf::Document::load_mem_with_options(
             &bytes,
             lopdf::LoadOptions {
                 // Page images stay on disk. They are referenced by ID and never
                 // changed, flattened or decoded by the object editor.
-                filter: Some(|id, obj| {
-                    if obj.as_stream().is_ok_and(|s| {
-                        s.dict.get(b"Subtype").and_then(Object::as_name).ok()
-                            == Some(b"Image".as_slice())
-                    }) {
-                        None
-                    } else {
-                        Some((id, obj.clone()))
-                    }
-                }),
+                filter: if images.is_some() {
+                    None
+                } else {
+                    Some(|id, obj| {
+                        if obj.as_stream().is_ok_and(|s| {
+                            s.dict.get(b"Subtype").and_then(Object::as_name).ok()
+                                == Some(b"Image".as_slice())
+                        }) {
+                            None
+                        } else {
+                            Some((id, obj.clone()))
+                        }
+                    })
+                },
                 ..lopdf::LoadOptions::with_password(password.unwrap_or_default())
             },
         )
@@ -238,7 +323,26 @@ impl Editor {
         if pages.len() != count || pdf.is_encrypted() || pdf.max_id > i32::MAX as u32 {
             return Err(unsupported("Cannot safely identify PDF objects"));
         }
-        Ok((IncrementalDocument::create_from(bytes, pdf), pages))
+        // Reserve even missing object numbers. Reusing one for a new stream
+        // would turn an existing null reference into a live, unrelated object.
+        let mut reserved = pdf.max_id;
+        let mut refs = Vec::new();
+        for obj in pdf.objects.values() {
+            refs.clear();
+            save::references(obj, &mut refs);
+            if let Some(&(id, _)) = refs.iter().max() {
+                reserved = reserved.max(id);
+            }
+        }
+        if reserved >= i32::MAX as u32 {
+            return Err(unsupported("PDF object numbers exhausted"));
+        }
+        if let Some(ranges) = images {
+            defer_images(&mut pdf, &bytes, ranges);
+        }
+        let mut file = IncrementalDocument::create_from(bytes, pdf);
+        file.new_document.max_id = file.new_document.max_id.max(reserved);
+        Ok((file, pages))
     }
 
     fn new(doc: &Document) -> Result<Self> {
@@ -249,22 +353,8 @@ impl Editor {
             doc.password.as_deref(),
             doc.pdf.pages().len() as usize,
         )?;
-        let mut editor = Self {
-            original_max: file.get_prev_documents().max_id,
-            file,
-            ids: BTreeMap::new(),
-            pages,
-            lock: Some(lock),
-            suffix: Default::default(),
-            published: 0,
-            undo: vec![],
-            redo: vec![],
-            revisions: BTreeMap::new(),
-            state: 0,
-            saved: 0,
-            next: 0,
-        };
-        editor.verify_pages(doc)?;
+        let mut editor = Self::from_source(file, pages, Some(lock));
+        editor.verify_pages(doc.pdfium, doc.password.as_deref())?;
         // Freeze the original ordinal before any insertions or removals.
         let mut ids = BTreeMap::new();
         for page in 0..editor.pages.len() as u32 {
@@ -280,7 +370,7 @@ impl Editor {
                     let id = listing::slot(page, i, &nm);
                     if !seen.insert(id.clone())
                         || (!id.starts_with("slot:") && id != object_id(key))
-                        || ids.insert((page, key), id).is_some()
+                        || ids.insert((editor.pages[page as usize], key), id).is_some()
                     {
                         return Err(unsupported("Ambiguous annotation identity"));
                     }
@@ -291,7 +381,33 @@ impl Editor {
         Ok(editor)
     }
 
-    fn verify_pages(&mut self, doc: &Document) -> Result<()> {
+    fn from_source(file: IncrementalDocument, pages: Vec<ObjectId>, lock: Option<File>) -> Self {
+        Self {
+            removed_content_recoverable: false,
+            deferred_images: Default::default(),
+            original_max: file.get_prev_documents().max_id,
+            file,
+            ids: BTreeMap::new(),
+            initial: pages.iter().enumerate().map(|(i, &k)| (k, i)).collect(),
+            published_pages: pages.clone(),
+            pages,
+            lock,
+            suffix: Default::default(),
+            published: 0,
+            undo: vec![],
+            redo: vec![],
+            revisions: BTreeMap::new(),
+            state: 0,
+            saved: 0,
+            next: 0,
+        }
+    }
+
+    fn verify_pages(
+        &mut self,
+        pdfium: &'static pdfium_render::prelude::Pdfium,
+        password: Option<&str>,
+    ) -> Result<()> {
         // PDFium exposes no public page object number. In a throwaway
         // revision give each leaf a unique size, even for identical pages.
         // Reading those sizes by index proves both engines address the same
@@ -306,7 +422,7 @@ impl Editor {
             page.set("Rotate", 0);
             self.file.new_document.set_object(key, page);
         }
-        let (probe, _) = self.preview(doc.pdfium, doc.password.as_deref())?;
+        let (probe, _) = self.preview(pdfium, password)?;
         self.file.new_document.objects.clear();
         if probe.pages().len() as usize != self.pages.len()
             || (0..self.pages.len()).any(|i| {
@@ -324,13 +440,17 @@ impl Editor {
 
     fn public_id(&self, page: u32, id: ObjectId) -> String {
         self.ids
-            .get(&(page, id))
+            .get(&(self.pages[page as usize], id))
             .cloned()
             .unwrap_or_else(|| object_id(id))
     }
     fn change(&self, label: impl Into<String>) -> Change {
         Change {
+            removed_destinations: 0,
+            stripped_java_script: 0,
+            removes_content: false,
             bytes: 0,
+            order: None,
             label: label.into(),
             pages: BTreeSet::new(),
             objects: BTreeMap::new(),
@@ -384,12 +504,16 @@ impl Editor {
                     revision: self.revisions[&page_index],
                 })
                 .collect(),
+            removed_destinations: 0,
+            stripped_java_script: 0,
+            removed_content_recoverable: self.removed_content_recoverable,
             dirty: self.state != self.saved,
             can_undo: !self.undo.is_empty(),
             can_redo: !self.redo.is_empty(),
             undo_label: self.undo.last().map(|c| c.label.clone()),
             redo_label: self.redo.last().map(|c| c.label.clone()),
             annotation_id: None,
+            pages: None,
         }
     }
 }
@@ -430,7 +554,7 @@ impl Document {
     }
 
     fn commit(&mut self, change: Change) -> Result<EditResult> {
-        self.apply(change, Step::Edit)
+        self.apply(change, Step::Edit, None)
     }
     fn history(&mut self, step: Step) -> Result<EditResult> {
         let change = self
@@ -442,16 +566,22 @@ impl Document {
                 Step::Edit => None,
             })
             .ok_or_else(|| invalid("No history in this direction"))?;
-        self.apply(change, step)
+        self.apply(change, step, None)
     }
-    fn apply(&mut self, mut change: Change, step: Step) -> Result<EditResult> {
+    fn apply(
+        &mut self,
+        mut change: Change,
+        step: Step,
+        cancelled: Option<&std::sync::atomic::AtomicBool>,
+    ) -> Result<EditResult> {
         let editor = self.editor.as_mut().unwrap();
-        if change.pages.is_empty() {
+        if change.pages.is_empty() && change.order.is_none() {
             return Ok(editor.status([]));
         }
         let last_id = editor.file.new_document.max_id;
         editor.file.new_document.max_id = last_id.max(change.max_id);
         change.swap(editor);
+        let structural = change.order.is_some();
         // Publish the whole action or restore the previous objects and history.
         let preview = editor
             .preview(self.pdfium, self.password.as_deref())
@@ -464,13 +594,45 @@ impl Document {
                 {
                     return Err(invalid("Could not reopen edited pages"));
                 }
-                Ok((pdf, bytes))
+                let pages = structural.then(|| {
+                    super::document::page_infos(&pdf, |index| {
+                        let key = editor.pages[index];
+                        editor
+                            .initial
+                            .get(&key)
+                            .map_or_else(|| object_id(key), |i| format!("p{i}"))
+                    })
+                });
+                if pages
+                    .as_ref()
+                    .is_some_and(|list| list.iter().any(|p| p.broken))
+                {
+                    return Err(invalid("Could not verify page sizes"));
+                }
+                if cancelled.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire)) {
+                    return Err(AppError::new(ErrorCode::Cancelled, "Job cancelled"));
+                }
+                Ok((pdf, bytes, pages))
             });
-        match preview {
-            Ok((pdf, bytes)) => {
+        let updated = match preview {
+            Ok((pdf, bytes, pages)) => {
                 editor.suffix = bytes;
+                // Even after an incremental save the previous revisions can
+                // be recovered. Keep this warning until the file is reopened.
+                editor.removed_content_recoverable |= change.removes_content
+                    || change
+                        .order
+                        .as_ref()
+                        .is_some_and(|old| old.len() > editor.pages.len());
                 editor.published = editor.state;
                 self.pdf = pdf;
+                if structural {
+                    // Imported appearances can have multiple owners. Only later
+                    // private AP streams qualify for in-place reuse.
+                    editor.original_max = editor.original_max.max(change.max_id);
+                    editor.published_pages.clone_from(&editor.pages);
+                }
+                pages
             }
             Err(error) => {
                 change.swap(editor);
@@ -482,13 +644,23 @@ impl Document {
                 }
                 return Err(error);
             }
-        }
-        for &p in &change.pages {
+        };
+        let pages = if structural {
+            (0..editor.pages.len() as u32).collect()
+        } else {
+            change.pages.clone()
+        };
+        for &p in &pages {
             *editor.revisions.entry(p).or_default() += 1;
             #[cfg(windows)]
             self.ocr.invalidate(p);
         }
-        let pages = change.pages.clone();
+
+        let counts = if matches!(step, Step::Undo) {
+            (0, 0)
+        } else {
+            (change.removed_destinations, change.stripped_java_script)
+        };
         match step {
             Step::Edit => {
                 editor.next += 1;
@@ -504,15 +676,25 @@ impl Document {
             .chain(&editor.redo)
             .map(|c| c.bytes)
             .sum();
-        while total > HISTORY_BYTES || editor.undo.len() + editor.redo.len() > HISTORY_STEPS {
-            let oldest = if editor.undo.len() >= editor.redo.len() {
+        while editor.undo.len() + editor.redo.len() > 1
+            && (total > HISTORY_BYTES || editor.undo.len() + editor.redo.len() > HISTORY_STEPS)
+        {
+            let oldest = if editor.undo.len() > editor.redo.len()
+                || (editor.undo.len() == editor.redo.len() && matches!(step, Step::Undo))
+            {
                 editor.undo.remove(0)
             } else {
                 editor.redo.remove(0)
             };
             total -= oldest.bytes;
         }
-        Ok(editor.status(pages))
+        let mut result = editor.status(pages);
+        (result.removed_destinations, result.stripped_java_script) = counts;
+        if let Some(pages) = updated {
+            self.reset_geometry(&pages);
+            result.pages = Some(pages);
+        }
+        Ok(result)
     }
 }
 
@@ -527,7 +709,14 @@ impl Engine {
             Ok(doc
                 .editor
                 .as_ref()
-                .map(|e| e.status(e.revisions.keys().copied()))
+                .map(|e| {
+                    e.status(
+                        e.revisions
+                            .keys()
+                            .copied()
+                            .filter(|&i| (i as usize) < e.pages.len()),
+                    )
+                })
                 .unwrap_or_default())
         })
         .await

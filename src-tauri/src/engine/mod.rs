@@ -2,8 +2,9 @@
 mod document;
 mod edit;
 pub use edit::{
-    Annotation, AnnotationPatch, EditResult, FieldKind, FormField, FormOption, NewAnnotation,
-    PageRevision, SaveOptions, SaveResult,
+    Annotation, AnnotationPatch, EditResult, FieldKind, FormField, FormOption, ImageFormat,
+    ImageOrientation, ImageSize, JobProgress, JobResult, NewAnnotation, OrganizeEdit, OrganizeJob,
+    PageRevision, SaveOptions, SaveResult, SplitMode,
 };
 mod lifecycle;
 pub use lifecycle::CloseRequest;
@@ -41,8 +42,10 @@ use tokio::sync::oneshot;
 pub type DocId = String;
 type Reply<T> = oneshot::Sender<Result<T, AppError>>;
 
+type Operation = Box<dyn FnOnce(&mut Worker<'_>) + Send>;
 enum Request {
-    Document(Box<dyn FnOnce(&mut Worker<'_>) + Send>),
+    Document(Operation),
+    JobSlice(Operation),
     CloseAll,
     #[cfg(test)]
     Panic {
@@ -99,6 +102,7 @@ enum Request {
 
 #[derive(Clone)]
 pub struct Engine {
+    jobs: edit::Jobs,
     sender: mpsc::Sender<Request>,
     generations: Arc<Generations>,
 }
@@ -143,6 +147,7 @@ impl Engine {
             })?;
         ready.recv().map_err(AppError::internal)??;
         Ok(Self {
+            jobs: Default::default(),
             sender,
             generations,
         })
@@ -163,15 +168,29 @@ impl Engine {
         id: DocId,
         operation: impl FnOnce(&mut document::Document) -> Result<T, AppError> + Send + 'static,
     ) -> Result<T, AppError> {
+        self.queued_document(id, Request::Document, operation).await
+    }
+
+    // Job work that can span many pages yields to main-view renders.
+    async fn queued_document<T: Send + 'static>(
+        &self,
+        id: DocId,
+        queue: fn(Operation) -> Request,
+        operation: impl FnOnce(&mut document::Document) -> Result<T, AppError> + Send + 'static,
+    ) -> Result<T, AppError> {
         self.request(|reply| {
-            Request::Document(Box::new(move |worker| {
+            queue(Box::new(move |worker| {
                 let result = worker.guarded(Some(&id), |worker| {
-                    operation(
-                        worker
-                            .documents
-                            .get_mut(&id)
-                            .ok_or_else(AppError::missing_document)?,
-                    )
+                    let doc = worker
+                        .documents
+                        .get_mut(&id)
+                        .ok_or_else(AppError::missing_document)?;
+                    let epoch = doc.page_epoch;
+                    let result = operation(doc);
+                    if epoch != doc.page_epoch {
+                        worker.scheduler.cancel_searches(|s| s.doc_id == id);
+                    }
+                    result
                 });
                 let _ = reply.send(result);
             }))
@@ -280,6 +299,7 @@ impl Engine {
     // Enqueue synchronously from the page-load callback before the new UI
     // can submit commands. The engine owns and drops the actual documents.
     pub fn close_all(&self) -> Result<(), AppError> {
+        self.jobs.cancel_all();
         self.sender
             .send(Request::CloseAll)
             .map_err(|_| AppError::engine_unavailable())
@@ -409,7 +429,7 @@ impl Worker<'_> {
 
     fn dispatch(&mut self, request: Request) {
         match request {
-            Request::Document(run) => run(self),
+            Request::Document(run) | Request::JobSlice(run) => run(self),
             #[cfg(windows)]
             Request::OcrRender(run) => run(self),
             #[cfg(windows)]
@@ -579,6 +599,7 @@ mod tests {
         let (sender, rx) = mpsc::channel();
         drop(rx);
         let engine = Engine {
+            jobs: Default::default(),
             sender,
             generations: Arc::default(),
         };

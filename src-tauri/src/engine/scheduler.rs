@@ -69,7 +69,9 @@ impl Scheduler {
                 },
                 ..
             } => self.interactive.push(request),
-            Request::SearchPage(_) | Request::Render { .. } => self.background.push_back(request),
+            Request::JobSlice(_) | Request::SearchPage(_) | Request::Render { .. } => {
+                self.background.push_back(request)
+            }
             #[cfg(windows)]
             Request::OcrRender(_) => self.background.push_back(request),
             #[cfg(windows)]

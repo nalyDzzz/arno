@@ -10,7 +10,7 @@ use tempfile::NamedTempFile;
 const PREFIX: &str = ".recto-save-";
 const EXT: &str = ".tmp";
 
-fn temporary(target: &Path) -> Result<NamedTempFile> {
+pub(super) fn temporary(target: &Path) -> Result<NamedTempFile> {
     let dir = target
         .parent()
         .filter(|s| !s.as_os_str().is_empty())
@@ -82,8 +82,9 @@ mod windows {
         }
         Ok(())
     }
-    pub(super) fn replace(temp: &Path, target: &Path) -> io::Result<()> {
+    pub(super) fn replace(temp: &Path, target: &Path, overwrite: bool) -> io::Result<()> {
         let old = match target.metadata() {
+            Ok(_) if !overwrite => return Err(io::ErrorKind::AlreadyExists.into()),
             Ok(m) => Some(m.file_attributes()),
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => return Err(e),
@@ -119,6 +120,19 @@ mod windows {
                 Ok(())
             }
         })
+    }
+}
+
+// Job outputs always use the no-overwrite branch, even if another
+// process creates a file after preflight.
+pub(super) fn publish_new(temp: tempfile::TempPath, path: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        windows::replace(&temp, path, false)
+    }
+    #[cfg(not(windows))]
+    {
+        temp.persist_noclobber(path).map_err(|e| e.error)
     }
 }
 
@@ -192,7 +206,7 @@ fn io_error(e: io::Error) -> AppError {
     }
 }
 
-fn references(obj: &Object, ids: &mut Vec<ObjectId>) {
+pub(super) fn references(obj: &Object, ids: &mut Vec<ObjectId>) {
     match obj {
         Object::Reference(id) => ids.push(*id),
         Object::Array(items) => items.iter().for_each(|o| references(o, ids)),
@@ -282,7 +296,7 @@ impl Editor {
             out.write_all(base).map_err(io_error)?;
         }
         if self.published != self.saved {
-            out.write_all(&self.suffix).map_err(io_error)?;
+            self.suffix.copy_to(out).map_err(io_error)?;
         }
         out.sync_all().map_err(io_error)
     }
@@ -297,16 +311,17 @@ impl Document {
         let bytes = read_source(&mut File::open(path).map_err(io_error)?).map_err(failed)?;
         let base = editor.file.get_prev_documents_bytes();
         let suffix = if editor.published != editor.saved {
-            editor.suffix.as_ref()
+            editor.suffix.clone()
         } else {
-            &[]
+            preview::Tail::default()
         };
-        if !bytes.starts_with(base) || &bytes[base.len()..] != suffix {
+        if !bytes.starts_with(base) || !suffix.matches(&bytes[base.len()..]).map_err(io_error)? {
             return Err(failed("Candidate does not match the verified revision"));
         }
         let password = self.password.as_deref();
-        let (file, pages) = Editor::parse(bytes, password, editor.pages.len()).map_err(failed)?;
-        if pages != editor.pages {
+        let (file, pages) =
+            Editor::parse(bytes, password, editor.published_pages.len()).map_err(failed)?;
+        if pages != editor.published_pages {
             return Err(failed("Save changed the page tree"));
         }
         let pdf = self
@@ -403,7 +418,7 @@ impl Document {
         drop(editor.lock.take());
         let temp = temp.into_temp_path();
         #[cfg(windows)]
-        let result = windows::replace(&temp, target);
+        let result = windows::replace(&temp, target, true);
         #[cfg(not(windows))]
         let result = std::fs::rename(&temp, target);
         if let Err(err) = result {

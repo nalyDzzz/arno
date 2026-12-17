@@ -30,6 +30,7 @@ pub mod edit;
 pub mod launch;
 #[cfg(windows)]
 pub mod ocr;
+pub mod organize;
 #[cfg(windows)]
 pub mod print;
 pub mod render;

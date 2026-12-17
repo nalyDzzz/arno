@@ -19,7 +19,7 @@ pub(super) fn selected(editor: &Editor, d: &Dictionary) -> Option<ObjectId> {
     }
 }
 
-fn resources(editor: &Editor, page: &Dictionary) -> Result<Dictionary> {
+pub(super) fn resources(editor: &Editor, page: &Dictionary) -> Result<Dictionary> {
     let mut current = page;
     for _ in 0..64 {
         if current.has(b"Resources") {

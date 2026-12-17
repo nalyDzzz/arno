@@ -356,15 +356,143 @@ uses the MIT-licensed lopdf object reader/writer without default features to
 address indirect objects, write self-contained normal appearances and serialize
 incremental revisions. This keeps the reader open path lazy. Record inverse
 object changes per action and open the proposed revision with PDFium before
-publishing it. No PDF objects or file handles cross the engine boundary.
+publishing it. No PDFium handles leave the engine thread. No PDF objects or file handles cross IPC.
 
-- Both listing commands use PDFium, including on view-only files. IDs are opaque and stable for the open document. The first edit loads the source bytes and object table, freezing ordinal IDs before insertions or removals. PDFium exposes choice labels and sometimes omits an unchecked export state. Accept the returned label or On token and resolve it to the stored value at edit time. An edit preview serves reads from the locked file plus an in-memory incremental suffix. Only changed objects are serialized for the preview. Geometry stays valid because these edits preserve page boxes and rotation.
-- Each document keeps at most 100 undo and redo actions combined, capped at 32 MiB of estimated object storage. Private appearance streams are reused and Flate-compressed when beneficial. Unreachable new objects are omitted. History entries swap previous indirect objects with replacements, preserving foreign dictionary entries and appearance references. Undo and redo each advance page revisions. Branching after undo gets a fresh state ID, so returning to the same stack depth cannot incorrectly mark a document clean.
+- Both listing commands use PDFium, including on view-only files. IDs are opaque and stable for the open document. The first edit loads the source bytes and object table, freezing ordinal IDs before insertions or removals. PDFium exposes choice labels and sometimes omits an unchecked export state. Accept the returned label or On token and resolve it to the stored value at edit time. An edit preview serves reads from the locked file plus an incremental suffix streamed to an anonymous temporary file. Only changed objects are serialized for the preview. Geometry stays valid because these edits preserve page boxes and rotation.
+- Each document keeps at most 100 undo and redo actions combined, with a 32 MiB budget for estimated object storage. Always keep the newest entry, even if a single undo or redo exceeds that budget. Private appearance streams are reused and Flate-compressed when beneficial. Unreachable new objects are omitted. History entries swap previous indirect objects with replacements, preserving foreign dictionary entries and appearance references. Undo and redo each advance page revisions. Branching after undo gets a fresh state ID, so returning to the same stack depth cannot incorrectly mark a document clean.
 - Save writes and syncs a temporary file in the destination directory, checks the page tree and opens the candidate with PDFium. Windows uses a hidden .recto-save- temporary file, removes stale files older than a day, and uses ReplaceFileW for existing destinations or a non-overwriting move for new ones. Keep the preview on a delete-sharing source reader while releasing the locks. Retry transient sharing failures briefly. After replacement, reacquire the read lock and verify the length and SHA-256 before marking clean. A failed verification keeps the dirty preview for Save As. A failed replacement leaves the original path and save point unchanged. Incremental saves preserve history. Stream the locked prefix and reuse the exact preview suffix. Re-read the candidate with lopdf and PDFium before replacement. Reject xref recovery by either parser. On first edit a private throwaway revision assigns distinct page sizes to prove PDFium and lopdf agree on every page object, including untyped leaves.
 - Annotations have a normal Form XObject with local resources. Keep strokes and arrowheads inside the supplied rect. Text notes explicitly use NoRotate and NoZoom with a top-left anchor. PNG stamps use an RGB image and an optional grayscale soft mask. Inputs are limited to 8 MiB and 4,194,304 pixels.
 - FreeText and text/choice widget appearances use Helvetica with WinAnsi encoding. Unsupported glyphs return unsupportedCharacters with the offending code points. Form appearances use Helvetica advances, inherited DA and Q, rotation, auto size, wrapping and comb spacing. Refresh all affected widgets before clearing NeedAppearances. Flatten refuses clipped or unrepresentable values and skips signature fields. Comment strings can carry Unicode. Radio and checkbox widgets select existing named appearances or receive a fallback. Multi-select lists, pushbuttons and certificate fields are read-only. Form JavaScript is not run. Flattening paints normal appearances into page resources and removes the affected fields from the form hierarchy. Missing appearances that cannot be regenerated fail the operation.
 - Use closeDocument for tabs. Main-window close is intercepted on the engine queue. Clean windows close directly. For dirty documents the shell receives close-requested, can cancel by ignoring it, save and close, or explicitly discard via confirmWindowClose. A requestId is valid only for that prompt and the dirty revisions shown. Stale requests return unsavedChanges. Browser accelerators are disabled on release WebView2 windows.
 - On main-webview reload or a caught document panic, sync and verify the last published incremental revision under the app data recovery directory before discarding any dirty document. Failed copies stay in memory for retry via listRecoveryFiles. Open any returned absolute path with openDocument and restore with Save As. Encrypted copies require the original password. Recovery does not cover native crashes or power loss.
+
+## IPC contract (phase 3: organize)
+
+PageInfo gains `id: string`, stable within the open document through edits,
+history and saves. EditResult gains `pages?: PageInfo[]` with the complete new
+list for structural edits (including rotate and undo/redo). Refresh outline,
+links, searches and index-based caches on receipt. Indices are zero-based.
+Selections are nonempty sets processed in document order. Omit optional
+selections for all pages. Move target is the insertion index **after** removal.
+Duplicate inserts a block after the last selected page.
+
+```ts
+type PageSize = "neighbor" | "a4" | "letter"
+type StampPosition = "topLeft" | "topCenter" | "topRight" | "center" |
+  "bottomLeft" | "bottomCenter" | "bottomRight"
+type OrganizeEdit = { allowInvalidatingSignatures?: boolean } & (
+  | { kind: "rotate"; pages: number[]; degrees: 90 | 180 | 270 }
+  | { kind: "delete" | "duplicate"; pages: number[] }
+  | { kind: "move"; pages: number[]; target: number }
+  | { kind: "insertBlank"; target: number; size: PageSize }
+  | { kind: "stamp"; pages?: number[]; text: string; position: StampPosition;
+      fontSize: number; color: Color; opacity: number; rotation?: number; start?: number }
+  | { kind: "removeStamps"; pages?: number[] }
+)
+organize(docId: DocId, edit: OrganizeEdit): Promise<EditResult>
+type SplitMode = { mode: "ranges"; ranges: number[][] } |
+  { mode: "every"; count: number } | { mode: "bookmarks" }
+type OrganizeJob =
+  | { kind: "insertFile"; docId: DocId; path: string; password?: string;
+      pages?: number[]; target: number; allowInvalidatingSignatures?: boolean }
+  | { kind: "extract"; docId: DocId; pages: number[]; path: string }
+  | { kind: "split"; docId: DocId; split: SplitMode; directory: string; pattern: string }
+  | { kind: "imagesToPdf"; paths: string[]; path: string; size: "fit" | "a4" | "letter";
+      margin: number; orientation: "auto" | "portrait" | "landscape" }
+  | { kind: "exportImages"; docId: DocId; pages?: number[]; directory: string;
+      pattern: string; format: "png" | "jpeg"; dpi: number }
+interface JobProgress { completed: number; total: number }
+interface JobResult { paths: string[]; edit?: EditResult }
+runOrganizeJob(job: OrganizeJob, onProgress?: (progress: JobProgress) => void,
+               signal?: AbortSignal): Promise<JobResult>
+```
+
+The wrapper generates a jobId, passes a Channel as onProgress and uses
+cancelOrganizeJob(jobId) on abort. Cancellation rejects with cancelled.
+Only insertFile returns edit. New files require unused paths. A pattern is a
+filename stem with {n} (one-based part or original page), {start} and {end}
+(one-based first and last page). Extensions are automatic. Bookmarks split at
+distinct top-level internal destinations, including a leading part if needed.
+Outputs and imports require copy permission. New PDFs are unencrypted.
+
+Each edit is one history step. Signed destinations reject edits with
+`signedDocument` unless allowInvalidatingSignatures is true. Owner and DocMDP
+restrictions still apply. Imported signature values and appearances are
+discarded. Conflicting form names get a suffix. Internal destinations follow
+page references and deleted targets redirect to a surviving page. Stamps use
+WinAnsi text, {n} (selection ordinal starting at start, default 1), {total}
+(selection count), clockwise rotation in degrees and opacity 0–1. removeStamps
+removes Recto content stamps only.
+
+### Page graph and output jobs
+
+- The engine freezes each initial page's opaque ID against its verified
+  indirect object. New leaves use fresh object numbers. A history step swaps
+  the object replacements and leaf order together. Structural publication
+  resets geometry, cancels the old search and returns revisions for the full
+  order. Stamps retain the order. Page edits require PDF assembly permission,
+  while stamps require content modification permission. Duplicate additionally
+  needs copy permission because it reproduces content. Open returns effective
+  permissions.assemble and permissions.copy. DocumentInfo.signed requires a
+  signature value with a ByteRange. With explicit confirmation, deleting its
+  page clears the widget page reference and retains the signed field.
+- DocumentInfo.removedContentRecoverable starts false on open. EditResult
+  (including save, undo and getEditState) carries the session warning once
+  pages, annotations, widgets or stamps have been removed. Warn before saving.
+  Incremental saving retains earlier revisions and cannot securely erase data.
+- Stamps bracket page contents with enough graphics state saves and restores
+  to isolate the stamp even across unbalanced content streams.
+- Reordering materializes inherited resources, boxes and rotation before
+  reparenting leaves. Explicit destinations in outlines, links, actions and
+  name trees retain their page objects. Resolve local integer indices against the original order.
+  Remove destinations to deleted or orphaned pages and leave the outline
+  titles inert. Repair surviving article bead rings. EditResult.removedDestinations
+  counts removed links, actions, direct targets and named entries. Deletion prunes affected field branches, tagged
+  content and ParentTree and IDTree entries. Surviving tags keep their logical
+  reading order. Copies are untagged, with source structure keys removed.
+- Explicit page labels follow each leaf through moves, deletions and copies.
+  Rebuild the number tree in contiguous runs. Unlabeled inserts in a labeled
+  document use decimal physical page numbers. Duplicate shares fonts, Form
+  XObjects, images and layer identities. Copies between documents register
+  referenced layers in the destination default configuration, including
+  visibility and display order.
+- Merge and extraction copy the selected pages and their reachable objects,
+  resolving local destination names to explicit arrays. Remove links outside the selection.
+  Missing references become null. Strip imported JavaScript actions, including
+  page and widget triggers. EditResult.strippedJavaScript counts stripped
+  actions and excluded document scripts on merge. Duplication keeps links to the
+  other original pages. The destination keeps its own catalog and bookmarks.
+  Copy only selected widgets and their ancestors. Rename colliding field
+  roots and default font names. Signature widgets become empty fields. XFA
+  and malformed field trees are unsupported.
+- The job channel reports 0 of 0 at registration, then page, image or split
+  part counts. Await the command result for publication. Source reads include
+  unsaved revisions. Parsing, graph copy, codecs and staging run on blocking
+  workers. PDFium probes, export strips, output verification and the single
+  incremental merge commit run on the engine thread behind main-view renders.
+  A changed destination aborts the merge with documentChanged. Malformed
+  source PDFs return sourceInvalid. Preflight every output name before parsing
+  or rendering. Existing files, duplicate names and publication races return
+  pathExists. Stage and sync every file using hidden save temporaries and
+  the same long-path, retrying, no-overwrite moves as Save As. On cancellation or failure, discard the staged batch
+  and roll back files already published by this job.
+- Before parsing, limit each organize input to 384 MiB including its
+  unsaved revision. For a merge the limit covers the source and destination
+  together. Oversize inputs return tooLarge. This bounds input bytes, not
+  process memory. lopdf constructs an owned object graph. Read-only snapshots
+  defer images of at least 64 KiB if the entire stream matches a range of the
+  immutable input. Materialize only the streams reached by each copy. Keep
+  encrypted or nonmatching streams owned. Stream the verified preview suffix
+  to temporary storage for PDFium, recovery and save. Release it on save or
+  replacement when no job still uses it. Dirty extraction uses a seekable
+  temporary snapshot. No serialized revision buffer remains in memory.
+- PNG, JPEG, BMP, GIF and WebP inputs use the first frame. Fit uses one
+  point per pixel plus margins. Margins are in points. JPEG keeps its DCT
+  stream and EXIF orientation is applied at placement. The engine limits
+  inputs to 128 MiB each and images to 64 Mi pixels. The batch limit is 384 MiB each for input bytes and decoded RGBA. Export includes visible
+  annotations and form fields and writes DPI metadata. Reopen every staged
+  PDF with lopdf and PDFium without repair and decode staged image outputs
+  before publication.
 
 ## UI
 

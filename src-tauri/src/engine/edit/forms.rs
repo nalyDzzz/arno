@@ -60,12 +60,12 @@ fn reference(dict: &Dictionary, key: &[u8]) -> Option<ObjectId> {
 }
 
 impl Editor {
-    fn catalog_id(&self) -> Result<ObjectId> {
+    pub(super) fn catalog_id(&self) -> Result<ObjectId> {
         reference(&self.file.new_document.trailer, b"Root")
             .ok_or_else(|| invalid("Missing catalog"))
     }
 
-    fn form(&self) -> Result<Option<&Dictionary>> {
+    pub(super) fn form(&self) -> Result<Option<&Dictionary>> {
         let catalog = self.dict(self.catalog_id()?)?;
         let Some(obj) = self.get(catalog, b"AcroForm") else {
             return Ok(None);
@@ -82,9 +82,9 @@ impl Editor {
         Ok(Some(form))
     }
 
-    fn set_form(&self, change: &mut Change, form: Dictionary) -> Result<()> {
+    pub(super) fn set_form(&self, change: &mut Change, form: Dictionary) -> Result<()> {
         let root = self.catalog_id()?;
-        let mut catalog = self.dict(root)?.clone();
+        let mut catalog = change.dict(self, root)?;
         if let Some(key) = reference(&catalog, b"AcroForm") {
             change.set(key, form);
         } else {
@@ -557,7 +557,7 @@ impl Engine {
 
 // Remove a flattened widget from its parent. Prune empty ancestors but
 // retain siblings, including other pages' widgets of the same field.
-fn detach(
+pub(super) fn detach(
     editor: &Editor,
     change: &mut Change,
     mut key: ObjectId,
@@ -596,6 +596,7 @@ impl Document {
             .ok_or_else(|| unsupported("No AcroForm"))?
             .clone();
         let mut change = editor.change("Flatten form");
+        change.removes_content = true;
         let mut removed = BTreeSet::new();
         for index in 0..editor.pages.len() as u32 {
             if page.is_some_and(|p| p != index) {

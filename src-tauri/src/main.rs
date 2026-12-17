@@ -49,6 +49,9 @@ fn main() {
             commands::edit::update_annotation,
             commands::edit::delete_annotation,
             commands::edit::flatten_annotation,
+            commands::organize::organize,
+            commands::organize::run_organize_job,
+            commands::organize::cancel_organize_job,
             commands::search_document,
             commands::cancel_search,
             #[cfg(windows)]

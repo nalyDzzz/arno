@@ -3,3 +3,5 @@ pikepdf==10.18.4
 pymupdf==2.2
 pypdf[crypto]==7.4.1
 pyHanko==0.38.2
+pypdfium2==5.15.2
+pillow==13.0.0

@@ -36,6 +36,11 @@ export const errorCodes = [
   "saveFailed",
   "unsavedChanges",
   "invalidEdit",
+  "signedDocument",
+  "documentChanged",
+  "sourceInvalid",
+  "pathExists",
+  "tooLarge",
   "io",
   "docNotFound",
   "pageOutOfRange",
@@ -55,12 +60,15 @@ export interface CloseRequest {
 }
 
 export interface PageInfo {
+  id: string;
   width: number;
   height: number;
   broken: boolean;
   label?: string;
 }
 export interface DocumentInfo {
+  signed?: boolean;
+  removedContentRecoverable?: boolean;
   dirty: boolean;
   docId: DocId;
   path: string;
@@ -68,7 +76,7 @@ export interface DocumentInfo {
   fileSize: number;
   pdfVersion?: string;
   pageCount: number;
-  pages: PageInfo[];
+  pages: (Omit<PageInfo, "id"> & { id?: string })[];
   metadata: {
     title?: string;
     author?: string;
@@ -81,9 +89,16 @@ export interface DocumentInfo {
   };
   isEncrypted: boolean;
   needsRepair: boolean;
-  permissions: { annotate: boolean; fillForms: boolean; modify: boolean };
+  permissions: { annotate: boolean; fillForms: boolean; modify: boolean; assemble?: boolean; copy?: boolean };
   hasForm: boolean;
   hasOutline: boolean;
+}
+/** The engine always assigns stable IDs, including on initial open. */
+export interface OpenedDocument extends DocumentInfo {
+  signed: boolean;
+  removedContentRecoverable: boolean;
+  permissions: Required<DocumentInfo["permissions"]>;
+  pages: PageInfo[];
 }
 export interface Tile {
   x: number;
@@ -205,6 +220,10 @@ export interface PageRevision {
   revision: number;
 }
 export interface EditResult {
+  removedDestinations: number;
+  strippedJavaScript: number;
+  removedContentRecoverable: boolean;
+  pages?: PageInfo[];
   changedPages: PageRevision[];
   dirty: boolean;
   canUndo: boolean;
@@ -296,4 +315,78 @@ export interface FormField {
   groupId?: string;
   exportValue?: string;
   checked?: boolean;
+}
+export type PageSize = "neighbor" | "a4" | "letter";
+export type StampPosition =
+  | "topLeft"
+  | "topCenter"
+  | "topRight"
+  | "center"
+  | "bottomLeft"
+  | "bottomCenter"
+  | "bottomRight";
+export type OrganizeEdit = { allowInvalidatingSignatures?: boolean } & (
+  | { kind: "rotate"; pages: number[]; degrees: 90 | 180 | 270 }
+  | { kind: "delete" | "duplicate"; pages: number[] }
+  | { kind: "move"; pages: number[]; target: number }
+  | { kind: "insertBlank"; target: number; size: PageSize }
+  | {
+      kind: "stamp";
+      pages?: number[];
+      text: string;
+      position: StampPosition;
+      fontSize: number;
+      color: Color;
+      opacity: number;
+      rotation?: number;
+      start?: number;
+    }
+  | { kind: "removeStamps"; pages?: number[] }
+);
+export type SplitMode =
+  | { mode: "ranges"; ranges: number[][] }
+  | { mode: "every"; count: number }
+  | { mode: "bookmarks" };
+export type OrganizeJob =
+  | {
+      kind: "insertFile";
+      docId: DocId;
+      path: string;
+      password?: string;
+      pages?: number[];
+      target: number;
+      allowInvalidatingSignatures?: boolean;
+    }
+  | { kind: "extract"; docId: DocId; pages: number[]; path: string }
+  | {
+      kind: "split";
+      docId: DocId;
+      split: SplitMode;
+      directory: string;
+      pattern: string;
+    }
+  | {
+      kind: "imagesToPdf";
+      paths: string[];
+      path: string;
+      size: "fit" | "a4" | "letter";
+      margin: number;
+      orientation: "auto" | "portrait" | "landscape";
+    }
+  | {
+      kind: "exportImages";
+      docId: DocId;
+      pages?: number[];
+      directory: string;
+      pattern: string;
+      format: "png" | "jpeg";
+      dpi: number;
+    };
+export interface JobProgress {
+  completed: number;
+  total: number;
+}
+export interface JobResult {
+  paths: string[];
+  edit?: EditResult;
 }
