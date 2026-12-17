@@ -2,6 +2,8 @@
 use crate::commands::launch::LaunchPaths;
 use recto::engine::Engine;
 use tauri::{Manager, Url, Webview, WebviewWindowBuilder, Wry, plugin, webview::PageLoadEvent};
+use tauri_plugin_frame::WebviewWindowExt;
+use tauri_plugin_store::StoreExt;
 
 // Tauri normally creates configured windows before setup and panics on
 // failure. Build the main window here so a missing runtime has a native UI.
@@ -27,11 +29,21 @@ pub fn initialize(app: &tauri::App) -> Result<(), String> {
         .iter()
         .find(|window| window.label == "main")
         .ok_or("The main window configuration is missing.")?;
-    WebviewWindowBuilder::from_config(app, config)
+    let window = WebviewWindowBuilder::from_config(app, config)
         .and_then(|builder| builder.build())
         .map_err(|e| {
             format!("Recto could not open its window. Install or repair the Microsoft Edge WebView2 Runtime and try again.\n\n{e}")
         })?;
+    // Without the overlay the caption buttons still work; only the Snap
+    // Layouts flyout over Maximize is lost.
+    if let Err(error) = window.create_overlay_titlebar() {
+        eprintln!("Snap Layouts overlay unavailable: {error}");
+    }
+    // The UI may only open this store; it cannot load one at another path.
+    // A damaged settings file must not stop Recto from opening documents.
+    if let Err(error) = app.store("recto.json") {
+        eprintln!("Settings storage unavailable: {error}");
+    }
     Ok(())
 }
 

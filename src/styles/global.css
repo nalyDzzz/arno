@@ -1,0 +1,142 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Base styles shared by every component. Component styles live in CSS Modules. */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: var(--font-family);
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
+  color: var(--color-text);
+  /* Transparent so Mica shows behind the title bar; regions paint their own color. */
+  background: transparent;
+  overflow: hidden;
+  -webkit-font-smoothing: auto;
+  user-select: none;
+  cursor: default;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  margin: 0;
+  cursor: default;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
+  box-shadow: 0 0 0 1px var(--color-focus-inner);
+}
+
+/* Hidden but announced (aria-live regions, labels). */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/*
+ * Tooltips: label plus shortcut, after a 500ms delay, 8px from the anchor
+ * (DESIGN.md 6). Set data-tip on a positioned element; data-tip-align="end"
+ * keeps a tooltip near the right window edge inside the window, and
+ * data-tip-side="top" places it above.
+ */
+[data-tip] {
+  position: relative;
+}
+
+[data-tip]::before {
+  content: attr(data-tip) / "";
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  z-index: var(--z-tooltip);
+  transform: translate(-50%, calc(-1 * var(--motion-distance) / 2));
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border-overlay);
+  border-radius: var(--radius-sm);
+  background: var(--color-overlay);
+  box-shadow: var(--shadow-tooltip);
+  color: var(--color-text);
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-caption);
+  font-weight: var(--font-weight-regular);
+  white-space: pre;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity var(--duration-fast) var(--ease-accelerate),
+    transform var(--duration-fast) var(--ease-accelerate),
+    visibility 0s linear var(--duration-fast);
+}
+
+[data-tip][data-tip-align="end"]::before {
+  left: auto;
+  right: 0;
+  transform: translateY(calc(-1 * var(--motion-distance) / 2));
+}
+
+[data-tip][data-tip-align="start"]::before {
+  left: 0;
+  transform: translateY(calc(-1 * var(--motion-distance) / 2));
+}
+
+[data-tip][data-tip-side="top"]::before {
+  top: auto;
+  bottom: calc(100% + 8px);
+}
+
+[data-tip]:hover::before,
+[data-tip]:focus-visible::before {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, 0);
+  transition:
+    opacity var(--duration-normal) var(--ease-decelerate) 500ms,
+    transform var(--duration-normal) var(--ease-decelerate) 500ms,
+    visibility 0s linear 500ms;
+}
+
+[data-tip][data-tip-align="end"]:hover::before,
+[data-tip][data-tip-align="end"]:focus-visible::before,
+[data-tip][data-tip-align="start"]:hover::before,
+[data-tip][data-tip-align="start"]:focus-visible::before {
+  transform: none;
+}
+
+/* A pressed or open control hides its tooltip. */
+[data-tip][aria-expanded="true"]::before,
+[data-tip]:active::before {
+  opacity: 0;
+  visibility: hidden;
+  transition: none;
+}
+
+@media (forced-colors: active) {
+  [data-tip]::before {
+    border-color: CanvasText;
+  }
+}

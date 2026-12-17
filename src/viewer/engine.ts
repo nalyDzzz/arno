@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Shared rendering state: bitmap caches, generation counters per document
+// view, and the fetcher that turns render calls into ImageBitmaps.
+import { renderPage } from "../lib/api";
+import { BitmapCache } from "./bitmapCache";
+import { GenerationSource, type Fetcher } from "./renderQueue";
+
+/** Page and tile bitmaps of the main views, all tabs together. */
+export const pageCache = new BitmapCache<ImageBitmap>(192 * 1024 * 1024);
+/** Thumbnails, kept apart so scrolling the strip never evicts pages. */
+export const thumbCache = new BitmapCache<ImageBitmap>(48 * 1024 * 1024);
+
+/**
+ * The engine keeps one generation counter per document today. Thumbnails and
+ * the main view therefore share it: the main view may advance it, thumbnails
+ * never do and simply retry when cancelled. When the engine's `view=thumbs`
+ * lands, give thumbnails their own source here and pass the view name in the
+ * render request.
+ */
+export const SEPARATE_THUMBNAIL_VIEW = false;
+
+const generations = new Map<string, GenerationSource>();
+
+export function generationFor(docId: string, view: "main" | "thumbs") {
+  const key = SEPARATE_THUMBNAIL_VIEW ? `${docId}/${view}` : docId;
+  let source = generations.get(key);
+  if (!source) generations.set(key, (source = new GenerationSource()));
+  return source;
+}
+
+export function mainPrefix(docId: string) {
+  return `${docId}/main`;
+}
+
+export function thumbPrefix(docId: string) {
+  return `${docId}/thumbs`;
+}
+
+export const fetchBitmap: Fetcher<ImageBitmap> = (call, signal) =>
+  renderPage(
+    {
+      docId: call.docId,
+      pageIndex: call.pageIndex,
+      scale: call.scale,
+      generation: call.generation,
+      tile: call.tile,
+    },
+    signal,
+  );
+
+/** Drops every bitmap and counter of a closed document. */
+export function forgetDocument(docId: string) {
+  const prefix = `${docId}/`;
+  pageCache.deleteWhere((entry) => entry.key.startsWith(prefix));
+  thumbCache.deleteWhere((entry) => entry.key.startsWith(prefix));
+  for (const key of [...generations.keys()]) {
+    if (key === docId || key.startsWith(prefix)) generations.delete(key);
+  }
+}

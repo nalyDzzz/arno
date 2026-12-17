@@ -6,6 +6,12 @@
     <title>Recto</title>
   </head>
   <body>
+    <!--
+      tauri-plugin-frame injects its own title bar and caption buttons unless
+      the page already has one. Recto draws its own (src/chrome/TitleBar.tsx),
+      so this empty marker keeps the plugin to its native Snap Layouts overlay.
+    -->
+    <div data-tauri-frame-tb hidden><span id="frame-tb-recto"></span></div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

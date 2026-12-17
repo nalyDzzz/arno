@@ -1,0 +1,87 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Page canvas (DESIGN.md 2.7). */
+
+.scroller {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  background: var(--color-canvas);
+  outline: none;
+  scrollbar-width: thin;
+  scrollbar-color: light-dark(rgb(26 27 30 / 0.35), rgb(255 255 255 / 0.3)) transparent;
+  /* Fit width must not flip-flop as a scrollbar comes and goes. */
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+  /* Touch pinch is handled as zoom, never as web view zoom. */
+  touch-action: pan-x pan-y;
+}
+
+/* The canvas is focusable; its ring sits 2px inside. */
+.scroller:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+  box-shadow: none;
+}
+
+.hand {
+  cursor: grab;
+}
+
+.dragging {
+  cursor: grabbing;
+}
+
+.content {
+  position: relative;
+}
+
+.page {
+  position: absolute;
+  background: var(--color-page);
+  box-shadow: var(--shadow-page);
+  contain: layout paint size style;
+}
+
+.surface {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+
+/* The page bitmap and its tiles: the only things Dark pages inverts. */
+.paper {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: var(--color-page);
+}
+
+.darkPages .paper {
+  filter: var(--page-invert-filter);
+}
+
+.bitmap {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.tiles {
+  position: absolute;
+  inset: 0;
+}
+
+.tiles > canvas {
+  position: absolute;
+}
+
+/* Text layer, links and find hits go here (next milestone). */
+.overlay {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-page-overlay);
+}
