@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use recto::{
-    engine::{DocId, DocumentInfo, Engine},
+    engine::{
+        DocId, DocumentInfo, Engine, OutlineItem, PageLink, PageText, SearchEvent, SearchId,
+        SearchOptions,
+    },
     error::AppError,
 };
 use tauri::State;
@@ -19,7 +22,54 @@ pub async fn close_document(engine: State<'_, Engine>, doc_id: DocId) -> Result<
     engine.close(doc_id).await
 }
 
+pub mod launch;
 pub mod render;
 
 #[cfg(feature = "transport-bench")]
 pub mod benchmark;
+
+#[tauri::command(rename = "getOutline")]
+pub async fn get_outline(
+    engine: State<'_, Engine>,
+    doc_id: DocId,
+) -> Result<Vec<OutlineItem>, AppError> {
+    engine.outline(doc_id).await
+}
+
+#[tauri::command(rename = "getPageLinks")]
+pub async fn get_page_links(
+    engine: State<'_, Engine>,
+    doc_id: DocId,
+    page_index: u32,
+) -> Result<Vec<PageLink>, AppError> {
+    engine.page_links(doc_id, page_index).await
+}
+
+#[tauri::command(rename = "getPageText")]
+pub async fn get_page_text(
+    engine: State<'_, Engine>,
+    doc_id: DocId,
+    page_index: u32,
+) -> Result<PageText, AppError> {
+    engine.page_text(doc_id, page_index).await
+}
+
+#[tauri::command(rename = "searchDocument")]
+pub async fn search_document(
+    engine: State<'_, Engine>,
+    doc_id: DocId,
+    query: String,
+    opts: SearchOptions,
+    on_event: tauri::ipc::Channel<SearchEvent>,
+) -> Result<SearchId, AppError> {
+    engine
+        .search(doc_id, query, opts, move |event| {
+            on_event.send(event).is_ok()
+        })
+        .await
+}
+
+#[tauri::command(rename = "cancelSearch")]
+pub async fn cancel_search(engine: State<'_, Engine>, search_id: SearchId) -> Result<(), AppError> {
+    engine.cancel_search(search_id).await
+}

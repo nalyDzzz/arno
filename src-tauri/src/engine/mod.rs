@@ -1,22 +1,61 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 mod document;
+mod geometry;
+mod navigation;
 mod render;
 mod scheduler;
-pub use render::{Pixels, RenderRequest, Tile};
+mod search;
+mod text;
+
+pub use document::{DocumentInfo, Metadata, PageInfo};
+pub use geometry::Rect;
+pub use navigation::{Destination, OutlineItem, PageLink};
+pub use render::{Pixels, RenderRequest, Tile, View};
 pub use scheduler::Priority;
-use scheduler::{Generations, Scheduler};
-use std::sync::Arc;
+pub use search::{SearchEvent, SearchHit, SearchId, SearchOptions};
+pub use text::{PageText, TextRun};
 
 use crate::error::AppError;
-pub use document::{DocumentInfo, Metadata, PageInfo};
 use pdfium_render::prelude::Pdfium;
-use std::{collections::HashMap, path::PathBuf, sync::mpsc, thread};
+use scheduler::{Generations, Scheduler};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{Arc, mpsc},
+    thread,
+};
 use tokio::sync::oneshot;
 
 pub type DocId = String;
 type Reply<T> = oneshot::Sender<Result<T, AppError>>;
 
 enum Request {
+    StartSearch {
+        doc_id: DocId,
+        query: String,
+        opts: SearchOptions,
+        send: search::Sink,
+        reply: Reply<SearchId>,
+    },
+    CancelSearch {
+        id: SearchId,
+        reply: Reply<()>,
+    },
+    SearchPage(search::Search),
+    PageText {
+        doc_id: DocId,
+        page_index: u32,
+        reply: Reply<PageText>,
+    },
+    PageLinks {
+        doc_id: DocId,
+        page_index: u32,
+        reply: Reply<Vec<PageLink>>,
+    },
+    Outline {
+        doc_id: DocId,
+        reply: Reply<Vec<OutlineItem>>,
+    },
     Render {
         job: RenderRequest,
         priority: Priority,
@@ -106,6 +145,61 @@ impl Engine {
         .await
     }
 
+    pub async fn outline(&self, doc_id: DocId) -> Result<Vec<OutlineItem>, AppError> {
+        self.request(|reply| Request::Outline { doc_id, reply })
+            .await
+    }
+
+    pub async fn page_links(
+        &self,
+        doc_id: DocId,
+        page_index: u32,
+    ) -> Result<Vec<PageLink>, AppError> {
+        self.request(|reply| Request::PageLinks {
+            doc_id,
+            page_index,
+            reply,
+        })
+        .await
+    }
+
+    pub async fn page_text(&self, doc_id: DocId, page_index: u32) -> Result<PageText, AppError> {
+        self.request(|reply| Request::PageText {
+            doc_id,
+            page_index,
+            reply,
+        })
+        .await
+    }
+
+    pub async fn search(
+        &self,
+        doc_id: DocId,
+        query: String,
+        opts: SearchOptions,
+        send: impl Fn(SearchEvent) -> bool + Send + 'static,
+    ) -> Result<SearchId, AppError> {
+        if query.trim().is_empty() || query.contains('\0') {
+            return Err(AppError::new(
+                crate::error::ErrorCode::Unsupported,
+                "Invalid search query",
+            ));
+        }
+        self.request(|reply| Request::StartSearch {
+            doc_id,
+            query,
+            opts,
+            send: Box::new(send),
+            reply,
+        })
+        .await
+    }
+
+    pub async fn cancel_search(&self, id: SearchId) -> Result<(), AppError> {
+        self.request(|reply| Request::CancelSearch { id, reply })
+            .await
+    }
+
     pub async fn close(&self, doc_id: DocId) -> Result<(), AppError> {
         self.request(|reply| Request::Close { doc_id, reply }).await
     }
@@ -117,6 +211,72 @@ fn run(pdfium: &'static Pdfium, receiver: mpsc::Receiver<Request>, generations: 
     let mut scheduler = Scheduler::default();
     while let Some(request) = scheduler.next(&receiver) {
         match request {
+            Request::StartSearch {
+                doc_id,
+                query,
+                opts,
+                send,
+                reply,
+            } => {
+                if !documents.contains_key(&doc_id) {
+                    let _ = reply.send(Err(AppError::missing_document()));
+                    continue;
+                }
+                next_id += 1;
+                let id = next_id.to_string();
+                if reply.send(Ok(id.clone())).is_ok() {
+                    scheduler.cancel_searches(|job| job.doc_id == doc_id);
+                    scheduler.push(Request::SearchPage(search::Search::new(
+                        id, doc_id, query, opts, send,
+                    )));
+                }
+            }
+            Request::CancelSearch { id, reply } => {
+                scheduler.cancel_searches(|job| job.id == id);
+                let _ = reply.send(Ok(()));
+            }
+            Request::SearchPage(mut job) => {
+                if let Some(doc) = documents.get(&job.doc_id)
+                    && job.slice(doc)
+                {
+                    scheduler.push(Request::SearchPage(job));
+                }
+            }
+            Request::PageText {
+                doc_id,
+                page_index,
+                reply,
+            } => {
+                if !reply.is_closed() {
+                    let result = documents
+                        .get(&doc_id)
+                        .ok_or_else(AppError::missing_document)
+                        .and_then(|doc| text::extract(doc, page_index));
+                    let _ = reply.send(result);
+                }
+            }
+            Request::PageLinks {
+                doc_id,
+                page_index,
+                reply,
+            } => {
+                if !reply.is_closed() {
+                    let result = documents
+                        .get(&doc_id)
+                        .ok_or_else(AppError::missing_document)
+                        .and_then(|doc| navigation::links(doc, page_index));
+                    let _ = reply.send(result);
+                }
+            }
+            Request::Outline { doc_id, reply } => {
+                if !reply.is_closed() {
+                    let result = documents
+                        .get(&doc_id)
+                        .ok_or_else(AppError::missing_document)
+                        .map(navigation::outline);
+                    let _ = reply.send(result);
+                }
+            }
             Request::Render { job, reply, .. } => {
                 if reply.is_closed() {
                     continue;
@@ -153,6 +313,7 @@ fn run(pdfium: &'static Pdfium, receiver: mpsc::Receiver<Request>, generations: 
                 }
             }
             Request::Close { doc_id, reply } => {
+                scheduler.cancel_searches(|job| job.doc_id == doc_id);
                 generations.remove(&doc_id);
                 let result = documents
                     .remove(&doc_id)

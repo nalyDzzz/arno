@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use recto::{
-    engine::{Engine, Pixels, Priority, RenderRequest, Tile},
+    engine::{Engine, Pixels, Priority, RenderRequest, Tile, View},
     error::{AppError, ErrorCode},
 };
 use serde::Deserialize;
@@ -12,6 +12,8 @@ use tauri::{
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Query {
+    #[serde(default)]
+    view: View,
     scale: f64,
     #[serde(rename = "gen")]
     generation: u64,
@@ -58,6 +60,7 @@ fn parse(request: &Request<Vec<u8>>) -> Result<RenderRequest, AppError> {
         doc_id: id.to_owned(),
         page_index: index.parse().map_err(|_| invalid())?,
         scale: query.scale,
+        view: query.view,
         generation: query.generation,
         tile,
     })
@@ -188,6 +191,13 @@ mod tests {
             ("15", 0, 1.25, 4)
         );
         assert!(page.tile.is_none());
+        assert_eq!(page.view, View::Main);
+        assert_eq!(
+            parse(&request("/render/15/0?scale=2&gen=1&view=thumbs"))
+                .unwrap()
+                .view,
+            View::Thumbs
+        );
         let tile = parse(&request("/render/15/0?gen=5&scale=3&x=1&y=2&w=3&h=4"))
             .unwrap()
             .tile
@@ -198,6 +208,7 @@ mod tests {
     #[test]
     fn malformed_requests_and_stable_errors() {
         for path in [
+            "/render/1/0?scale=1&gen=2&view=other",
             "/render/1/0?scale=1",
             "/render/1/0?scale=0&gen=1",
             "/render/1/2?gen=1&scale=NaN",

@@ -15,11 +15,20 @@ pub struct Tile {
     pub height: i32,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum View {
+    #[default]
+    Main,
+    Thumbs,
+}
+
 #[derive(Clone, Debug)]
 pub struct RenderRequest {
     pub doc_id: DocId,
     pub page_index: u32,
     pub scale: f64,
+    pub view: View,
     pub generation: u64,
     pub tile: Option<Tile>,
 }
@@ -48,12 +57,7 @@ fn dimension(points: f32, scale: f64) -> Result<i32, AppError> {
 pub(super) fn render(doc: &PdfDocument<'_>, job: &RenderRequest) -> Result<Pixels, AppError> {
     #[cfg(feature = "transport-bench")]
     let start = std::time::Instant::now();
-    let out_of_range = || AppError::new(ErrorCode::PageOutOfRange, "Page does not exist");
-    let index = i32::try_from(job.page_index).map_err(|_| out_of_range())?;
-    if index >= doc.pages().len() {
-        return Err(out_of_range());
-    }
-    let page = doc.pages().get(index).map_err(AppError::internal)?;
+    let page = super::document::page(doc, job.page_index)?;
     let width = dimension(page.width().value, job.scale)?;
     let height = dimension(page.height().value, job.scale)?;
     let tile = job.tile.unwrap_or(Tile {

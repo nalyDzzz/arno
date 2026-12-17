@@ -54,5 +54,54 @@ export interface RenderRequest {
   pageIndex: number;
   scale: number;
   generation: number;
+  view?: "main" | "thumbs";
   tile?: Tile;
 }
+
+export interface Destination {
+  pageIndex: number;
+  x?: number;
+  y?: number;
+  zoom?: number;
+}
+export interface OutlineItem {
+  title: string;
+  dest?: Destination;
+  uri?: string;
+  children: OutlineItem[];
+}
+export interface Rect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+export interface PageLink {
+  rect: Rect;
+  dest?: Destination;
+  uri?: string;
+}
+
+export interface TextRun extends Rect {
+  text: string;
+  fontSize: number;
+  angle: number;
+  eol: boolean;
+}
+export interface PageText {
+  runs: TextRun[];
+}
+
+export type SearchId = string;
+export interface SearchOptions {
+  matchCase: boolean;
+  wholeWord: boolean;
+}
+export interface SearchHit {
+  rects: Rect[];
+  snippet: string;
+}
+export type SearchEvent =
+  | { kind: "hits"; pageIndex: number; hits: SearchHit[] }
+  | { kind: "progress"; pagesSearched: number; pageCount: number }
+  | { kind: "done"; totalHits: number };

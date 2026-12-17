@@ -43,13 +43,13 @@ Page pixels do not go through JSON IPC. A custom URI scheme handler (`recto://`,
 recto://localhost/render/{docId}/{pageIndex}?scale={s}&gen={g}[&view=main|thumbs][&x=&y=&w=&h=]
 ```
 
-- `view` (default `main`) names an independent generation counter per document. The main page view and the thumbnail strip each advance their own generation, so scrolling the page view never cancels thumbnails and vice versa. Thumbnail renders are background work regardless of scale. (Added for phase 1; until it lands, one counter per document.)
+- `view` (default `main`) names an independent generation counter per document. The main page view and the thumbnail strip each advance their own generation, so scrolling the page view never cancels thumbnails and vice versa. Thumbnail renders are background work regardless of scale.
 
 - `scale` is device pixels per PDF point (so DPR is already included by the UI).
 - The optional `x,y,w,h` is a tile in device pixels of the page at that scale. The UI renders whole pages at normal zoom and switches to tiles above a size cap, so 400% zoom stays sharp without allocating a 100 MB bitmap.
 - Whole-page dimensions are rounded to the nearest device pixel. A tile must be entirely inside the result. The engine limits destination bitmaps to 16,777,216 pixels and virtual dimensions to 1,000,000 pixels per axis. It uses a translated page origin and a tile-sized bitmap to preserve form data.
 - Success is a lossless RGBA PNG (`image/png`, `png` crate, `Compression::Fastest`), encoded on a blocking task after PDFium returns owned pixels. The UI passes a Blob to `createImageBitmap`, draws it and closes it. Errors are JSON `AppError` objects, including 409 for superseded renders. Responses use `Cache-Control: no-store`.
-- Scales up to 0.35 are background work (thumbnail heuristic until explicit prefetch scheduling). One open document currently corresponds to one view. Share a generation across its visible pages and tiles, then increment on viewport changes. The engine checks before and after rendering. The UI also aborts old fetches and ignores late decodes.
+- Scales up to 0.35 are background work (thumbnail heuristic until explicit prefetch scheduling). Within a view, share a generation across its visible pages and tiles, then increment on viewport changes. The engine checks before and after rendering. The UI also aborts old fetches and ignores late decodes.
 
 #### WebView2 transport measurement, 2026-12-17
 
@@ -71,6 +71,10 @@ All geometry that crosses IPC is in **PDF points with a top-left origin, in the 
 ### Text layer
 
 For each visible page the UI asks for its text runs (text, bounding box, font size, angle), drawn as transparent, absolutely positioned spans over the page canvas, scaled to match the glyph run width. This gives native selection, Ctrl+C, find highlighting, and screen-reader text. Character-level boxes are fetched on demand when a tool needs exact quads (highlight annotations, redaction).
+
+The engine walks PDFium's character stream in extraction order, including generated spaces and line separators. It unions tight glyph boxes in the run's local axes and splits at changes in effective size, baseline direction, large gaps, and CR/LF. A line's last span has `eol`, including at end of page. For a rotated span, `x,y` is its local top-left **after** rotation, and `width,height` are measured **along** its axes. Use CSS `transform-origin: 0 0` and rotate clockwise by `angle`. Link and search rectangles are axis-aligned in display space.
+
+This is a selection overlay. Embedded Unicode maps and PDFium determine ligatures, line breaks and reading order. Complex bidi and vertical writing may need further shaping, and oblique glyph boxes are conservative.
 
 ## IPC contract (phase 1)
 
@@ -130,7 +134,11 @@ event "open-paths": { paths: string[] } // a second launch forwarded its PDF pat
 
 Streaming results use `tauri::ipc::Channel`. Later phases extend this contract here first, then in code.
 
+Search IDs are opaque strings. The engine processes starts, cancellations and closes in arrival order before running any more background slices. Each slice opens one page, uses PDFium's native find and segment rectangles, then releases the page before requeueing. Snippets use up to 90 characters near the first segment. Unreadable pages count toward progress with no hits. Only completed searches send `done`. Replacement on the same document, cancellation and close drop the pending slice and channel. The UI helper `startSearch(docId, query, opts, onEvent, onError)` returns a synchronous cleanup function that also suppresses in-flight events.
+
 Ownership while phase 1 is built in parallel: the engine work owns `src-tauri/src/engine/`, `src-tauri/src/commands/`, and `src/lib/api/index.ts` + `types.ts` (wrappers for every command above). The UI work owns the rest of `src/`, and adds new API helpers only as new files under `src/lib/api/` (for example the launch-paths listener).
+
+Register the main window's `open-paths` listener **before** calling `takeLaunchPaths`. Until that first call, Rust queues early second launches alongside startup arguments to avoid losing files while the WebView loads. Relative PDF paths resolve against each launching process's working directory.
 
 ## Editing and saving (phases 2 to 4)
 

@@ -21,6 +21,7 @@ serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["sync"] }
 tauri = { version = "2.13.1", features = [] }
 tauri-plugin-dialog = "2.9"
+tauri-plugin-single-instance = "2"
 
 [profile.release]
 strip = true

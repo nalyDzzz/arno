@@ -1,7 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { DocId, DocumentInfo, RenderRequest } from "./types";
+import type {
+  DocId,
+  DocumentInfo,
+  OutlineItem,
+  PageLink,
+  PageText,
+  RenderRequest,
+  SearchId,
+  SearchOptions,
+  SearchEvent,
+} from "./types";
 
 export function choosePdf() {
   return open({
@@ -23,12 +33,14 @@ export function renderUrl({
   pageIndex,
   scale,
   generation,
+  view,
   tile,
 }: RenderRequest) {
   const params = new URLSearchParams({
     scale: String(scale),
     gen: String(generation),
   });
+  if (view) params.set("view", view);
   if (tile) {
     params.set("x", String(tile.x));
     params.set("y", String(tile.y));
@@ -42,4 +54,56 @@ export async function renderPage(request: RenderRequest, signal?: AbortSignal) {
   const response = await fetch(renderUrl(request), { signal });
   if (!response.ok) throw await response.json();
   return createImageBitmap(await response.blob());
+}
+
+export function getOutline(docId: DocId) {
+  return invoke<OutlineItem[]>("getOutline", { docId });
+}
+
+export function getPageLinks(docId: DocId, pageIndex: number) {
+  return invoke<PageLink[]>("getPageLinks", { docId, pageIndex });
+}
+
+export function getPageText(docId: DocId, pageIndex: number) {
+  return invoke<PageText>("getPageText", { docId, pageIndex });
+}
+
+export function searchDocument(
+  docId: DocId,
+  query: string,
+  opts: SearchOptions,
+  onEvent: Channel<SearchEvent>,
+) {
+  return invoke<SearchId>("searchDocument", { docId, query, opts, onEvent });
+}
+
+export function cancelSearch(searchId: SearchId) {
+  return invoke<void>("cancelSearch", { searchId });
+}
+
+// Return a cleanup function synchronously, even if the user types another
+// query before the first invocation has returned its search id.
+export function startSearch(
+  docId: DocId,
+  query: string,
+  opts: SearchOptions,
+  onEvent: (event: SearchEvent) => void,
+  onError: (error: unknown) => void,
+) {
+  let active = true;
+  const channel = new Channel<SearchEvent>((event) => {
+    if (!active) return;
+    if (event.kind === "done") active = false;
+    onEvent(event);
+  });
+  const pending = searchDocument(docId, query, opts, channel);
+  void pending.catch((error: unknown) => {
+    if (active) onError(error);
+    active = false;
+  });
+  return () => {
+    if (!active) return;
+    active = false;
+    void pending.then(cancelSearch, () => {}).catch(onError);
+  };
 }
