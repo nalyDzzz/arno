@@ -40,8 +40,10 @@ If one engine thread is ever too slow, the planned extension is N engine threads
 Page pixels do not go through JSON IPC. A custom URI scheme handler (`recto://`, which WebView2 sees as `http://recto.localhost/`) answers render requests asynchronously:
 
 ```
-recto://localhost/render/{docId}/{pageIndex}?scale={s}&gen={g}[&x=&y=&w=&h=]
+recto://localhost/render/{docId}/{pageIndex}?scale={s}&gen={g}[&view=main|thumbs][&x=&y=&w=&h=]
 ```
+
+- `view` (default `main`) names an independent generation counter per document. The main page view and the thumbnail strip each advance their own generation, so scrolling the page view never cancels thumbnails and vice versa. Thumbnail renders are background work regardless of scale. (Added for phase 1; until it lands, one counter per document.)
 
 - `scale` is device pixels per PDF point (so DPR is already included by the UI).
 - The optional `x,y,w,h` is a tile in device pixels of the page at that scale. The UI renders whole pages at normal zoom and switches to tiles above a size cap, so 400% zoom stays sharp without allocating a 100 MB bitmap.
@@ -106,7 +108,10 @@ getOutline(docId: DocId): Promise<OutlineItem[]>
   interface Destination { pageIndex: number; x?: number; y?: number; zoom?: number }
 getPageText(docId: DocId, pageIndex: number): Promise<{ runs: TextRun[] }>
   interface TextRun { text: string; x: number; y: number; width: number; height: number;
-                      fontSize: number; angle: number }
+                      fontSize: number; angle: number; eol: boolean }
+  // Runs are in reading order. `angle` is degrees clockwise relative to the displayed page.
+  // `eol` marks the last run of a line, so the UI can insert a line break and copied text keeps its lines.
+  // Spaces between runs on the same line are kept inside `text`.
 getPageLinks(docId: DocId, pageIndex: number): Promise<PageLink[]>
   interface PageLink { rect: Rect; dest?: Destination; uri?: string }
   interface Rect { x: number; y: number; width: number; height: number }
@@ -117,9 +122,15 @@ searchDocument(docId: DocId, query: string, opts: { matchCase: boolean; wholeWor
     | { kind: "progress"; pagesSearched: number; pageCount: number }
     | { kind: "done"; totalHits: number }
 cancelSearch(searchId: SearchId): Promise<void>
+
+// Launching with files (file association, "Open with", command line) and single instance:
+takeLaunchPaths(): Promise<string[]>   // PDF paths given at startup; returns them once, then []
+event "open-paths": { paths: string[] } // a second launch forwarded its PDF paths to this window
 ```
 
 Streaming results use `tauri::ipc::Channel`. Later phases extend this contract here first, then in code.
+
+Ownership while phase 1 is built in parallel: the engine work owns `src-tauri/src/engine/`, `src-tauri/src/commands/`, and `src/lib/api/index.ts` + `types.ts` (wrappers for every command above). The UI work owns the rest of `src/`, and adds new API helpers only as new files under `src/lib/api/` (for example the launch-paths listener).
 
 ## Editing and saving (phases 2 to 4)
 
