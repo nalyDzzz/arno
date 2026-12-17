@@ -8,6 +8,7 @@ export const errorCodes = [
   "unsupported",
   "needsRepair",
   "restricted",
+  "unsupportedCharacters",
   "unsupportedAnnotation",
   "unsupportedXfa",
   "readOnlyFile",

@@ -32,7 +32,9 @@ fn resources(editor: &Editor, page: &Dictionary) -> Result<Dictionary> {
         let Some(parent) = editor.get(current, b"Parent") else {
             return Ok(Dictionary::new());
         };
-        current = parent.as_dict().map_err(AppError::internal)?;
+        current = parent
+            .as_dict()
+            .map_err(|_| invalid("Malformed PDF dictionary"))?;
     }
     Err(invalid("Invalid page tree"))
 }
@@ -80,7 +82,10 @@ pub(super) fn paint(
     let mut dict = change.dict(editor, page_id)?;
     let mut resources = resources(editor, &dict)?;
     let mut xobjects = match editor.get(&resources, b"XObject") {
-        Some(o) => o.as_dict().map_err(AppError::internal)?.clone(),
+        Some(o) => o
+            .as_dict()
+            .map_err(|_| invalid("Malformed PDF dictionary"))?
+            .clone(),
         None => Dictionary::new(),
     };
     let mut name = format!("Recto{}", key.0);

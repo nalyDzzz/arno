@@ -51,6 +51,8 @@ struct Widget {
     flags: i64,
     default_value: String,
     font_size: f32,
+    color: [u8; 3],
+    alignment: i64,
 }
 
 fn reference(dict: &Dictionary, key: &[u8]) -> Option<ObjectId> {
@@ -68,7 +70,9 @@ impl Editor {
         let Some(obj) = self.get(catalog, b"AcroForm") else {
             return Ok(None);
         };
-        let form = obj.as_dict().map_err(AppError::internal)?;
+        let form = obj
+            .as_dict()
+            .map_err(|_| invalid("Malformed PDF dictionary"))?;
         if form.has(b"XFA") {
             return Err(AppError::new(
                 ErrorCode::UnsupportedXfa,
@@ -78,8 +82,7 @@ impl Editor {
         Ok(Some(form))
     }
 
-    fn set_form(&self, change: &mut Change, mut form: Dictionary) -> Result<()> {
-        form.set("NeedAppearances", false);
+    fn set_form(&self, change: &mut Change, form: Dictionary) -> Result<()> {
         let root = self.catalog_id()?;
         let mut catalog = self.dict(root)?.clone();
         if let Some(key) = reference(&catalog, b"AcroForm") {
@@ -201,18 +204,12 @@ impl Editor {
         let max_length = get(b"MaxLen")
             .and_then(|o| usize::try_from(o.as_i64().ok()?).ok())
             .filter(|n| *n > 0);
-        let font_size = get(b"DA")
-            .map(string_value)
-            .and_then(|s| {
-                s.split_whitespace()
-                    .collect::<Vec<_>>()
-                    .windows(2)
-                    .find(|w| w[1] == "Tf")?[0]
-                    .parse::<f32>()
-                    .ok()
-            })
-            .filter(|s| (1.0..=500.).contains(s))
-            .unwrap_or(12.);
+        let form = self.form()?;
+        let inherited = |key: &[u8]| get(key).or_else(|| self.get(form?, key));
+        let (size, rgb) =
+            annotations::default_style(&inherited(b"DA").map(string_value).unwrap_or_default());
+        let font_size = size.filter(|s| (0.0..=500.).contains(s)).unwrap_or(12.);
+        let alignment = inherited(b"Q").and_then(|o| o.as_i64().ok()).unwrap_or(0);
         let rect = display
             .map(|d| display_rect(d, self.get(dict, b"Rect")))
             .unwrap_or(Rect {
@@ -246,6 +243,8 @@ impl Editor {
             flags,
             default_value,
             font_size,
+            color: rgb.unwrap_or([0; 3]),
+            alignment,
         })
     }
 }
@@ -295,9 +294,23 @@ impl Widget {
         change: &mut Change,
         d: &mut Dictionary,
         value: &str,
+        flatten: bool,
     ) -> Result<()> {
         let (w, h) = self.dimensions(editor, d)?;
         let mk = editor.get(d, b"MK").and_then(|o| o.as_dict().ok());
+        let rotation = mk
+            .and_then(|m| editor.get(m, b"R"))
+            .and_then(|v| v.as_i64().ok())
+            .unwrap_or_default()
+            .rem_euclid(360) as u16;
+        if !rotation.is_multiple_of(90) {
+            return Err(invalid("Invalid widget rotation"));
+        }
+        let (w, h) = if rotation == 90 || rotation == 270 {
+            (h, w)
+        } else {
+            (w, h)
+        };
         let mut ops = String::new();
         if let Some(mk) = mk {
             if let Some(color) = editor.get(mk, b"BG") {
@@ -320,12 +333,26 @@ impl Widget {
             if flatten::selected(editor, d).is_some() {
                 return Ok(());
             }
-            let off = change.add(appearance::form(w, h, 0, Dictionary::new(), ops.clone()));
-            ops += &format!("0 G {w} 0 0 {h} 0 0 cm .1 w .2 .5 m .4 .75 l .8 .2 l S");
-            let on = change.add(appearance::form(w, h, 0, Dictionary::new(), ops));
-            let mut states = dictionary! {"Off"=>off};
-            states.set(export.as_bytes(), on);
-            d.set("AP", dictionary! {"N"=>states});
+            let mut ap = editor
+                .get(d, b"AP")
+                .and_then(|o| o.as_dict().ok())
+                .cloned()
+                .unwrap_or_default();
+            let mut states = editor
+                .get(&ap, b"N")
+                .and_then(|o| o.as_dict().ok())
+                .cloned()
+                .unwrap_or_default();
+            if state != "Off" {
+                ops += &format!("0 G {w} 0 0 {h} 0 0 cm .1 w .2 .5 m .4 .75 l .8 .2 l S");
+            }
+            let mut stream = appearance::form(w, h, rotation, Dictionary::new(), ops);
+            stream
+                .compress()
+                .map_err(|_| invalid("Cannot compress button appearance"))?;
+            states.set(state.as_bytes(), change.add(stream));
+            ap.set("N", states);
+            d.set("AP", ap);
         } else {
             let label = self
                 .field
@@ -339,16 +366,33 @@ impl Widget {
             } else {
                 label.replace("\r\n", "\n").replace('\r', "\n")
             };
-            let size = self.font_size.min((h - 2.).max(1.));
-            let y = if self.field.multiline {
-                size + 1.
-            } else {
-                (h + size * 0.7) / 2.
-            };
             let mut resources = Dictionary::new();
-            ops += "0 g ";
-            ops += &appearance::text(&mut resources, &label, size, y)?;
-            let ap = change.add(appearance::form(w, h, 0, resources, ops));
+            appearance::font(&mut resources);
+            ops += &format!("{} rg ", appearance::rgb(self.color));
+            let cells = if self.field.kind == FieldKind::Text && self.flags & (1 << 24) != 0 {
+                Some(
+                    self.field
+                        .max_length
+                        .ok_or_else(|| invalid("A comb field needs MaxLen"))?,
+                )
+            } else {
+                None
+            };
+            ops += &layout::Layout {
+                width: w,
+                height: h,
+                font_size: self.font_size,
+                alignment: self.alignment,
+                multiline: self.field.multiline,
+                cells,
+            }
+            .draw(&label, flatten)?;
+            let ap = appearance::store(
+                editor,
+                change,
+                d,
+                appearance::form(w, h, rotation, resources, ops),
+            )?;
             d.set("AP", dictionary! {"N"=>ap});
         }
         Ok(())
@@ -377,7 +421,7 @@ impl Widget {
         if self.key != self.owner {
             d.remove(b"V");
         }
-        self.appearance(editor, change, &mut d, value)?;
+        self.appearance(editor, change, &mut d, value, false)?;
         change.set(self.key, d);
         change.pages.insert(self.page);
         Ok(())
@@ -422,8 +466,14 @@ impl Document {
             None
         };
         // A merged widget/field without kids is local to the requested page.
+        let refresh = editor
+            .get(form, b"NeedAppearances")
+            .and_then(|o| o.as_bool().ok())
+            == Some(true);
         let only = match (&target, owner) {
-            (Some((page, _, _)), Some(key)) if !editor.dict(key)?.has(b"Kids") => Some(*page),
+            (Some((page, _, _)), Some(key)) if !refresh && !editor.dict(key)?.has(b"Kids") => {
+                Some(*page)
+            }
             _ => None,
         };
         let mut matched = false;
@@ -432,6 +482,23 @@ impl Document {
             .unwrap_or(0..editor.pages.len() as u32);
         for page in range {
             for w in editor.widgets(page, None)? {
+                if refresh
+                    && (owner.is_some_and(|o| o != w.owner) || w.field.read_only)
+                    && matches!(
+                        w.field.kind,
+                        FieldKind::Text
+                            | FieldKind::Combo
+                            | FieldKind::List
+                            | FieldKind::Radio
+                            | FieldKind::Checkbox
+                    )
+                {
+                    let mut d = change.dict(editor, w.key)?;
+                    w.appearance(editor, &mut change, &mut d, &w.field.value, false)?;
+                    change.set(w.key, d);
+                    change.pages.insert(page);
+                    continue;
+                }
                 let value = match &target {
                     Some((_, _, value)) if owner == Some(w.owner) => value,
                     Some(_) => continue,
@@ -443,7 +510,8 @@ impl Document {
                     .export_value
                     .as_ref()
                     .is_none_or(|s| s == value || value == "Off");
-                if w.field.value == *value
+                if !refresh
+                    && w.field.value == *value
                     && w.field
                         .export_value
                         .as_ref()
@@ -457,7 +525,9 @@ impl Document {
         if target.is_some() && !matched {
             return Err(invalid("Unknown button export value"));
         }
-        editor.set_form(&mut change, form.clone())?;
+        let mut form = form.clone();
+        form.set("NeedAppearances", false);
+        editor.set_form(&mut change, form)?;
         self.commit(change)
     }
 }
@@ -531,7 +601,11 @@ impl Document {
             if page.is_some_and(|p| p != index) {
                 continue;
             }
-            let widgets = editor.widgets(index, None)?;
+            let widgets: Vec<_> = editor
+                .widgets(index, None)?
+                .into_iter()
+                .filter(|w| w.field.kind != FieldKind::Signature)
+                .collect();
             if widgets.is_empty() {
                 continue;
             }
@@ -541,17 +615,20 @@ impl Document {
                     .get(&d, b"F")
                     .and_then(|o| o.as_i64().ok())
                     .unwrap_or_default();
-                if flags & (1 | 2 | 32) == 0 {
-                    if flatten::selected(editor, &d).is_none()
-                        && !matches!(
-                            w.field.kind,
-                            FieldKind::Signature | FieldKind::Button | FieldKind::Unknown
-                        )
-                    {
-                        w.appearance(editor, &mut change, &mut d, &w.field.value)?;
-                    }
-                    flatten::paint(editor, &mut change, index, &d, 0)?;
+                if flags & (1 | 2 | 32) != 0
+                    || w.field.kind == FieldKind::Unknown
+                    || (w.field.kind == FieldKind::Text && w.flags & (1 << 13) != 0)
+                    || (w.field.kind == FieldKind::List && w.flags & (1 << 21) != 0)
+                {
+                    return Err(unsupported(
+                        "Cannot safely flatten a hidden, masked, multi-select or unknown field",
+                    ));
                 }
+                if w.field.kind != FieldKind::Button {
+                    // Rebuild from /V, never bake stale or clipped AP text.
+                    w.appearance(editor, &mut change, &mut d, &w.field.value, true)?;
+                }
+                flatten::paint(editor, &mut change, index, &d, 0)?;
                 detach(editor, &mut change, w.key, &mut removed)?;
             }
             let mut annots = editor.annots(index)?.to_vec();

@@ -1097,3 +1097,111 @@ fn moves_bound_history_and_appearance_growth() {
         e.close_document(id, true).await.unwrap();
     })
 }
+
+fn widget_dict(pdf: &lopdf::Document, index: usize) -> &lopdf::Dictionary {
+    pdf.get_dictionary(pdf.get_pages()[&1])
+        .unwrap()
+        .get_deref(b"Annots", pdf)
+        .unwrap()
+        .as_array()
+        .unwrap()[index]
+        .as_reference()
+        .ok()
+        .and_then(|key| pdf.get_dictionary(key).ok())
+        .unwrap()
+}
+fn widget_ap(pdf: &lopdf::Document, index: usize) -> &lopdf::Object {
+    widget_dict(pdf, index)
+        .get_deref(b"AP", pdf)
+        .unwrap()
+        .as_dict()
+        .unwrap()
+        .get_deref(b"N", pdf)
+        .unwrap()
+}
+#[test]
+fn widget_rotation_stale_appearances_overflow_and_unsupported_text() {
+    block_on(async {
+        let e = engine();
+        for name in ["stale.pdf", "rotated_form.pdf"] {
+            let (_dir, path) = copy(name);
+            let id = open(&path).await;
+            let key = fields(&id, 0).await[0].id.clone();
+            let err = e
+                .set_form_value(id.clone(), 0, key.clone(), "Łukasz 漢".into())
+                .await
+                .unwrap_err();
+            assert_eq!(err.code, ErrorCode::UnsupportedCharacters);
+            assert!(err.message.contains('Ł') && err.message.contains('漢'));
+            e.set_form_value(id.clone(), 0, key.clone(), "Zed".into())
+                .await
+                .unwrap();
+            save(e, &id, "").await;
+            let pdf = lopdf::Document::load(&path).unwrap();
+            let ops = String::from_utf8(
+                widget_ap(&pdf, 1)
+                    .as_stream()
+                    .unwrap()
+                    .get_plain_content()
+                    .unwrap(),
+            )
+            .unwrap();
+            assert!(ops.contains("<426F62>"), "{ops}");
+            if name == "rotated_form.pdf" {
+                assert!(ops.contains("0 1 1 0 0 0 cm"));
+            }
+            let before = pixels(&id, 0, false).await;
+            e.flatten_form(id.clone(), None).await.unwrap();
+            assert_visual(&before, &pixels(&id, 0, false).await, "flattened text");
+            e.undo(id.clone()).await.unwrap();
+            e.set_form_value(id.clone(), 0, key, "W".repeat(100))
+                .await
+                .unwrap();
+            assert_eq!(
+                e.flatten_form(id.clone(), None).await.unwrap_err().code,
+                ErrorCode::InvalidEdit
+            );
+            assert_eq!(fields(&id, 0).await[0].value, "W".repeat(100));
+            e.close_document(id, true).await.unwrap();
+        }
+    })
+}
+#[test]
+fn signature_widget_survives_flatten_and_checkbox_keeps_original_on_state() {
+    block_on(async {
+        let e = engine();
+        let (_dir, path) = copy("signed.pdf");
+        let original = fs::read(&path).unwrap();
+        let id = open(&path).await;
+        e.flatten_form(id.clone(), None).await.unwrap();
+        let remaining = fields(&id, 0).await;
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].kind, FieldKind::Signature);
+        e.save_document(id.clone()).await.unwrap();
+        check(&path, "", true);
+        assert!(fs::read(&path).unwrap().starts_with(&original));
+        e.close(id).await.unwrap();
+        let (_dir, path) = copy("checkbox_on.pdf");
+        let original = lopdf::Document::load(&path).unwrap();
+        let id = open(&path).await;
+        let key = fields(&id, 0).await[0].id.clone();
+        for value in ["Off", "On"] {
+            e.set_form_value(id.clone(), 0, key.clone(), value.into())
+                .await
+                .unwrap();
+            save(e, &id, "").await;
+            let pdf = lopdf::Document::load(&path).unwrap();
+            let states = widget_ap(&pdf, 0).as_dict().unwrap();
+            assert!(states.has(b"Off"));
+            assert_eq!(
+                states.get_deref(b"On", &pdf).unwrap(),
+                widget_ap(&original, 0)
+                    .as_dict()
+                    .unwrap()
+                    .get_deref(b"On", &original)
+                    .unwrap()
+            );
+        }
+        e.close(id).await.unwrap();
+    })
+}

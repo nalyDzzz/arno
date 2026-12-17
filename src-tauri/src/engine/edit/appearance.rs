@@ -68,24 +68,50 @@ pub(super) fn form(w: f32, h: f32, rotation: u16, resources: Dictionary, ops: St
     )
 }
 
-pub(super) fn text(resources: &mut Dictionary, value: &str, size: f32, y: f32) -> Result<String> {
+pub(super) fn font(resources: &mut Dictionary) {
     resources.set("Font",dictionary!{"Helv"=>dictionary!{"Type"=>"Font","Subtype"=>"Type1","BaseFont"=>"Helvetica","Encoding"=>"WinAnsiEncoding"}});
+}
+
+pub(super) fn encode(value: &str) -> Result<Vec<u8>> {
+    let mut missing = BTreeSet::new();
+    let mut bytes = Vec::new();
+    for c in value.chars() {
+        let code = match c {
+            ' '..='~' | '\u{a0}'..='ÿ' => Some(c as u8),
+            '\t' => Some(32),
+            '\n' => Some(10),
+            _ => "€\0‚ƒ„…†‡ˆ‰Š‹Œ\0Ž\0\0‘’“”•–—˜™š›œ\0žŸ"
+                .chars()
+                .position(|x| x == c && x != '\0')
+                .map(|i| 128 + i as u8),
+        };
+        if let Some(code) = code {
+            bytes.push(code);
+        } else {
+            missing.insert(c);
+        }
+    }
+    if !missing.is_empty() {
+        let chars = missing
+            .iter()
+            .take(24)
+            .map(|c| format!("{c:?} (U+{:04X})", *c as u32))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(AppError::new(
+            ErrorCode::UnsupportedCharacters,
+            format!("Helvetica WinAnsi cannot display {chars}"),
+        ));
+    }
+    Ok(bytes)
+}
+
+pub(super) fn text(resources: &mut Dictionary, value: &str, size: f32, y: f32) -> Result<String> {
+    font(resources);
     let mut out = format!("BT /Helv {size} Tf 1 0 0 -1 2 {y} Tm {} TL ", size * 1.2);
     for line in value.lines() {
         out.push('<');
-        for c in line.chars() {
-            // Hex strings keep arbitrary user text out of the content language.
-            let code = match c {
-                ' '..='~' | '\u{a0}'..='ÿ' => c as u8,
-                '\t' => 32,
-                _ => "€\0‚ƒ„…†‡ˆ‰Š‹Œ\0Ž\0\0‘’“”•–—˜™š›œ\0žŸ"
-                    .chars()
-                    .position(|x| x == c && x != '\0')
-                    .map(|i| 128 + i as u8)
-                    .ok_or_else(|| {
-                        unsupported("Visible text currently requires WinAnsi characters")
-                    })?,
-            };
+        for code in encode(line)? {
             write!(out, "{code:02X}").unwrap();
         }
         out.push_str("> Tj T* ");

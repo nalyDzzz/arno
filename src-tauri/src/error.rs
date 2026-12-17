@@ -13,6 +13,7 @@ pub enum ErrorCode {
     NeedsRepair,
     Restricted,
     ReadOnlyFile,
+    UnsupportedCharacters,
     UnsupportedAnnotation,
     UnsupportedXfa,
     SaveFailed,
