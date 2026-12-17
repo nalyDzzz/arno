@@ -129,6 +129,10 @@ fn needs_repair(file: &File, password: Option<&str>) -> bool {
 }
 
 pub(super) struct Document {
+    #[cfg(windows)]
+    pub ocr: super::ocr::Cache,
+    #[cfg(windows)]
+    pub active_ocr: Option<super::ocr::Active>,
     pub needs_repair: bool,
     pub permissions: Permissions,
     pub pdfium: &'static Pdfium,
@@ -321,6 +325,10 @@ pub(super) fn open(
         .collect();
     Ok((
         Document {
+            #[cfg(windows)]
+            ocr: Default::default(),
+            #[cfg(windows)]
+            active_ocr: None,
             pdfium,
             needs_repair: info.needs_repair,
             permissions: info.permissions,

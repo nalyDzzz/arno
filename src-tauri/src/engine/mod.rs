@@ -10,6 +10,8 @@ pub use lifecycle::CloseRequest;
 mod geometry;
 mod navigation;
 #[cfg(windows)]
+pub mod ocr;
+#[cfg(windows)]
 pub mod print;
 mod render;
 mod scheduler;
@@ -59,6 +61,8 @@ enum Request {
         reply: Reply<()>,
     },
     SearchPage(search::Search),
+    #[cfg(windows)]
+    OcrRender(Box<dyn FnOnce(&mut Worker<'_>) + Send>),
     #[cfg(windows)]
     PrintPage(Box<print::Job>),
     PageText {
@@ -406,6 +410,8 @@ impl Worker<'_> {
     fn dispatch(&mut self, request: Request) {
         match request {
             Request::Document(run) => run(self),
+            #[cfg(windows)]
+            Request::OcrRender(run) => run(self),
             #[cfg(windows)]
             Request::PrintPage(job) => self.print_page(job),
             Request::Open {

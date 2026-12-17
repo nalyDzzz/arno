@@ -408,6 +408,14 @@ impl Document {
         self.dirty_revision().is_some()
     }
     #[cfg(windows)]
+    pub(super) fn page_revision(&self, index: u32) -> u64 {
+        self.editor
+            .as_ref()
+            .and_then(|e| e.revisions.get(&index))
+            .copied()
+            .unwrap_or_default()
+    }
+    #[cfg(windows)]
     pub(super) fn print_revision(&self) -> u64 {
         self.editor.as_ref().map_or(0, |e| e.published)
     }
@@ -477,6 +485,8 @@ impl Document {
         }
         for &p in &change.pages {
             *editor.revisions.entry(p).or_default() += 1;
+            #[cfg(windows)]
+            self.ocr.invalidate(p);
         }
         let pages = change.pages.clone();
         match step {
