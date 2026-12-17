@@ -37,23 +37,29 @@ fn io_error(e: io::Error) -> AppError {
 }
 
 impl Editor {
+    pub(super) fn write_incremental(&mut self, out: &mut impl Write) -> Result<()> {
+        let base = self.file.get_prev_documents();
+        if self.file.new_document.objects.is_empty() {
+            return out
+                .write_all(self.file.get_prev_documents_bytes())
+                .map_err(failed);
+        }
+        if base.xref_recovery.is_some() || base.xref_start == 0 {
+            return Err(unsupported(
+                "Cannot append to a repaired cross-reference table",
+            ));
+        }
+        self.file.save_to(out).map_err(failed)
+    }
     pub(super) fn bytes(&mut self, incremental: bool) -> Result<Vec<u8>> {
         let mut out = Vec::new();
-        let base = self.file.get_prev_documents();
         if incremental {
-            if self.file.new_document.objects.is_empty() {
-                return Ok(self.file.get_prev_documents_bytes().to_vec());
-            }
-            if base.xref_recovery.is_some() || base.xref_start == 0 {
-                return Err(unsupported(
-                    "Cannot append to a repaired cross-reference table",
-                ));
-            }
-            self.file.save_to(&mut out).map_err(failed)?;
+            self.write_incremental(&mut out)?;
             if !out.starts_with(self.file.get_prev_documents_bytes()) {
                 return Err(failed("Invalid incremental PDF"));
             }
         } else {
+            let base = self.file.get_prev_documents();
             if base.was_encrypted() {
                 return Err(unsupported("Use incremental save to retain encryption"));
             }
@@ -103,24 +109,17 @@ impl Document {
         }
         let pdf = self
             .pdfium
-            .load_pdf_from_reader(temp.reopen().map_err(io_error)?, password)
+            .load_pdf_from_reader(File::open(temp.path()).map_err(io_error)?, password)
             .map_err(failed)?;
         if pdf.pages().len() as usize != pages.len() {
             return Err(failed("Failed to verify saved pages"));
         }
-        drop(pdf);
-        // A clean document can still have a native reader on the original.
-        // Keep an independent live revision even if the rename fails.
-        if editor.file_backed {
-            self.pdf = self
-                .pdfium
-                .load_pdf_from_byte_vec(editor.file.get_prev_documents_bytes().to_vec(), password)
-                .map_err(failed)?;
-            editor.file_backed = false;
-        }
         if editor.lock.is_none() && target == Path::new(&self.path) {
             return Err(failed("Source lock lost. Use Save As to another file."));
         }
+        // The verified reader shares delete access, so it survives atomic
+        // replacement or temp cleanup on failure. Release both original handles.
+        self.pdf = pdf;
         drop(editor.lock.take());
         match temp.persist(target) {
             Ok(handle) => drop(handle),
@@ -133,13 +132,12 @@ impl Document {
             }
         }
         // The rename committed. Never report a retryable save failure after this point.
-        // If another process wins the reopen race, retain the in-memory reader.
+        // If another process wins the reopen race, retain the verified reader.
         editor.lock = locked(&path).ok();
         if let Ok(handle) = locked(&path)
             && let Ok(pdf) = self.pdfium.load_pdf_from_reader(handle, password)
         {
             self.pdf = pdf;
-            editor.file_backed = true;
         }
         editor.file = file;
         editor.file.new_document.max_id = editor.file.new_document.max_id.max(

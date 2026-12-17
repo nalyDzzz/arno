@@ -648,3 +648,91 @@ fn notes_anchor_at_the_display_top_left_on_all_rotations() {
         engine().close_document(id, true).await.unwrap();
     });
 }
+
+#[test]
+fn selection_quads_round_trip_through_camel_case_ipc_on_rotated_text() {
+    block_on(async {
+        let (_dir, path) = copy("mixed.pdf");
+        let e = engine();
+        let id = open(&path).await;
+        let selection = e
+            .selection(
+                id.clone(),
+                1,
+                Point { x: 360., y: 31. },
+                Point { x: 360., y: 149. },
+            )
+            .await
+            .unwrap();
+        let draft = serde_json::from_value(serde_json::json!({
+            "subtype":"Highlight","quads":selection.quads,"color":[255,250,0],
+            "rect":{"x":340,"y":20,"width":45,"height":160},
+            "opacity":0.5,"strokeWidth":1.5,"author":"Station 1"
+        }))
+        .unwrap();
+        let edit = e.create_annotation(id.clone(), 1, draft).await.unwrap();
+        let wire = serde_json::to_value(&edit).unwrap();
+        assert_eq!(
+            wire["changedPages"],
+            serde_json::json!([{"pageIndex":1,"revision":1}])
+        );
+        assert_eq!(wire["undoLabel"], "Add highlight");
+        assert_eq!(wire["canUndo"], true);
+        let saved = serde_json::to_value(e.save_document(id.clone()).await.unwrap()).unwrap();
+        assert_eq!(saved["dirty"], false);
+        assert_eq!(saved["fileName"], "mixed.pdf");
+        e.close(id).await.unwrap();
+        let id = open(&path).await;
+        let a = annotations(&id, 1).await.pop().unwrap();
+        assert_eq!(a.stroke_width, 1.5);
+        for (p, q) in a.quads[0].into_iter().zip(selection.quads[0]) {
+            assert!((p.x - q.x).abs() < 0.001 && (p.y - q.y).abs() < 0.001);
+        }
+        assert!(pixels(&id, 1, false).await != pixels(&id, 1, true).await);
+        e.close(id).await.unwrap();
+    });
+}
+
+#[test]
+fn updating_an_imported_stamp_keeps_its_image() {
+    block_on(async {
+        let (_dir, path) = copy("mixed.pdf");
+        let e = engine();
+        let id = open(&path).await;
+        let key = e
+            .create_annotation(id.clone(), 2, annotation("Stamp"))
+            .await
+            .unwrap()
+            .annotation_id
+            .unwrap();
+        e.save_document(id.clone()).await.unwrap();
+        e.close(id).await.unwrap();
+        let mut file = lopdf::Document::load(&path).unwrap();
+        let obj = file
+            .get_object_mut((key.split('.').next().unwrap().parse().unwrap(), 0))
+            .unwrap()
+            .as_dict_mut()
+            .unwrap();
+        obj.remove(b"RectoImage");
+        file.trailer.remove(b"Prev");
+        file.save(&path).unwrap();
+        let id = open(&path).await;
+        let before = pixels(&id, 2, false).await;
+        e.update_annotation(
+            id.clone(),
+            2,
+            key,
+            AnnotationPatch {
+                rect: Some(rect()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let after = pixels(&id, 2, false).await;
+        assert!(before != after);
+        let p = (90 * 360 + 140) * 4;
+        assert!(after[p] < after[p + 2]);
+        e.close_document(id, true).await.unwrap();
+    });
+}

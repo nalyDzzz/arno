@@ -237,6 +237,13 @@ incremental revisions. This keeps the reader open path lazy. Record inverse
 object changes per action and open the proposed revision with PDFium before
 publishing it. No PDF objects or file handles cross the engine boundary.
 
+- First annotation or form access loads the source bytes and object table. An edit preview serves reads from the locked file plus an in-memory incremental suffix. Only changed objects are serialized for the preview. Geometry stays valid because these edits preserve page boxes and rotation.
+- History entries swap previous indirect objects with replacements, preserving foreign dictionary entries and appearance references. Undo and redo each advance page revisions. Branching after undo gets a fresh state ID, so returning to the same stack depth cannot incorrectly mark a document clean.
+- Save writes and syncs a temporary file in the destination directory, checks the page tree and opens the candidate with PDFium. That reader shares delete access and keeps the document usable while both source handles are released. Atomic replacement is followed by reacquiring the read lock and reopening the destination. A failed replacement leaves the original path and save point unchanged. Incremental saves preserve history. A full rewrite prunes unreachable objects and clears both stacks because a previous state can reference those objects. Use incremental saving on encrypted PDFs. The editor rejects a full rewrite that could remove encryption, and rejects incremental writes to recovered cross-reference tables.
+- Annotations have a normal Form XObject with local resources. Keep strokes and arrowheads inside the supplied rect. Text notes explicitly use NoRotate and NoZoom with a top-left anchor. PNG stamps use an RGB image and an optional grayscale soft mask. Inputs are limited to 8 MiB and 4,194,304 pixels.
+- FreeText and text/choice widget appearances use Helvetica with WinAnsi encoding. Unsupported glyphs fail the edit. Comment strings can carry Unicode. Radio and checkbox widgets select existing named appearances or receive a fallback. Multi-select lists, pushbuttons and certificate fields are read-only. Form JavaScript is not run. Flattening paints normal appearances into page resources and removes the affected fields from the form hierarchy. Missing appearances that cannot be regenerated fail the operation.
+- Use closeDocument for document tabs. Main-webview reload and process exit remain destructive lifecycle boundaries. The shell needs to prompt before those events when a document is dirty.
+
 ## UI
 
 - React + TypeScript + Vite. State in small Zustand stores per concern (documents/tabs, viewer per tab, tools, settings).
@@ -255,7 +262,7 @@ publishing it. No PDF objects or file handles cross the engine boundary.
 | Date | Decision | Why |
 |---|---|---|
 | 2026-12-17 | Tauri 2 over Electron | Uses the OS web view; installer tens of MB instead of 100+. |
-| 2026-12-17 | PDFium as the single engine | Chrome's renderer: fast, robust on broken files, BSD license, also edits and saves. PDF.js would need a second engine for writing; MuPDF is AGPL. |
+| 2026-12-17 | PDFium as the single rendering engine | Chrome's renderer is fast, robust on broken files and BSD licensed. Phase 2 uses lopdf as a low-level PDF object codec for writing. |
 | 2026-12-17 | GPL-3.0-or-later | Forks that are distributed stay open, which matches the project's purpose. |
 | 2026-12-17 | One engine thread with priority scheduling | PDFium is single-threaded; avoids lifetime and locking problems; keeps scrolling responsive. |
 | 2026-12-17 | PNG over the async render scheme | Lower median WebView2 time at both measured sizes and lossless text edges. |

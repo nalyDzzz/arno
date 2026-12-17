@@ -6,6 +6,7 @@ mod appearance;
 mod flatten;
 mod forms;
 pub use forms::{FieldKind, FormField, FormOption};
+mod preview;
 mod save;
 pub use annotations::{Annotation, AnnotationPatch, NewAnnotation};
 pub use save::{SaveOptions, SaveResult};
@@ -100,7 +101,6 @@ pub(super) struct Editor {
     file: IncrementalDocument,
     pages: Vec<ObjectId>,
     lock: Option<File>,
-    file_backed: bool,
     undo: Vec<Change>,
     redo: Vec<Change>,
     revisions: BTreeMap<u32, u64>,
@@ -140,7 +140,6 @@ impl Editor {
             file,
             pages,
             lock: Some(lock),
-            file_backed: true,
             undo: vec![],
             redo: vec![],
             revisions: BTreeMap::new(),
@@ -254,12 +253,7 @@ impl Document {
         change.swap(editor);
         // Publish the whole action or restore the previous objects and history.
         let preview = editor
-            .bytes(true)
-            .and_then(|bytes| {
-                self.pdfium
-                    .load_pdf_from_byte_vec(bytes, self.password.as_deref())
-                    .map_err(AppError::internal)
-            })
+            .preview(self.pdfium, self.password.as_deref())
             .and_then(|pdf| {
                 if pdf.pages().len() as usize != editor.pages.len()
                     || change
@@ -274,7 +268,6 @@ impl Document {
         match preview {
             Ok(pdf) => {
                 self.pdf = pdf;
-                editor.file_backed = false;
             }
             Err(error) => {
                 change.swap(editor);
