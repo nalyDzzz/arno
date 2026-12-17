@@ -24,6 +24,8 @@ import {
 import { selectCurrentHit } from "./selectHit";
 import styles from "./FindBar.module.css";
 
+const focusHandled = new Map<string, number>();
+
 /** Esc and the close button: back to the canvas, with the current hit selected. */
 export function dismissFind(tabId: string) {
   const viewer = document.querySelector<HTMLElement>("[data-viewer]");
@@ -38,11 +40,14 @@ export function FindBar({ tabId, docId }: { tabId: string; docId: string }) {
   const find = useFind((state) => state.tabs[tabId]) ?? CLOSED_FIND;
   const input = useRef<HTMLInputElement>(null);
 
+  // Focus on request only (Ctrl+F, the toolbar button), not when the bar
+  // reappears with its tab.
   useEffect(() => {
-    if (!find.open) return;
+    if (!find.open || focusHandled.get(tabId) === find.focusRequest) return;
+    focusHandled.set(tabId, find.focusRequest);
     input.current?.focus();
     input.current?.select();
-  }, [find.open, find.focusRequest]);
+  }, [tabId, find.open, find.focusRequest]);
 
   useEffect(() => refreshFind(tabId, docId), [tabId, docId]);
 

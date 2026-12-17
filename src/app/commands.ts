@@ -3,7 +3,8 @@
 // menus all go through runCommand so behavior stays in one place.
 import { choosePdf } from "../lib/api";
 import { showInFolder } from "../lib/api/files";
-import { openFind, stepFind } from "../find/findSession";
+import { dismissFind } from "../find/FindBar";
+import { findFor, openFind, stepFind } from "../find/findSession";
 import { closeWindow, setWindowFullscreen } from "../lib/api/window";
 import type { Command } from "../shortcuts/bindings";
 import { activeTab, useTabs, type DocTab } from "../stores/tabs";
@@ -104,10 +105,17 @@ export function runCommand(command: AppCommand, event: CommandEvent = {}): boole
     case "toggleFullScreen":
       void toggleFullscreen();
       return true;
-    case "escape":
+    case "escape": {
+      // Innermost first: an open find bar, then full screen.
+      const ready = readyTab();
+      if (ready && findFor(ready.id).open) {
+        dismissFind(ready.id);
+        return true;
+      }
       if (!ui.fullscreen) return false;
       void toggleFullscreen(false);
       return true;
+    }
     case "reserved":
       // Keep WebView2 from printing, reloading or opening its own find bar.
       return true;
