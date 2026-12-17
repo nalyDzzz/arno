@@ -30,8 +30,9 @@ function DocumentTab({ tab }: { tab: DocTab }) {
         {!fullscreen && <Toolbar tabId={tab.id} />}
         <div className={styles.waiting}>
           {tab.status === "opening" && <Spinner label={`Opening ${tab.title}`} />}
-          {tab.status === "password" && <PasswordDialog tab={tab} />}
         </div>
+        {/* Tab-modal: dims this tab's toolbar and canvas, not the title bar. */}
+        {tab.status === "password" && <PasswordDialog tab={tab} />}
       </div>
     );
   }
