@@ -307,7 +307,12 @@ impl Engine {
                             .into_iter()
                             .map(|p| (p, doc.page_revision(p)))
                             .collect::<Vec<_>>();
-                        doc.active_ocr = Some(Active {
+                        let slot = if editing {
+                            &mut doc.active_searchable
+                        } else {
+                            &mut doc.active_ocr
+                        };
+                        *slot = Some(Active {
                             id: job_id.clone(),
                             cancelled: flag,
                         });
@@ -332,6 +337,14 @@ impl Engine {
         self.request(|reply| {
             Request::Document(Box::new(move |worker| {
                 for doc in worker.documents.values_mut() {
+                    if doc
+                        .active_searchable
+                        .as_ref()
+                        .is_some_and(|job| job.id == id)
+                    {
+                        doc.active_searchable = None;
+                        break;
+                    }
                     if doc.active_ocr.as_ref().is_some_and(|job| job.id == id) {
                         doc.active_ocr = None;
                         break;
