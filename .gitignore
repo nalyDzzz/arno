@@ -1,0 +1,29 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+src-tauri/target/
+src-tauri/gen/schemas/
+*.tsbuildinfo
+.vite/
+coverage/
+
+# Downloaded native binaries (fetched by scripts/fetch-pdfium.ps1, never committed)
+src-tauri/vendor/
+
+# Local scratch and logs
+*.log
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db
+/tmp/
+/out/
+
+# Editors
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.idea/
