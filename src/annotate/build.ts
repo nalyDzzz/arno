@@ -79,9 +79,8 @@ export function noteAnnotation(at: Point, contents: string, s: ToolStyle, page: 
 export type MeasureText = (line: string) => number;
 
 /**
- * The engine writes text box lines as they are, without wrapping: the first
- * baseline one font size below the top, 1.2 line spacing, 2 points in from
- * the left. The box fits the text.
+ * Give new text boxes room for each explicit line at its natural width.
+ * Resized boxes wrap inside the resulting rectangle in the engine.
  */
 export function textBoxRect(at: Point, contents: string, fontSize: number, measure: MeasureText): Rect {
   const lines = contents.split(/\r?\n/);

@@ -111,6 +111,34 @@ fn assert_visual(a: &[u8], b: &[u8], label: &str) {
 }
 
 #[test]
+fn saved_text_box_wraps_words_keeps_blank_lines_and_clips() {
+    block_on(async {
+        let (_dir, path) = copy("text.pdf");
+        let id = open(&path).await;
+        let mut box_text = annotation("FreeText");
+        box_text.props.contents = Some("iii WWW\r\n\nabc".into());
+        box_text.props.font_size = Some(10.);
+        box_text.props.rect.as_mut().unwrap().width = 34.;
+        engine()
+            .create_annotation(id.clone(), 0, box_text)
+            .await
+            .unwrap();
+        save(engine(), &id, "").await;
+        let pdf = lopdf::Document::load(&path).unwrap();
+        let stream = widget_ap(&pdf, 0).as_stream().unwrap();
+        let ops = String::from_utf8(stream.get_plain_content().unwrap()).unwrap();
+        assert!(ops.contains("0 0 34 30 re W n"), "{ops}");
+        let lines: Vec<_> = ops
+            .split(" Tm <")
+            .skip(1)
+            .map(|s| s.split('>').next().unwrap())
+            .collect();
+        assert_eq!(lines, ["69696920", "575757", "", "616263"]);
+        engine().close(id).await.unwrap();
+    })
+}
+
+#[test]
 fn every_subtype_crud_history_appearance_and_persistence() {
     block_on(async {
         let e = engine();
