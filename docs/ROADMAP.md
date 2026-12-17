@@ -18,17 +18,18 @@ Milestones are merged to `main` in order. Each one leaves the app usable.
 - [x] Find in document with hit navigation
 - [x] Password-protected files
 - [x] Recent files, remember last page per file, light/dark/system theme
-- [ ] Print
+- [x] Print (Windows print dialog)
 - [x] Keyboard shortcuts that match common readers
 
 ## Phase 2: Annotate, forms, sign
-- [ ] Highlight, underline, strikeout from text selection
-- [ ] Sticky notes and comments panel
-- [ ] Freehand ink, rectangles, ellipses, lines, arrows
-- [ ] Text boxes
-- [ ] Form filling (text, checkbox, radio, dropdown), flatten on export
-- [ ] Signatures: draw, type, image; saved signature library
-- [ ] Undo/redo, save (incremental), save as
+- [x] Highlight, underline, strikeout from text selection
+- [x] Sticky notes and comments panel
+- [x] Freehand ink, rectangles, ellipses, lines, arrows
+- [x] Text boxes
+- [x] Form filling (text, checkbox, radio, dropdown, list), flatten in place
+- [ ] Flatten on export (save a flattened copy)
+- [x] Signatures: draw, type, image; saved signature library
+- [x] Undo/redo, save (incremental), save as
 
 ## Phase 3: Organize
 - [ ] Page grid: reorder by drag, rotate, delete, duplicate, insert blank
