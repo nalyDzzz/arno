@@ -8,7 +8,7 @@ import type { FitMode } from "../viewer/zoom";
 
 export type Mode = "read" | "annotate" | "organize";
 export type Tool = "select" | "hand";
-export type SidebarView = "thumbnails" | "outline";
+export type SidebarView = "thumbnails" | "outline" | "comments";
 
 export interface ViewState {
   zoom: number;

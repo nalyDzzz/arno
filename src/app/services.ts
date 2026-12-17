@@ -23,6 +23,7 @@ import { forgetDocument, generationFor } from "../viewer/engine";
 import { forgetHistory } from "../viewer/history";
 import { forgetFind } from "../find/findSession";
 import { suppressSystemContextMenu } from "../components/ContextMenu";
+import { forgetCommentFilter } from "../sidebar/Comments";
 import { forgetOutline } from "../sidebar/Outline";
 import { isCancelled } from "../viewer/renderQueue";
 import { runCommand } from "./commands";
@@ -364,6 +365,7 @@ function documents(): Cleanup {
     forgetHistory(tab.id);
     forgetFind(tab.id);
     forgetOutline(tab.id);
+    forgetCommentFilter(tab.id);
     if (tab.kind === "doc" && tab.doc) {
       forgetDocument(tab.doc.docId);
       useEdits.getState().forget(tab.doc.docId);

@@ -26,3 +26,19 @@ export function formatPdfDate(value: string, locale?: string): string {
   if (!date) return value;
   return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(date);
 }
+
+/**
+ * A short date for narrow lists: the time today, "17 Dec" this year, the
+ * full date otherwise. Empty when the value isn't a PDF date.
+ */
+export function shortPdfDate(value: string, now = new Date(), locale?: string): string {
+  const date = value ? parsePdfDate(value) : null;
+  if (!date) return "";
+  if (date.toDateString() === now.toDateString()) {
+    return new Intl.DateTimeFormat(locale, { timeStyle: "short" }).format(date);
+  }
+  if (date.getFullYear() === now.getFullYear()) {
+    return new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }).format(date);
+  }
+  return new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(date);
+}
