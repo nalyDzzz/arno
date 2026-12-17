@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Window layout: title bar with tabs, then the active tab's content.
 import { cx, Spinner } from "../components/controls";
+import { Toasts } from "../components/Toasts";
 import { TitleBar } from "../chrome/TitleBar";
 import { Toolbar } from "../chrome/Toolbar";
 import { AppDialogs } from "../dialogs/AppDialogs";
@@ -70,6 +71,7 @@ export function App() {
       {!fullscreen && <TitleBar />}
       <div className={styles.content} role="tabpanel" aria-label={tab?.kind === "doc" ? tab.title : "Start"}>
         {tab?.kind === "doc" ? <DocumentTab key={tab.id} tab={tab} /> : <StartScreen key={tab?.id} />}
+        <Toasts />
       </div>
       <AppDialogs />
       {dropCount > 0 && <DropOverlay count={dropCount} />}
