@@ -901,3 +901,92 @@ fn inherited_resources_materialize_and_duplicate_shares_fonts_and_forms() {
         engine().close(doc.doc_id).await.unwrap();
     })
 }
+
+#[test]
+fn only_signed_values_require_confirmation_and_survive_page_removal() {
+    block_on(async {
+        let (_dir, doc) = open("emptysig.pdf").await;
+        assert!(!doc.signed);
+        edit(
+            &doc.doc_id,
+            json!({"kind":"rotate","pages":[1],"degrees":90}),
+        )
+        .await
+        .unwrap();
+        edit(&doc.doc_id, json!({"kind":"delete","pages":[0]}))
+            .await
+            .unwrap();
+        save(&doc.doc_id).await;
+        engine().close(doc.doc_id).await.unwrap();
+
+        let (_dir, doc) = open("signed3.pdf").await;
+        assert!(doc.signed && doc.permissions.assemble && doc.permissions.copy);
+        assert!(!doc.removed_content_recoverable);
+        let id = doc.doc_id;
+        assert_eq!(
+            edit(&id, json!({"kind":"delete","pages":[0]}))
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::SignedDocument
+        );
+        let r = edit(
+            &id,
+            json!({"kind":"delete","pages":[0],"allowInvalidatingSignatures":true}),
+        )
+        .await
+        .unwrap();
+        assert!(r.removed_content_recoverable);
+        let saved = engine().save_document(id.clone()).await.unwrap();
+        assert!(saved.edit.removed_content_recoverable);
+        check(&saved.path, "", true);
+        let pdf = lopdf::Document::load(&saved.path).unwrap();
+        let field = pdf
+            .catalog()
+            .unwrap()
+            .get_deref(b"AcroForm", &pdf)
+            .unwrap()
+            .as_dict()
+            .unwrap()
+            .get(b"Fields")
+            .unwrap()
+            .as_array()
+            .unwrap()[0]
+            .as_reference()
+            .unwrap();
+        let widget = pdf.get_dictionary(field).unwrap();
+        assert!(!widget.has(b"P") && widget.has(b"V"));
+        engine().close(id).await.unwrap();
+        let doc = engine().open(saved.path, None).await.unwrap();
+        assert!(doc.signed && !doc.removed_content_recoverable);
+        engine().close(doc.doc_id).await.unwrap();
+    })
+}
+
+#[test]
+fn stamp_escapes_open_graphics_states() {
+    block_on(async {
+        let (_dir, doc) = open("unbalanced.pdf").await;
+        let id = doc.doc_id;
+        edit(&id,json!({"kind":"stamp","text":"TLMARK","position":"topLeft","fontSize":40,"color":[255,0,0],"opacity":1.0})).await.unwrap();
+        let px = render(&id, 0).await;
+        assert!(
+            px.rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .take(px.width as usize * 80)
+                .filter(|p| p[0] > 200 && p[1] < 60 && p[2] < 60)
+                .count()
+                > 500
+        );
+        save(&id).await;
+        assert!(
+            edit(&id, json!({"kind":"removeStamps"}))
+                .await
+                .unwrap()
+                .removed_content_recoverable
+        );
+        engine().close_document(id, true).await.unwrap();
+    })
+}

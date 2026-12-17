@@ -596,6 +596,7 @@ impl Document {
             .ok_or_else(|| unsupported("No AcroForm"))?
             .clone();
         let mut change = editor.change("Flatten form");
+        change.removes_content = true;
         let mut removed = BTreeSet::new();
         for index in 0..editor.pages.len() as u32 {
             if page.is_some_and(|p| p != index) {

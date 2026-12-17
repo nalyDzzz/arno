@@ -63,6 +63,8 @@ export interface PageInfo {
   label?: string;
 }
 export interface DocumentInfo {
+  signed?: boolean;
+  removedContentRecoverable?: boolean;
   dirty: boolean;
   docId: DocId;
   path: string;
@@ -83,12 +85,15 @@ export interface DocumentInfo {
   };
   isEncrypted: boolean;
   needsRepair: boolean;
-  permissions: { annotate: boolean; fillForms: boolean; modify: boolean };
+  permissions: { annotate: boolean; fillForms: boolean; modify: boolean; assemble?: boolean; copy?: boolean };
   hasForm: boolean;
   hasOutline: boolean;
 }
 /** The engine always assigns stable IDs, including on initial open. */
 export interface OpenedDocument extends DocumentInfo {
+  signed: boolean;
+  removedContentRecoverable: boolean;
+  permissions: Required<DocumentInfo["permissions"]>;
   pages: PageInfo[];
 }
 export interface Tile {
@@ -211,6 +216,7 @@ export interface PageRevision {
   revision: number;
 }
 export interface EditResult {
+  removedContentRecoverable: boolean;
   pages?: PageInfo[];
   changedPages: PageRevision[];
   dirty: boolean;

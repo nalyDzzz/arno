@@ -74,6 +74,7 @@ pub struct PageRevision {
 #[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EditResult {
+    pub removed_content_recoverable: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pages: Option<Vec<super::PageInfo>>,
     pub changed_pages: Vec<PageRevision>,
@@ -108,6 +109,7 @@ fn object_bytes(o: &Object) -> usize {
 }
 
 struct Change {
+    removes_content: bool,
     order: Option<Vec<ObjectId>>,
     bytes: usize,
     label: String,
@@ -165,6 +167,7 @@ impl Change {
 }
 
 pub(super) struct Editor {
+    removed_content_recoverable: bool,
     file: IncrementalDocument,
     ids: BTreeMap<(ObjectId, ObjectId), String>,
     initial: BTreeMap<ObjectId, usize>,
@@ -315,6 +318,7 @@ impl Editor {
 
     fn from_source(file: IncrementalDocument, pages: Vec<ObjectId>, lock: Option<File>) -> Self {
         Self {
+            removed_content_recoverable: false,
             original_max: file.get_prev_documents().max_id,
             file,
             ids: BTreeMap::new(),
@@ -376,6 +380,7 @@ impl Editor {
     }
     fn change(&self, label: impl Into<String>) -> Change {
         Change {
+            removes_content: false,
             bytes: 0,
             order: None,
             label: label.into(),
@@ -431,6 +436,7 @@ impl Editor {
                     revision: self.revisions[&page_index],
                 })
                 .collect(),
+            removed_content_recoverable: self.removed_content_recoverable,
             dirty: self.state != self.saved,
             can_undo: !self.undo.is_empty(),
             can_redo: !self.redo.is_empty(),
@@ -541,6 +547,13 @@ impl Document {
         let updated = match preview {
             Ok((pdf, bytes, pages)) => {
                 editor.suffix = bytes;
+                // Even after an incremental save the previous revisions can
+                // be recovered. Keep this warning until the file is reopened.
+                editor.removed_content_recoverable |= change.removes_content
+                    || change
+                        .order
+                        .as_ref()
+                        .is_some_and(|old| old.len() > editor.pages.len());
                 editor.published = editor.state;
                 self.pdf = pdf;
                 if structural {

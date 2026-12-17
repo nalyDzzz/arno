@@ -219,7 +219,7 @@ impl Engine {
         let scale = f64::from(dpi) / 72.;
         let (selection, state) = self
             .document(doc_id.clone(), move |doc| {
-                require(doc.can_copy)?;
+                require(doc.permissions.copy)?;
                 let indexes = organize::selection(doc.pdf.pages().len() as usize, pages)?;
                 Ok((indexes, revision(doc)))
             })

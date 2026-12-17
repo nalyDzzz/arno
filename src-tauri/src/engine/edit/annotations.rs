@@ -482,6 +482,7 @@ impl Document {
                 let (i, key) = editor.find(page, id)?;
                 let flatten = matches!(action, Action::Flatten(_));
                 change.label = if flatten { "Flatten" } else { "Delete" }.into();
+                change.removes_content = true;
                 annots.remove(i);
                 let mut removed = BTreeSet::from([key]);
                 let mut descendants: BTreeMap<ObjectId, Vec<ObjectId>> = BTreeMap::new();

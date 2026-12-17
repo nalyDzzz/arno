@@ -431,7 +431,17 @@ removes Recto content stamps only.
   the object replacements and leaf order together. Structural publication
   resets geometry, cancels the old search and returns revisions for the full
   order. Stamps retain the order. Page edits require PDF assembly permission,
-  while stamps require content modification permission.
+  while stamps require content modification permission. Duplicate additionally
+  needs copy permission because it reproduces content. Open returns effective
+  permissions.assemble and permissions.copy. DocumentInfo.signed requires a
+  signature value with a ByteRange. With explicit confirmation, deleting its
+  page clears the widget page reference and retains the signed field.
+- DocumentInfo.removedContentRecoverable starts false on open. EditResult
+  (including save, undo and getEditState) carries the session warning once
+  pages, annotations, widgets or stamps have been removed. Warn before saving.
+  Incremental saving retains earlier revisions and cannot securely erase data.
+- Stamps bracket page contents with enough graphics state saves and restores
+  to isolate the stamp even across unbalanced content streams.
 - Reordering materializes inherited resources, boxes and rotation before
   reparenting leaves. Explicit destinations in outlines, links, actions and
   name trees retain their page objects. A deleted destination becomes Fit on

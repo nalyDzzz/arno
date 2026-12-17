@@ -137,7 +137,7 @@ struct Source {
 
 impl Source {
     fn snapshot(doc: &Document, bookmarks: bool) -> Result<Self> {
-        require(doc.can_copy)?;
+        require(doc.permissions.copy)?;
         if doc.needs_repair {
             return Err(repair());
         }

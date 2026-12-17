@@ -51,6 +51,41 @@ fn resources(editor: &Editor, page: &Dictionary) -> Result<(Dictionary, Dictiona
     Ok((res, objects))
 }
 
+// Protect our initial save even if the input has unmatched restores.
+// Decode operators, so strings, comments and inline images do not count.
+fn graphics_stack(editor: &Editor, items: &[Object]) -> Result<(usize, usize)> {
+    let mut bytes = Vec::new();
+    for item in items {
+        let Some(Object::Stream(stream)) = editor.resolve(item) else {
+            return Err(invalid("Missing content stream"));
+        };
+        if stream.dict.has(b"Filter") {
+            bytes.extend(
+                stream
+                    .decompressed_content()
+                    .map_err(|_| invalid("Cannot decode page contents"))?,
+            );
+        } else {
+            bytes.extend_from_slice(&stream.content);
+        }
+        bytes.push(b'\n');
+    }
+    let mut saves = 1;
+    let mut depth = 1;
+    for op in lopdf::content::Content::decode(&bytes)
+        .map_err(|_| invalid("Cannot parse page contents"))?
+        .operations
+    {
+        match op.operator.as_str() {
+            "q" => depth += 1,
+            "Q" if depth == 1 => saves += 1,
+            "Q" => depth -= 1,
+            _ => {}
+        }
+    }
+    Ok((saves, depth))
+}
+
 impl Stamp {
     pub(super) fn apply(
         &self,
@@ -123,11 +158,16 @@ impl Stamp {
                 },
             );
             let marker = dictionary! {"RectoStamp"=>Object::Name(name.as_bytes().to_vec())};
+            let (saves, restores) = graphics_stack(editor, &items)?;
             items.insert(
                 0,
-                c.add(Stream::new(marker.clone(), b"q\n".to_vec())).into(),
+                c.add(Stream::new(marker.clone(), b"q\n".repeat(saves)))
+                    .into(),
             );
-            let ops = format!("\nQ q 1 0 0 1 {left} {bottom} cm /{name} Do Q\n");
+            let ops = format!(
+                "\n{}q 1 0 0 1 {left} {bottom} cm /{name} Do Q\n",
+                "Q ".repeat(restores)
+            );
             items.push(c.add(Stream::new(marker, ops.into_bytes())).into());
             dict.set("Contents", items);
             c.set(key, dict);

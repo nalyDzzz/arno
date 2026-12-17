@@ -73,24 +73,15 @@ impl Document {
         require(if content {
             self.permissions.modify
         } else {
-            self.can_assemble
+            self.permissions.assemble
         })?;
-        let signed = self.signed;
-        let editor = self.editor()?;
-        // Also catch signatures outside the AcroForm field tree.
-        if !allow
-            && (signed
-                || editor.file.get_prev_documents().objects.values().any(|o| {
-                    o.as_dict()
-                        .is_ok_and(|d| d.has(b"ByteRange") && d.has(b"Contents"))
-                }))
-        {
+        if !allow && self.signed {
             return Err(AppError::new(
                 ErrorCode::SignedDocument,
                 "Changing pages or content can invalidate digital signatures.",
             ));
         }
-        editor.form()?;
+        self.editor()?.form()?;
         Ok(())
     }
 
@@ -154,7 +145,7 @@ impl Document {
                 }
             }
             Operation::Duplicate { pages } => {
-                require(self.can_copy)?;
+                require(self.permissions.copy)?;
                 c.label = "Duplicate pages".into();
                 let indexes = selection(count, Some(pages))?;
                 let target = indexes[indexes.len() - 1] + 1;
@@ -164,6 +155,7 @@ impl Document {
             }
             Operation::Delete { pages } => {
                 c.label = "Delete pages".into();
+                c.removes_content = true;
                 let indexes = selection(count, Some(pages))?;
                 if indexes.len() == count {
                     return Err(invalid("Keep at least one page"));
@@ -179,6 +171,7 @@ impl Document {
             }
             Operation::RemoveStamps { pages } => {
                 c.label = "Remove stamps".into();
+                c.removes_content = true;
                 for index in selection(count, pages)? {
                     stamps::remove(editor, &mut c, index)?
                 }
@@ -268,6 +261,22 @@ impl Editor {
         Ok(())
     }
 
+    fn signed_widget(&self, mut key: ObjectId) -> Result<bool> {
+        for _ in 0..64 {
+            let field = self.dict(key)?;
+            if let Some(Object::Dictionary(value)) = self.get(field, b"V")
+                && value.has(b"ByteRange")
+            {
+                return Ok(true);
+            }
+            let Ok(parent) = field.get(b"Parent").and_then(Object::as_reference) else {
+                return Ok(false);
+            };
+            key = parent;
+        }
+        Err(invalid("Invalid signature field hierarchy"))
+    }
+
     fn detach_pages(
         &self,
         c: &mut Change,
@@ -287,7 +296,13 @@ impl Editor {
                             .ok()
                             == Some(b"Widget")
                     {
-                        forms::detach(self, c, key, &mut removed)?;
+                        if self.signed_widget(key)? {
+                            let mut widget = c.dict(self, key)?;
+                            widget.remove(b"P");
+                            c.set(key, widget);
+                        } else {
+                            forms::detach(self, c, key, &mut removed)?;
+                        }
                     }
                 }
             }

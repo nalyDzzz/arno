@@ -8,6 +8,8 @@ use std::{cell::OnceCell, fs::File, path::Path};
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocumentInfo {
+    pub signed: bool,
+    pub removed_content_recoverable: bool,
     pub needs_repair: bool,
     pub permissions: Permissions,
     pub dirty: bool,
@@ -95,6 +97,8 @@ fn open_error(error: PdfiumError, supplied: bool) -> AppError {
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Permissions {
+    pub assemble: bool,
+    pub copy: bool,
     pub annotate: bool,
     pub fill_forms: bool,
     pub modify: bool,
@@ -131,8 +135,6 @@ fn needs_repair(file: &File, password: Option<&str>) -> bool {
 
 pub(super) struct Document {
     pub signed: bool,
-    pub can_copy: bool,
-    pub can_assemble: bool,
     pub page_epoch: u64,
     #[cfg(windows)]
     pub ocr: super::ocr::Cache,
@@ -296,13 +298,14 @@ pub(super) fn open(
     // original signed byte ranges would remain intact. A normal approval
     // signature without DocMDP reports zero.
     let mut policy = 4;
-    // SAFETY: the document is live on the engine thread.
-    let signed = unsafe { api.FPDF_GetSignatureCount(handle) > 0 };
+    let mut signed = false;
     // SAFETY: the signature handles are borrowed from this live document.
     unsafe {
         for i in 0..api.FPDF_GetSignatureCount(handle) {
             let sig = api.FPDF_GetSignatureObject(handle, i);
-            if !sig.is_null() {
+            if !sig.is_null() && api.FPDFSignatureObj_GetByteRange(sig, std::ptr::null_mut(), 0) > 0
+            {
+                signed = true;
                 let level = api.FPDFSignatureObj_GetDocMDPPermission(sig);
                 if (1..=3).contains(&level) {
                     policy = policy.min(level);
@@ -311,8 +314,18 @@ pub(super) fn open(
         }
     }
     let info = DocumentInfo {
+        signed,
+        removed_content_recoverable: false,
         needs_repair: !valid_xref(&doc) || needs_repair(&file, password),
         permissions: Permissions {
+            copy: bits & 16 != 0,
+            // Security handler revision 2 predates the assembly bit.
+            // Read effective permissions for revisions 5/6 too.
+            assemble: policy == 4
+                && match doc.permissions().security_handler_revision() {
+                    Ok(PdfSecurityHandlerRevision::Revision2) => bits & 8 != 0,
+                    _ => bits & 1024 != 0,
+                },
             annotate: policy >= 3 && bits & 32 != 0,
             fill_forms: policy >= 2 && bits & (32 | 256) != 0,
             modify: policy == 4 && bits & 8 != 0,
@@ -358,14 +371,6 @@ pub(super) fn open(
     Ok((
         Document {
             signed,
-            can_copy: bits & 16 != 0,
-            // Security handler revision 2 predates the assembly bit.
-            // Read effective permissions for revisions 5/6 too.
-            can_assemble: policy == 4
-                && match doc.permissions().security_handler_revision() {
-                    Ok(PdfSecurityHandlerRevision::Revision2) => bits & 8 != 0,
-                    _ => bits & 1024 != 0,
-                },
             page_epoch: 0,
             #[cfg(windows)]
             ocr: Default::default(),
