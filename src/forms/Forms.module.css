@@ -85,14 +85,45 @@ textarea.text {
   cursor: default;
 }
 
-.choice option {
+/* A combo's drop-down: readable on its own white in both themes. */
+.choice:not(.list) option {
   background: #fff;
   color: #000;
 }
 
-.list {
+/* A list box draws its options itself, always: its rows scroll and show the
+   chosen item, which the page's drawing of the list can't keep up with. */
+.list,
+.list:hover {
   overflow-y: auto;
+  /* The page's own field border (usually 1pt) stays visible around it. */
+  border: calc(var(--s) * 1px) solid transparent;
+  background: #fff padding-box;
+  color: #000;
   scrollbar-width: thin;
+}
+
+.highlight .list {
+  background: linear-gradient(var(--color-field), var(--color-field)) padding-box, #fff padding-box;
+}
+
+.list option {
+  padding: 0 calc(var(--s) * 2px);
+  background: transparent;
+  color: inherit;
+}
+
+/* A gradient, because Chromium paints its own color over a chosen option's
+   background-color. */
+.list option:checked {
+  background: linear-gradient(var(--color-text-selection), var(--color-text-selection));
+  color: inherit;
+}
+
+:global(.dark-pages) .list,
+:global(.dark-pages) .list:hover {
+  background: #1f1f1f padding-box;
+  color: #e6e6e6;
 }
 
 /* ------------------------------------------------------------- Form bar */
