@@ -723,3 +723,55 @@ fn warning_enables_repair_without_xref_damage() {
         engine().close_document(doc.doc_id, true).await.unwrap();
     })
 }
+
+#[test]
+fn clean_prunes_popup_backlinks_and_warns_about_other_retained_pages() {
+    block_on(async {
+        for retained in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("popup.pdf");
+            let mut pdf = lopdf::Document::load(fixture("classic.pdf")).unwrap();
+            let pages = pdf.get_pages();
+            let popup=pdf.add_object(lopdf::dictionary!{"Type"=>"Annot","Subtype"=>"Popup","P"=>pages[&2],"Rect"=>vec![0.into(),0.into(),10.into(),10.into()]});
+            pdf.get_dictionary_mut(pages[&1])
+                .unwrap()
+                .set("Annots", vec![popup.into()]);
+            pdf.get_dictionary_mut(pages[&2])
+                .unwrap()
+                .set("Marker", lopdf::Object::string_literal("SECRETPAGE"));
+            if retained {
+                pdf.catalog_mut().unwrap().set("CustomPage", pages[&2]);
+            }
+            pdf.save(&path).unwrap();
+            let doc = engine()
+                .open(path.to_string_lossy().into(), None)
+                .await
+                .unwrap();
+            edit(&doc.doc_id, json!({"kind":"delete","pages":[1]}))
+                .await
+                .unwrap();
+            let result = rewrite(&doc.doc_id, json!({"action":"clean"}))
+                .await
+                .unwrap();
+            assert_eq!(result.edit.unwrap().removed_content_recoverable, retained);
+            assert_eq!(
+                result
+                    .rewrite
+                    .unwrap()
+                    .document
+                    .unwrap()
+                    .removed_content_recoverable,
+                retained
+            );
+            let output = lopdf::Document::load(&path).unwrap();
+            assert_eq!(
+                output
+                    .objects
+                    .values()
+                    .any(|o| o.as_dict().is_ok_and(|d| d.has(b"Marker"))),
+                retained
+            );
+            engine().close(doc.doc_id).await.unwrap();
+        }
+    })
+}

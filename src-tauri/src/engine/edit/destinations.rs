@@ -86,6 +86,16 @@ impl<'a> Destinations<'a> {
     }
 
     pub fn rewrite(&mut self, d: &mut Dictionary) {
+        // A surviving annotation (including a popup or reply) can keep
+        // a deleted leaf and its entire contents reachable through /P.
+        if !self.copying
+            && (d.has_type(b"Annot") || d.has(b"Subtype"))
+            && let Ok(id) = d.get(b"P").and_then(Object::as_reference)
+            && !self.pages.contains(&id)
+            && self.editor.pages.contains(&id)
+        {
+            d.remove(b"P");
+        }
         if let Some(Object::Array(items)) = self.editor.get(d, b"Annots") {
             let keep: Vec<_> = items
                 .iter()

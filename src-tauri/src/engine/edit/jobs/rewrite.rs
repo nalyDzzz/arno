@@ -438,6 +438,19 @@ impl Candidate {
                     .max(previous.file.new_document.max_id);
             }
         }
+        // qpdf renumbers objects. Compare the complete set of typed page
+        // dictionaries to the validated leaves, including their count.
+        let leaves: BTreeSet<_> = editor.pages.iter().copied().collect();
+        let dictionaries: BTreeSet<_> = editor
+            .file
+            .get_prev_documents()
+            .objects
+            .iter()
+            .filter_map(|(&id, o)| o.as_dict().is_ok_and(|d| d.has_type(b"Page")).then_some(id))
+            .collect();
+        editor.removed_content_recoverable =
+            dictionaries.len() != editor.pages.len() || dictionaries != leaves;
+        info.removed_content_recoverable = editor.removed_content_recoverable;
         let certified = candidate.certified;
         drop(candidate);
         editor
