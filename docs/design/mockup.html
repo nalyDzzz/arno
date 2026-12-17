@@ -1,0 +1,1029 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!--
+  Recto reader mockup. Static and self-contained: no network requests. Uses ./tokens.css.
+  Open directly from disk. The floating "Mockup" panel (bottom right) switches theme and state;
+  it is not part of the product UI.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Retrofit study 2026 – Recto (mockup)</title>
+<link rel="stylesheet" href="./tokens.css">
+<style>
+*, *::before, *::after { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  font-family: var(--font-family);
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
+  color: var(--color-text);
+  background: var(--color-titlebar);
+  overflow: hidden;
+}
+button, input { font: inherit; color: inherit; }
+button { margin: 0; }
+:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
+  box-shadow: 0 0 0 1px var(--color-focus-inner);
+}
+
+/* Icons (Lucide geometry, stroke adjusted to an absolute 1.5px) */
+.i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.i16 { width: 16px; height: 16px; stroke-width: 2.25; }
+.i20 { width: 20px; height: 20px; stroke-width: 1.8; }
+
+/* ---------------------------------------------------------------- Window */
+.window {
+  display: grid;
+  grid-template-rows: var(--size-titlebar) var(--size-toolbar) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  height: 100vh;
+}
+.window[data-view="start"] { grid-template-rows: var(--size-titlebar) minmax(0, 1fr); }
+.window[data-view="start"] .toolbar { display: none; }
+
+/* ------------------------------------------------------------- Title bar */
+.titlebar {
+  display: flex;
+  align-items: flex-end;
+  min-width: 0;
+  padding-left: var(--space-2);
+  background: var(--color-titlebar);
+  user-select: none;
+}
+.tabs { display: flex; align-items: flex-end; min-width: 0; flex: 0 1 auto; }
+.tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 0 1 auto;
+  width: var(--size-tab-max-width);
+  min-width: var(--size-tab-min-width);
+  height: var(--size-tab-height);
+  padding: 0 var(--space-1) 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+  background: transparent;
+  color: var(--color-text-secondary);
+  text-align: left;
+  cursor: default;
+  transition: background-color var(--duration-fast) linear;
+}
+.tab:hover { background: var(--color-fill-hover); }
+.tab[aria-selected="true"] { background: var(--color-chrome); color: var(--color-text); }
+.tab[aria-selected="true"] .tab-label { font-weight: var(--font-weight-semibold); }
+/* Flared bottom corners join the active tab into the toolbar, as in Edge and Terminal. */
+.tab[aria-selected="true"]::before,
+.tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  width: var(--radius-md);
+  height: var(--radius-md);
+  pointer-events: none;
+}
+.tab[aria-selected="true"]::before { left: calc(-1 * var(--radius-md)); background: radial-gradient(circle at 0 0, transparent calc(var(--radius-md) - 0.5px), var(--color-chrome) var(--radius-md)); }
+.tab[aria-selected="true"]::after { right: calc(-1 * var(--radius-md)); background: radial-gradient(circle at 100% 0, transparent calc(var(--radius-md) - 0.5px), var(--color-chrome) var(--radius-md)); }
+.tab .sep { position: absolute; left: 0; top: 8px; width: 1px; height: 16px; background: var(--color-border); }
+.tab:first-child .sep,
+.tab[aria-selected="true"] .sep,
+.tab:hover .sep,
+.tab[aria-selected="true"] + .tab .sep,
+.tab:hover + .tab .sep { display: none; }
+.tab-label { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tab-close {
+  display: grid; place-items: center;
+  width: var(--size-control-small); height: var(--size-control-small);
+  border-radius: var(--radius-sm);
+  color: var(--color-icon-secondary);
+  visibility: hidden;
+}
+.tab-close:hover { background: var(--color-fill-hover); color: var(--color-icon); }
+.tab[aria-selected="true"] .tab-close, .tab:hover .tab-close { visibility: visible; }
+.tab-dot { display: grid; place-items: center; width: var(--size-control-small); height: var(--size-control-small); }
+.tab-dot::before { content: ""; width: 8px; height: 8px; border-radius: var(--radius-full); background: var(--color-icon-secondary); }
+.tab:hover .tab-dot { display: none; }
+.tab:not(:hover) .tab-dot + .tab-close { display: none; }
+.newtab { margin: 0 0 var(--space-1) var(--space-2); }
+.drag { flex: 1; align-self: stretch; }
+.caption { display: flex; align-self: stretch; }
+.caption button {
+  width: var(--size-caption-button-width);
+  height: var(--size-titlebar);
+  border: 0;
+  background: transparent;
+  color: var(--color-text);
+  font-family: "Segoe Fluent Icons", "Segoe MDL2 Assets", sans-serif;
+  font-size: 10px;
+  transition: background-color var(--duration-fast) linear;
+}
+.caption button:hover { background: var(--color-fill-hover); }
+.caption button:active { background: var(--color-fill-pressed); }
+.caption .close:hover { background: var(--color-danger-fill); color: #fff; }
+.caption .close:active { background: var(--color-danger-fill-hover); color: #fff; }
+
+/* --------------------------------------------------------------- Toolbar */
+.toolbar {
+  position: relative;
+  z-index: var(--z-toolbar);
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: 0 var(--space-2);
+  background: var(--color-chrome);
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+.tb-group { display: flex; align-items: center; gap: var(--space-1); }
+.tb-spacer { flex: 1; min-width: var(--space-2); }
+.divider { width: 1px; height: 20px; margin: 0 var(--space-1); background: var(--color-border); flex: none; }
+[data-mode-tools] { display: none; }
+.window[data-mode="read"] [data-mode-tools~="read"],
+.window[data-mode="annotate"] [data-mode-tools~="annotate"],
+.window[data-mode="organize"] [data-mode-tools~="organize"] { display: flex; }
+
+.ib {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: var(--size-control);
+  height: var(--size-control);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-icon);
+  transition: background-color var(--duration-fast) linear, color var(--duration-fast) linear;
+}
+.ib.sm { width: var(--size-control-small); height: var(--size-control-small); }
+.ib:hover { background: var(--color-fill-hover); }
+.ib:active { background: var(--color-fill-pressed); }
+.ib[aria-pressed="true"] { background: var(--color-fill-selected); color: var(--color-accent); }
+.ib[aria-pressed="true"]::after,
+.seg [aria-checked="true"]::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 2px;
+  width: 12px;
+  height: 3px;
+  margin-left: -6px;
+  border-radius: var(--radius-full);
+  background: var(--color-accent);
+}
+.ib.sm[aria-pressed="true"]::after { display: none; }
+.ib:disabled, .ib[aria-disabled="true"] { color: var(--color-text-disabled); background: transparent; }
+/* The Organize grid replaces the sidebar, so its toggle is disabled there. */
+.window[data-mode="organize"] #sidebarToggle { color: var(--color-text-disabled); background: transparent; pointer-events: none; }
+.window[data-mode="organize"] #sidebarToggle::after { display: none; }
+
+/* Split button */
+.split { display: flex; border-radius: var(--radius-sm); }
+.split .ib:first-child { border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
+.split .chev { width: 16px; border-radius: 0 var(--radius-sm) var(--radius-sm) 0; color: var(--color-icon-secondary); }
+.split:hover .chev { box-shadow: inset 1px 0 0 var(--color-border); }
+.colorbar { position: absolute; left: 9px; right: 9px; bottom: 4px; height: 4px; border-radius: 1px; }
+.split .ib[aria-pressed="true"]::after { display: none; }
+
+/* Segmented control: Windows 11 SelectorBar style */
+.seg { display: flex; gap: 2px; }
+.seg button {
+  position: relative;
+  height: var(--size-control);
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-secondary);
+  transition: background-color var(--duration-fast) linear, color var(--duration-fast) linear;
+}
+.seg button:hover { background: var(--color-fill-hover); color: var(--color-text); }
+.seg button:active { background: var(--color-fill-pressed); }
+.seg button[aria-checked="true"] { color: var(--color-text); }
+.seg button[aria-checked="true"]::after { width: 16px; margin-left: -8px; }
+/* Bold label without width jitter: reserve the semibold width. */
+.seg .lbl { display: inline-grid; }
+.seg .lbl::after { content: attr(data-text); font-weight: var(--font-weight-semibold); visibility: hidden; height: 0; }
+.seg .lbl > span { grid-area: 1 / 1; }
+.seg [aria-checked="true"] .lbl > span { font-weight: var(--font-weight-semibold); }
+.seg.icons button { width: var(--size-control); padding: 0; display: grid; place-items: center; color: var(--color-icon); }
+.seg.icons button[aria-checked="true"] { color: var(--color-accent); background: var(--color-fill-selected); }
+.seg.icons button[aria-checked="true"]::after { width: 12px; margin-left: -6px; }
+.seg.icons button:disabled { color: var(--color-text-disabled); background: transparent; }
+
+/* Inputs */
+.field {
+  display: flex;
+  align-items: center;
+  height: var(--size-control);
+  border: 1px solid var(--color-border);
+  border-bottom-color: var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-control);
+  transition: background-color var(--duration-fast) linear;
+}
+.field:hover { background: var(--color-control-hover); }
+.field:focus-within { border-bottom: 2px solid var(--color-accent); }
+.field input {
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0 var(--space-2);
+  border: 0;
+  background: transparent;
+  outline: none;
+  box-shadow: none;
+}
+.page-input { width: 48px; }
+.page-input input { text-align: center; font-variant-numeric: tabular-nums; }
+.of { color: var(--color-text-secondary); font-variant-numeric: tabular-nums; padding: 0 var(--space-1); white-space: nowrap; }
+.zoom-box { width: 76px; padding-right: 2px; }
+.zoom-box input { text-align: right; padding-right: 2px; font-variant-numeric: tabular-nums; }
+.zoom-box .ib { color: var(--color-icon-secondary); }
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--size-control);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-control);
+  color: var(--color-text);
+  white-space: nowrap;
+  transition: background-color var(--duration-fast) linear;
+}
+.btn:hover { background: var(--color-control-hover); }
+.btn:active { background: var(--color-fill-pressed); color: var(--color-text-secondary); }
+.btn.primary { border-color: transparent; background: var(--color-accent); color: var(--color-text-on-accent); font-weight: var(--font-weight-semibold); }
+.btn.primary:hover { background: var(--color-accent-hover); }
+.btn.primary:active { background: var(--color-accent-pressed); }
+.btn.lg { height: var(--size-control-large); padding: 0 var(--space-4); font-size: var(--font-size-body-large); }
+.btn.subtle { border-color: transparent; background: transparent; color: var(--color-accent-text); }
+.btn.subtle:hover { background: var(--color-fill-hover); }
+
+/* Annotation swatches */
+.swatches { display: flex; }
+.swatch { display: grid; place-items: center; width: var(--size-control); height: var(--size-control); padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; }
+.swatch:hover { background: var(--color-fill-hover); }
+.swatch i { width: 20px; height: 20px; border-radius: var(--radius-full); box-shadow: inset 0 0 0 1px var(--swatch-border); }
+.swatch[aria-checked="true"] i { box-shadow: inset 0 0 0 1px var(--swatch-border), 0 0 0 2px var(--color-chrome), 0 0 0 4px var(--color-text); }
+
+/* Slider */
+.slider { display: flex; align-items: center; gap: var(--space-2); color: var(--color-icon-secondary); }
+.slider .track { position: relative; width: 112px; height: 4px; border-radius: var(--radius-full); background: var(--color-border-strong); }
+.slider .fill { position: absolute; inset: 0 auto 0 0; width: 34%; border-radius: inherit; background: var(--color-accent); }
+.slider .thumb {
+  position: absolute; top: 50%; left: 34%;
+  width: 20px; height: 20px; margin: -10px 0 0 -10px;
+  border-radius: var(--radius-full);
+  background: var(--color-control);
+  box-shadow: 0 0 0 1px var(--color-border), 0 1px 2px var(--shadow-color-soft);
+}
+.slider .thumb::after { content: ""; position: absolute; inset: 4px; border-radius: inherit; background: var(--color-accent); }
+.count { color: var(--color-text-secondary); white-space: nowrap; padding: 0 var(--space-2); font-variant-numeric: tabular-nums; }
+
+/* Tooltips (static demo: shown on hover and keyboard focus) */
+[data-tip]::before {
+  content: attr(data-tip) / "";
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  z-index: var(--z-tooltip);
+  transform: translate(-50%, calc(-1 * var(--motion-distance) / 2));
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border-overlay);
+  border-radius: var(--radius-sm);
+  background: var(--color-overlay);
+  box-shadow: var(--shadow-tooltip);
+  color: var(--color-text);
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-caption);
+  font-weight: var(--font-weight-regular);
+  white-space: pre;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-fast) var(--ease-accelerate), transform var(--duration-fast) var(--ease-accelerate);
+}
+[data-tip].tip-end::before { left: auto; right: 0; transform: translateY(calc(-1 * var(--motion-distance) / 2)); }
+[data-tip]:hover::before, [data-tip]:focus-visible::before {
+  opacity: 1;
+  transform: translate(-50%, 0);
+  transition: opacity var(--duration-normal) var(--ease-decelerate) 500ms, transform var(--duration-normal) var(--ease-decelerate) 500ms;
+}
+[data-tip].tip-end:hover::before, [data-tip].tip-end:focus-visible::before { transform: none; }
+
+/* ------------------------------------------------------------------ Body */
+.body { display: flex; min-height: 0; }
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  width: var(--size-sidebar-width);
+  background: var(--color-sidebar);
+  border-right: 1px solid var(--color-border-subtle);
+}
+.window[data-sidebar="closed"] .sidebar,
+.window[data-mode="organize"] .sidebar,
+.window[data-mode="organize"] .stage { display: none; }
+.sb-head { display: flex; align-items: center; gap: var(--space-1); height: var(--size-sidebar-header); padding: 0 var(--space-2); }
+.sb-title { flex: 1; color: var(--color-text-secondary); font-size: var(--font-size-caption); line-height: var(--line-height-caption); padding-left: var(--space-1); }
+.thumbs { flex: 1; overflow-y: auto; padding: var(--space-1) var(--space-2) var(--space-4); scrollbar-width: thin; }
+.thumb {
+  display: flex; flex-direction: column; align-items: center; gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-2) 0 var(--space-1);
+  margin-bottom: var(--space-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-caption);
+}
+.thumb:hover { background: var(--color-fill-hover); }
+.thumb .mini { box-shadow: var(--shadow-page); }
+.thumb[aria-current="page"] .mini { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.thumb[aria-current="page"] .lbl { color: var(--color-accent-text); font-weight: var(--font-weight-semibold); }
+
+.mini { position: relative; overflow: hidden; background: var(--color-page); flex: none; }
+.mini > .pg { position: absolute; top: 0; left: 0; transform-origin: 0 0; box-shadow: none; }
+
+/* ---------------------------------------------------------------- Canvas */
+.stage { position: relative; flex: 1; min-width: 0; display: flex; }
+.canvas {
+  flex: 1;
+  overflow: auto;
+  background: var(--color-canvas);
+  scrollbar-width: thin;
+  scrollbar-color: light-dark(rgb(26 27 30 / 0.35), rgb(255 255 255 / 0.3)) transparent;
+}
+.window[data-mode="organize"] .canvas, .window[data-mode="organize"] .findbar, .window[data-mode="organize"] .ticks { display: none; }
+.pages {
+  display: flex; flex-direction: column; align-items: center;
+  gap: var(--page-gap);
+  padding: var(--canvas-padding);
+  width: max-content;
+  min-width: 100%;
+}
+/* Mockup shortcut: the find hits live inside .pg-render here, so Dark pages tints them too.
+   In the app they are a separate overlay layer outside the filter (DESIGN.md 2.7). */
+.window[data-dark-pages="true"] .canvas .pg-render { filter: var(--page-invert-filter); }
+
+/* Find bar */
+.findbar {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-4);
+  z-index: var(--z-findbar);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: 360px;
+  height: var(--size-control-large);
+  padding: 0 var(--space-1) 0 var(--space-3);
+  border: 1px solid var(--color-border-overlay);
+  border-radius: var(--radius-md);
+  background: var(--color-overlay);
+  box-shadow: var(--shadow-flyout);
+}
+.findbar > .i { color: var(--color-icon-secondary); }
+.findbar input { flex: 1; min-width: 0; height: 100%; padding: 0 var(--space-2); border: 0; background: transparent; outline: none; }
+.findbar .hits { color: var(--color-text-secondary); font-size: var(--font-size-caption); font-variant-numeric: tabular-nums; white-space: nowrap; padding-right: var(--space-1); }
+.findbar .divider { height: 16px; margin: 0 2px; }
+.findbar::after {
+  content: "";
+  position: absolute; left: var(--space-2); right: var(--space-2); bottom: -1px; height: 2px;
+  border-radius: var(--radius-full);
+  background: var(--color-accent);
+}
+.ticks { position: absolute; top: 0; bottom: 0; right: 11px; width: 4px; z-index: var(--z-page-overlay); pointer-events: none; }
+.ticks i { position: absolute; left: 0; width: 4px; height: 2px; background: #e8a200; }
+.ticks i.cur { background: var(--color-find-hit-current-outline); height: 3px; }
+
+/* ---------------------------------------------------------- Document page */
+/* Everything inside .pg is document content (what PDFium would render), not UI. */
+.pg {
+  position: relative;
+  flex: none;
+  width: 794px;
+  height: 1123px;
+  background: var(--color-page);
+  box-shadow: var(--shadow-page);
+  color: #1d1d1f;
+}
+.pg-render {
+  position: absolute; inset: 0;
+  padding: 64px 88px 72px;
+  background: var(--color-page);
+  font-family: Cambria, Georgia, "Times New Roman", serif;
+  font-size: 13.33px;
+  line-height: 1.5;
+  hyphens: auto;
+}
+.pg-render p { margin: 0 0 10px; text-align: justify; }
+.pg-render h1, .pg-render h2, .pg-render h3 { font-family: Calibri, Carlito, "Segoe UI", sans-serif; color: #1f3b57; margin: 0; }
+.pg-render h2 { font-size: 21px; line-height: 28px; margin: 18px 0 10px; font-weight: 700; }
+.pg-render h3 { font-size: 15.5px; line-height: 22px; margin: 14px 0 6px; font-weight: 700; }
+.pg-render .num { display: inline-block; min-width: 34px; }
+.running { display: flex; justify-content: space-between; padding-bottom: 6px; margin-bottom: 18px; border-bottom: 0.75px solid #9aa4ae; font-family: Calibri, Carlito, "Segoe UI", sans-serif; font-size: 11.5px; color: #5c6670; }
+.folio { position: absolute; left: 0; right: 0; bottom: 40px; text-align: center; font-family: Calibri, Carlito, "Segoe UI", sans-serif; font-size: 12px; color: #5c6670; }
+.footnote { position: absolute; left: 88px; right: 88px; bottom: 76px; padding-top: 6px; border-top: 0.75px solid #9aa4ae; font-size: 11px; line-height: 1.4; color: #3a3f45; }
+figure { margin: 14px 0 12px; }
+figcaption { font-size: 12px; line-height: 1.45; color: #3a3f45; margin-top: 6px; }
+figcaption b { font-family: Calibri, Carlito, "Segoe UI", sans-serif; color: #1f3b57; }
+table.doc { width: 100%; border-collapse: collapse; font-size: 12px; line-height: 1.35; margin: 8px 0 14px; }
+table.doc caption { caption-side: top; text-align: left; font-size: 12px; padding-bottom: 6px; color: #3a3f45; }
+table.doc th { font-family: Calibri, Carlito, "Segoe UI", sans-serif; text-align: left; color: #1f3b57; border-top: 1px solid #1f3b57; border-bottom: 0.75px solid #1f3b57; padding: 5px 6px; }
+table.doc td { padding: 4px 6px; border-bottom: 0.5px solid #d3d8dd; }
+table.doc td.n, table.doc th.n { text-align: right; font-variant-numeric: tabular-nums; }
+table.doc tr:last-child td { border-bottom: 1px solid #1f3b57; }
+.title-block { margin-top: 220px; }
+.title-block .kicker { font-family: Calibri, Carlito, "Segoe UI", sans-serif; font-size: 14px; color: #5c6670; margin-bottom: 14px; }
+.title-block h1 { font-size: 40px; line-height: 46px; font-weight: 700; margin-bottom: 14px; }
+.title-block .sub { font-family: Calibri, Carlito, "Segoe UI", sans-serif; font-size: 19px; color: #3a4d60; margin-bottom: 48px; }
+.title-block .who { font-size: 14px; line-height: 1.6; margin-bottom: 64px; }
+.abstract { border-left: 3px solid #1f3b57; padding-left: 16px; }
+.abstract h3 { margin-top: 0; }
+/* Find hits and selection are overlays, never filtered by Dark pages. */
+mark.hit { background: var(--color-find-hit); color: inherit; border-radius: var(--radius-xs); box-shadow: 0 0 0 1px transparent; }
+mark.hit.cur { background: var(--color-find-hit-current); box-shadow: 0 0 0 1px var(--color-find-hit-current-outline); }
+.mini mark.hit { background: transparent; box-shadow: none; }
+
+/* ----------------------------------------------------------- Organize grid */
+.organize { display: none; flex: 1; overflow: auto; background: var(--color-surface); scrollbar-width: thin; }
+.window[data-mode="organize"] .organize { display: block; }
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(calc(var(--size-grid-thumbnail-width) + var(--space-4)), 1fr));
+  gap: var(--space-8) var(--space-4);
+  max-width: 1600px;
+  margin: 0 auto;
+  padding: var(--space-6) var(--space-8) var(--space-12);
+}
+.gitem {
+  position: relative;
+  display: flex; flex-direction: column; align-items: center; gap: var(--space-2);
+  padding: var(--space-2);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-caption);
+}
+.gitem:hover, .gitem.is-hover { background: var(--color-fill-hover); }
+.gitem .mini { box-shadow: var(--shadow-page); }
+.gitem[aria-selected="true"] { background: var(--color-accent-subtle); }
+.gitem[aria-selected="true"] .lbl { color: var(--color-accent-text); font-weight: var(--font-weight-semibold); }
+.gitem[aria-selected="true"] .mini { outline: 2px solid var(--color-accent); outline-offset: 4px; }
+.badge {
+  position: absolute; top: 2px; right: 2px;
+  display: none; place-items: center;
+  width: 20px; height: 20px;
+  border-radius: var(--radius-full);
+  background: var(--color-accent);
+  color: var(--color-text-on-accent);
+  box-shadow: 0 0 0 2px var(--color-surface);
+}
+.gitem[aria-selected="true"] .badge { display: grid; }
+.pill {
+  position: absolute; top: 16px; left: 50%; transform: translateX(-50%);
+  display: none; gap: 2px; padding: 2px;
+  border: 1px solid var(--color-border-overlay);
+  border-radius: var(--radius-md);
+  background: var(--color-overlay);
+  box-shadow: var(--shadow-tooltip);
+}
+.gitem:hover .pill, .gitem.is-hover .pill { display: flex; }
+.insert-bar { position: absolute; top: 8px; bottom: 28px; left: -10px; width: 2px; border-radius: var(--radius-full); background: var(--color-accent); }
+
+/* ------------------------------------------------------------ Start screen */
+.start { display: none; flex: 1; overflow: auto; background: var(--color-surface); scrollbar-width: thin; }
+.window[data-view="start"] .start { display: block; }
+.window[data-view="start"] .sidebar,
+.window[data-view="start"] .stage,
+.window[data-view="start"] .organize { display: none; }
+.start-inner { max-width: 880px; padding: var(--space-12); }
+.brand { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-10); font-family: var(--font-family-display); font-size: var(--font-size-title); line-height: var(--line-height-title); font-weight: var(--font-weight-semibold); }
+.open-row { display: flex; align-items: center; gap: var(--space-4); margin-bottom: var(--space-12); color: var(--color-text-secondary); font-size: var(--font-size-body-large); }
+.recent-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); margin-bottom: var(--space-4); }
+.recent-head h2 { margin: 0; font-family: var(--font-family-display); font-size: var(--font-size-title); line-height: var(--line-height-title); font-weight: var(--font-weight-semibold); }
+.recent-head .field { width: 240px; padding-left: var(--space-2); }
+.recent-head .field .i { color: var(--color-icon-secondary); }
+.group-label { margin: var(--space-4) 0 var(--space-1); padding-left: var(--space-2); color: var(--color-text-secondary); font-size: var(--font-size-caption); line-height: var(--line-height-caption); font-weight: var(--font-weight-semibold); }
+.rf { list-style: none; margin: 0; padding: 0; }
+.rf li {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) 140px 72px 64px;
+  align-items: center;
+  gap: var(--space-4);
+  height: 52px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  transition: background-color var(--duration-fast) linear;
+}
+.rf li:hover { background: var(--color-fill-hover); }
+.rf .mini { width: 32px; height: 44px; box-shadow: var(--shadow-page); }
+.rf .name { font-weight: var(--font-weight-semibold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rf .path { color: var(--color-text-secondary); font-size: var(--font-size-caption); line-height: var(--line-height-caption); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rf .meta { color: var(--color-text-secondary); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rf .acts { display: flex; justify-content: flex-end; gap: 2px; }
+.rf li:not(:hover):not(:focus-within) .acts .ib:not([aria-pressed="true"]) { visibility: hidden; }
+.rf .acts .ib[aria-pressed="true"] { background: transparent; color: var(--color-icon-secondary); }
+.rf .acts .ib[aria-pressed="true"]::after { display: none; }
+.rf li.missing .name, .rf li.missing .mini { opacity: 0.5; }
+.rf li.missing .path { color: var(--color-danger); }
+
+/* --------------------------------------------------- Mockup control panel */
+.mock {
+  position: fixed;
+  right: 24px;
+  bottom: 20px;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border: 1px dashed var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-overlay);
+  box-shadow: var(--shadow-toast);
+  font-size: var(--font-size-caption);
+}
+.mock b { padding: 0 var(--space-2); color: var(--color-text-secondary); font-weight: var(--font-weight-semibold); }
+.mock button { height: var(--size-control-small); padding: 0 var(--space-2); border: 0; border-radius: var(--radius-sm); background: transparent; }
+.mock button:hover { background: var(--color-fill-hover); }
+.mock button[aria-pressed="true"] { background: var(--color-accent-subtle); color: var(--color-accent-text); font-weight: var(--font-weight-semibold); }
+.mock .divider { height: 16px; }
+.mock.min > :not(.mock-toggle) { display: none; }
+
+@media (max-width: 1100px) {
+  .seg.modes .lbl { font-size: 0; }
+}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-panel-left" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+    <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+    <symbol id="i-chevron-up" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></symbol>
+    <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></symbol>
+    <symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></symbol>
+    <symbol id="i-ellipsis" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></symbol>
+    <symbol id="i-text-cursor" viewBox="0 0 24 24"><path d="M17 22h-1a4 4 0 0 1-4-4V6a4 4 0 0 1 4-4h1"/><path d="M7 22h1a4 4 0 0 0 4-4v-1"/><path d="M7 2h1a4 4 0 0 1 4 4v1"/></symbol>
+    <symbol id="i-hand" viewBox="0 0 24 24"><path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></symbol>
+    <symbol id="i-rotate-cw" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></symbol>
+    <symbol id="i-rotate-ccw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></symbol>
+    <symbol id="i-book-open" viewBox="0 0 24 24"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
+    <symbol id="i-layout-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></symbol>
+    <symbol id="i-list-tree" viewBox="0 0 24 24"><path d="M21 12h-8"/><path d="M21 6H8"/><path d="M21 18h-8"/><path d="M3 6v4c0 1.1.9 2 2 2h3"/><path d="M3 10v6c0 1.1.9 2 2 2h3"/></symbol>
+    <symbol id="i-message-square" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></symbol>
+    <symbol id="i-highlighter" viewBox="0 0 24 24"><path d="m9 11-6 6v3h9l3-3"/><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/></symbol>
+    <symbol id="i-underline" viewBox="0 0 24 24"><path d="M6 4v6a6 6 0 0 0 12 0V4"/><path d="M4 20h16"/></symbol>
+    <symbol id="i-strikethrough" viewBox="0 0 24 24"><path d="M16 4H9a3 3 0 0 0-2.83 4"/><path d="M14 12a4 4 0 0 1 0 8H6"/><path d="M4 12h16"/></symbol>
+    <symbol id="i-sticky-note" viewBox="0 0 24 24"><path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8Z"/><path d="M15 3v4a2 2 0 0 0 2 2h4"/></symbol>
+    <symbol id="i-pen-line" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.38 3.62a1 1 0 0 1 3 3L7.37 18.64a2 2 0 0 1-.86.5l-2.87.84a.5.5 0 0 1-.62-.62l.84-2.87a2 2 0 0 1 .5-.86z"/></symbol>
+    <symbol id="i-square" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/></symbol>
+    <symbol id="i-type" viewBox="0 0 24 24"><path d="M4 7V4h16v3"/><path d="M9 20h6"/><path d="M12 4v16"/></symbol>
+    <symbol id="i-signature" viewBox="0 0 24 24"><path d="m21 17-2.16-1.87a.5.5 0 0 0-.84.37v.5a1 1 0 0 1-1 1h-2a1 1 0 0 1-1-1c0-2.55-4-3.97-8.5-4a1 1 0 0 0 0 5c4.15 0 4.75-11.3 5.71-13.5a2.5 2.5 0 1 1 3.31 3.28"/><path d="M3 21h18"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/></symbol>
+    <symbol id="i-redo" viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13"/></symbol>
+    <symbol id="i-file-plus" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M9 15h6"/><path d="M12 18v-6"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="14" height="14" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2"/><path d="M10 11v6"/><path d="M14 11v6"/></symbol>
+    <symbol id="i-file-output" viewBox="0 0 24 24"><path d="M4.23 20.93A2 2 0 0 0 6 22h12a2 2 0 0 0 2-2V8a2.4 2.4 0 0 0-.7-1.7l-3.6-3.6A2.4 2.4 0 0 0 14 2H6a2 2 0 0 0-2 2v3.13"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="m5 11-3 3"/><path d="m5 17-3-3h10"/></symbol>
+    <symbol id="i-scissors" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><path d="M8.12 8.12 12 12"/><path d="M20 4 8.12 15.88"/><circle cx="6" cy="18" r="3"/><path d="M14.8 14.8 20 20"/></symbol>
+    <symbol id="i-folder-open" viewBox="0 0 24 24"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></symbol>
+    <symbol id="i-case" viewBox="0 0 24 24"><path d="m3 15 4-8 4 8"/><path d="M4 13h6"/><circle cx="18" cy="12" r="3"/><path d="M21 9v6"/></symbol>
+    <symbol id="i-whole-word" viewBox="0 0 24 24"><circle cx="7" cy="12" r="3"/><path d="M10 9v6"/><circle cx="17" cy="12" r="3"/><path d="M14 7v8"/><path d="M22 17v1c0 .5-.5 1-1 1H3c-.5 0-1-.5-1-1v-1"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21"/></symbol>
+    <symbol id="i-recto" viewBox="0 0 24 24"><path d="M11 5.5 4.6 4.1A1 1 0 0 0 3.4 5.1v13.2a1 1 0 0 0 .8 1l6.8 1.5"/><path d="M13 5.5l6.4-1.4a1 1 0 0 1 1.2 1v13.2a1 1 0 0 1-.8 1L13 20.8z" fill="currentColor"/></symbol>
+  </defs>
+</svg>
+
+<div class="window" id="win" data-view="reader" data-mode="read" data-sidebar="open">
+
+  <!-- Title bar: tabs + caption buttons. In the app, empty areas are drag regions. -->
+  <header class="titlebar">
+    <div class="tabs" role="tablist" aria-label="Open documents" id="tabs"></div>
+    <button class="ib sm newtab" aria-label="New tab" data-tip="New tab  Ctrl+T"><svg class="i i16"><use href="#i-plus"/></svg></button>
+    <div class="drag" data-tauri-drag-region></div>
+    <div class="caption">
+      <button aria-label="Minimize">&#xE921;</button>
+      <button aria-label="Maximize">&#xE922;</button>
+      <button class="close" aria-label="Close">&#xE8BB;</button>
+    </div>
+  </header>
+
+  <!-- Toolbar -->
+  <div class="toolbar" role="toolbar" aria-label="Document">
+    <button class="ib" id="sidebarToggle" aria-pressed="true" aria-label="Sidebar" data-tip="Sidebar  F4"><svg class="i"><use href="#i-panel-left"/></svg></button>
+    <div class="seg modes" role="radiogroup" aria-label="Mode" id="modes">
+      <button role="radio" aria-checked="true" data-mode="read" data-tip="Read  Alt+1"><span class="lbl" data-text="Read"><span>Read</span></span></button>
+      <button role="radio" aria-checked="false" data-mode="annotate" data-tip="Annotate  Alt+2"><span class="lbl" data-text="Annotate"><span>Annotate</span></span></button>
+      <button role="radio" aria-checked="false" data-mode="organize" data-tip="Organize  Alt+3"><span class="lbl" data-text="Organize"><span>Organize</span></span></button>
+    </div>
+    <span class="divider"></span>
+
+    <!-- Read tools -->
+    <div class="tb-group" data-mode-tools="read">
+      <div class="seg icons" role="radiogroup" aria-label="Pointer">
+        <button role="radio" aria-checked="true" aria-label="Select text" data-tip="Select text  V"><svg class="i"><use href="#i-text-cursor"/></svg></button>
+        <button role="radio" aria-checked="false" aria-label="Hand" data-tip="Hand  H"><svg class="i"><use href="#i-hand"/></svg></button>
+      </div>
+      <button class="ib" aria-label="Rotate view" data-tip="Rotate view  Ctrl+Shift+Plus"><svg class="i"><use href="#i-rotate-cw"/></svg></button>
+      <button class="ib" aria-label="Page layout" data-tip="Page layout"><svg class="i"><use href="#i-book-open"/></svg></button>
+      <button class="ib" id="darkPages" aria-pressed="false" aria-label="Dark pages" data-tip="Dark pages"><svg class="i"><use href="#i-moon"/></svg></button>
+    </div>
+
+    <!-- Annotate tools -->
+    <div class="tb-group" data-mode-tools="annotate">
+      <div class="split">
+        <button class="ib" aria-pressed="true" aria-label="Highlight" data-tip="Highlight  H"><svg class="i"><use href="#i-highlighter"/></svg><span class="colorbar" style="background:var(--annot-yellow)"></span></button>
+        <button class="ib chev" aria-label="Highlight color"><svg class="i i16"><use href="#i-chevron-down"/></svg></button>
+      </div>
+      <button class="ib" aria-label="Underline" data-tip="Underline  U"><svg class="i"><use href="#i-underline"/></svg></button>
+      <button class="ib" aria-label="Strikeout" data-tip="Strikeout  K"><svg class="i"><use href="#i-strikethrough"/></svg></button>
+      <button class="ib" aria-label="Note" data-tip="Note  N"><svg class="i"><use href="#i-sticky-note"/></svg></button>
+      <button class="ib" aria-label="Pen" data-tip="Pen  P"><svg class="i"><use href="#i-pen-line"/></svg></button>
+      <div class="split">
+        <button class="ib" aria-label="Rectangle" data-tip="Rectangle  R"><svg class="i"><use href="#i-square"/></svg></button>
+        <button class="ib chev" aria-label="More shapes"><svg class="i i16"><use href="#i-chevron-down"/></svg></button>
+      </div>
+      <button class="ib" aria-label="Text box" data-tip="Text box  T"><svg class="i"><use href="#i-type"/></svg></button>
+      <button class="ib" aria-label="Signature" data-tip="Signature  S"><svg class="i"><use href="#i-signature"/></svg></button>
+      <span class="divider"></span>
+      <div class="swatches" role="radiogroup" aria-label="Highlight color">
+        <button class="swatch" role="radio" aria-checked="true" aria-label="Yellow"><i style="background:var(--annot-yellow)"></i></button>
+        <button class="swatch" role="radio" aria-checked="false" aria-label="Green"><i style="background:var(--annot-green)"></i></button>
+        <button class="swatch" role="radio" aria-checked="false" aria-label="Blue"><i style="background:var(--annot-blue)"></i></button>
+        <button class="swatch" role="radio" aria-checked="false" aria-label="Pink"><i style="background:var(--annot-pink)"></i></button>
+        <button class="swatch" role="radio" aria-checked="false" aria-label="Orange"><i style="background:var(--annot-orange)"></i></button>
+        <button class="swatch" role="radio" aria-checked="false" aria-label="Purple"><i style="background:var(--annot-purple)"></i></button>
+      </div>
+      <span class="divider"></span>
+      <button class="ib" aria-label="Undo" data-tip="Undo  Ctrl+Z"><svg class="i"><use href="#i-undo"/></svg></button>
+      <button class="ib" aria-label="Redo" disabled data-tip="Redo  Ctrl+Y"><svg class="i"><use href="#i-redo"/></svg></button>
+    </div>
+
+    <!-- Organize tools -->
+    <div class="tb-group" data-mode-tools="organize">
+      <div class="split">
+        <button class="ib" aria-label="Insert blank page" data-tip="Insert blank page"><svg class="i"><use href="#i-file-plus"/></svg></button>
+        <button class="ib chev" aria-label="More insert options"><svg class="i i16"><use href="#i-chevron-down"/></svg></button>
+      </div>
+      <button class="ib" aria-label="Rotate left" data-tip="Rotate left  Shift+R"><svg class="i"><use href="#i-rotate-ccw"/></svg></button>
+      <button class="ib" aria-label="Rotate right" data-tip="Rotate right  R"><svg class="i"><use href="#i-rotate-cw"/></svg></button>
+      <button class="ib" aria-label="Duplicate" data-tip="Duplicate"><svg class="i"><use href="#i-copy"/></svg></button>
+      <button class="ib" aria-label="Delete pages" data-tip="Delete pages  Delete"><svg class="i"><use href="#i-trash"/></svg></button>
+      <button class="ib" aria-label="Extract pages" data-tip="Extract pages"><svg class="i"><use href="#i-file-output"/></svg></button>
+      <button class="ib" aria-label="Split document" data-tip="Split document"><svg class="i"><use href="#i-scissors"/></svg></button>
+      <span class="divider"></span>
+      <button class="ib" aria-label="Undo" disabled data-tip="Undo  Ctrl+Z"><svg class="i"><use href="#i-undo"/></svg></button>
+      <button class="ib" aria-label="Redo" disabled data-tip="Redo  Ctrl+Y"><svg class="i"><use href="#i-redo"/></svg></button>
+    </div>
+
+    <div class="tb-spacer"></div>
+
+    <!-- View controls (Read, Annotate) -->
+    <div class="tb-group" data-mode-tools="read annotate">
+      <button class="ib" aria-label="Previous page" data-tip="Previous page  PgUp"><svg class="i"><use href="#i-arrow-up"/></svg></button>
+      <button class="ib" aria-label="Next page" data-tip="Next page  PgDn"><svg class="i"><use href="#i-arrow-down"/></svg></button>
+      <label class="field page-input" data-tip="Go to page  Ctrl+G" style="position:relative"><input value="3" aria-label="Page number" inputmode="numeric"></label>
+      <span class="of">of 24</span>
+      <span class="divider"></span>
+      <button class="ib" aria-label="Zoom out" data-tip="Zoom out  Ctrl+Minus"><svg class="i"><use href="#i-minus"/></svg></button>
+      <label class="field zoom-box"><input value="100%" aria-label="Zoom"><span class="ib sm" aria-hidden="true"><svg class="i i16"><use href="#i-chevron-down"/></svg></span></label>
+      <button class="ib" aria-label="Zoom in" data-tip="Zoom in  Ctrl+Plus"><svg class="i"><use href="#i-plus"/></svg></button>
+      <span class="divider"></span>
+      <button class="ib tip-end" id="findToggle" aria-pressed="true" aria-label="Find" data-tip="Find  Ctrl+F"><svg class="i"><use href="#i-search"/></svg></button>
+    </div>
+
+    <!-- Organize right zone -->
+    <div class="tb-group" data-mode-tools="organize">
+      <span class="count">2 of 24 selected</span>
+      <span class="divider"></span>
+      <div class="slider" aria-label="Thumbnail size">
+        <svg class="i i16"><use href="#i-image"/></svg>
+        <span class="track" role="slider" tabindex="0" aria-label="Thumbnail size" aria-valuemin="96" aria-valuemax="320" aria-valuenow="176"><span class="fill"></span><span class="thumb"></span></span>
+        <svg class="i i20"><use href="#i-image"/></svg>
+      </div>
+    </div>
+
+    <button class="ib tip-end" aria-label="More" data-tip="More"><svg class="i"><use href="#i-ellipsis"/></svg></button>
+  </div>
+
+  <!-- Body -->
+  <div class="body">
+    <aside class="sidebar" aria-label="Pages">
+      <div class="sb-head">
+        <div class="seg icons" role="radiogroup" aria-label="Sidebar view">
+          <button role="radio" aria-checked="true" aria-label="Thumbnails" data-tip="Thumbnails"><svg class="i i16"><use href="#i-layout-grid"/></svg></button>
+          <button role="radio" aria-checked="false" aria-label="Outline" data-tip="Outline"><svg class="i i16"><use href="#i-list-tree"/></svg></button>
+          <button role="radio" aria-checked="false" aria-label="Comments" data-tip="Comments"><svg class="i i16"><use href="#i-message-square"/></svg></button>
+        </div>
+        <span class="sb-title">Thumbnails</span>
+      </div>
+      <div class="thumbs" id="thumbs"></div>
+    </aside>
+
+    <div class="stage">
+      <main class="canvas" id="canvas" tabindex="0" aria-label="Document">
+        <div class="pages" id="pages"></div>
+      </main>
+      <div class="ticks" id="ticks" aria-hidden="true"></div>
+      <div class="findbar" role="search" aria-label="Find in document">
+        <svg class="i i16"><use href="#i-search"/></svg>
+        <input value="retrofit" aria-label="Find in document" placeholder="Find in document">
+        <span class="hits" aria-live="polite">3 of 14</span>
+        <button class="ib sm" aria-pressed="false" aria-label="Match case" data-tip="Match case"><svg class="i i16"><use href="#i-case"/></svg></button>
+        <button class="ib sm" aria-pressed="false" aria-label="Whole word" data-tip="Whole word"><svg class="i i16"><use href="#i-whole-word"/></svg></button>
+        <span class="divider"></span>
+        <button class="ib sm" aria-label="Previous result" data-tip="Previous  Shift+F3"><svg class="i i16"><use href="#i-chevron-up"/></svg></button>
+        <button class="ib sm" aria-label="Next result" data-tip="Next  F3"><svg class="i i16"><use href="#i-chevron-down"/></svg></button>
+        <button class="ib sm tip-end" aria-label="Close find" data-tip="Close  Esc"><svg class="i i16"><use href="#i-x"/></svg></button>
+      </div>
+    </div>
+
+    <section class="organize" aria-label="Pages">
+      <div class="grid" id="grid" role="listbox" aria-multiselectable="true" aria-label="Pages"></div>
+    </section>
+
+    <section class="start" aria-label="Start">
+      <div class="start-inner">
+        <div class="brand"><svg class="i" style="width:28px;height:28px;stroke-width:1.6;color:var(--color-accent)"><use href="#i-recto"/></svg>Recto</div>
+        <div class="open-row">
+          <button class="btn primary lg"><svg class="i i20"><use href="#i-folder-open"/></svg>Open file…</button>
+          <span>Or drop PDFs anywhere in this window.</span>
+        </div>
+        <div class="recent-head">
+          <h2>Recent files</h2>
+          <label class="field"><svg class="i i16"><use href="#i-search"/></svg><input placeholder="Filter recent files" aria-label="Filter recent files"></label>
+        </div>
+        <div class="group-label">Pinned</div>
+        <ul class="rf" id="pinned"></ul>
+        <div class="group-label">Recent</div>
+        <ul class="rf" id="recent"></ul>
+      </div>
+    </section>
+  </div>
+</div>
+
+<div class="mock" id="mock" role="group" aria-label="Mockup controls">
+  <button class="mock-toggle" id="mockToggle" aria-label="Collapse mockup controls"><b>Mockup</b></button>
+  <span class="divider"></span>
+  <button data-state="reader" aria-pressed="true">Reader</button>
+  <button data-state="start" aria-pressed="false">Start screen</button>
+  <button data-state="organize" aria-pressed="false">Organize</button>
+  <span class="divider"></span>
+  <button id="themeBtn" aria-pressed="false">Dark theme</button>
+</div>
+
+<script>
+/* ------------------------------------------------------------------ Data */
+const RUN_L = "Thermal retrofit of timber-frame housing";
+const RUN_R = "Interim report, December 2026";
+
+const P = [
+  "Most of the houses in the sample were built between 1958 and 1974 with a platform timber frame, a brick outer leaf and 50 mm of mineral wool between the studs. The original vapour control layer is polyethylene sheet stapled to the studs, and in every house we opened it had been perforated many times by later electrical and plumbing work.",
+  "Occupants were asked to keep their usual routines during the monitoring periods, apart from the two coheating weeks, and to record any window opening that lasted longer than an hour. Diaries were returned for eleven of the twelve houses; the twelfth household recorded openings on a shared calendar instead, which we transcribed.",
+  "Internal temperature and relative humidity were logged every five minutes in the living room, the main bedroom and the coldest room identified by thermal imaging. External conditions came from a weather station mounted on the roof of the community hall, no more than 1.2 km from any house.",
+  "The cost figures include materials, labour and making good, but exclude scaffolding where it was shared with roof repairs that the owners had already planned. They are the prices paid in 2025 and have not been adjusted for inflation.",
+  "Moisture content in the bottom plate was measured with resistance pins at four points per house, twice before the work and monthly afterwards. None of the readings since the retrofit has exceeded 18 per cent, the threshold above which we would expect decay to begin.",
+  "We did not find a consistent relationship between the age of a house and its baseline heat loss once floor area was taken into account. Workmanship in the original build, and the number of later alterations, mattered more than the year of construction.",
+  "Households were interviewed at the start of the project and again three months after the work was finished. The second interviews covered comfort, noise, condensation and the disruption caused by the work itself, which several households described as the main reason they had delayed similar improvements in the past.",
+  "The ventilation strategy was reviewed for each house after the airtightness work. Where the measured air permeability fell below 5 m³/(h·m²), continuous extract fans were fitted in the kitchen and bathroom and trickle vents were added to the windows of habitable rooms.",
+];
+
+function mark(text, ids) {
+  // Wrap "retrofit" occurrences; ids maps occurrence index -> "hit" | "hit cur".
+  let n = 0;
+  return text.replace(/retrofit/gi, m => {
+    const cls = ids && ids[n++];
+    return cls ? `<mark class="${cls}">${m}</mark>` : m;
+  });
+}
+
+function running(withHit) {
+  return `<div class="running"><span>${withHit ? mark(RUN_L, ["hit"]) : RUN_L}</span><span>${RUN_R}</span></div>`;
+}
+function folio(n) { return `<div class="folio">${n}</div>`; }
+
+function chartSVG() {
+  const before = [312, 244, 286, 371, 228, 259, 241, 297, 352, 205, 338, 233];
+  const after =  [196, 168, 181, 203, 151, 170, 158, 184, 199, 139, 192, 165];
+  const W = 618, H = 236, L = 44, B = 30, T = 12, R = 8;
+  const ph = H - B - T, pw = W - L - R, max = 400;
+  const y = v => T + ph - v / max * ph;
+  let s = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Bar chart of heat loss coefficient per house before and after retrofit" style="display:block;font-family:Calibri,Carlito,'Segoe UI',sans-serif;font-size:11px">`;
+  for (let v = 0; v <= max; v += 100) {
+    s += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="${v ? '#dde2e7' : '#5c6670'}" stroke-width="${v ? 0.75 : 1}"/>`;
+    s += `<text x="${L - 8}" y="${y(v) + 4}" text-anchor="end" fill="#5c6670">${v}</text>`;
+  }
+  s += `<text transform="translate(11 ${T + ph / 2}) rotate(-90)" text-anchor="middle" fill="#3a3f45">HLC (W/K)</text>`;
+  const gw = pw / before.length, bw = 15;
+  before.forEach((b, i) => {
+    const x = L + i * gw + gw / 2;
+    const a = after[i];
+    s += `<rect x="${x - bw - 1}" y="${y(b)}" width="${bw}" height="${y(0) - y(b)}" fill="#a9b4bf"/>`;
+    s += `<rect x="${x + 1}" y="${y(a)}" width="${bw}" height="${y(0) - y(a)}" fill="#2c5e8c"/>`;
+    s += `<line x1="${x - bw / 2 - 1}" x2="${x - bw / 2 - 1}" y1="${y(b + 14)}" y2="${y(b - 14)}" stroke="#3a3f45" stroke-width="0.75"/>`;
+    s += `<line x1="${x + bw / 2 + 1}" x2="${x + bw / 2 + 1}" y1="${y(a + 9)}" y2="${y(a - 9)}" stroke="#3a3f45" stroke-width="0.75"/>`;
+    s += `<text x="${x}" y="${H - 12}" text-anchor="middle" fill="#3a3f45">H${String(i + 1).padStart(2, "0")}</text>`;
+  });
+  s += `<rect x="${W - 196}" y="${T + 2}" width="10" height="10" fill="#a9b4bf"/><text x="${W - 181}" y="${T + 11}" fill="#3a3f45">Before</text>`;
+  s += `<rect x="${W - 124}" y="${T + 2}" width="10" height="10" fill="#2c5e8c"/><text x="${W - 109}" y="${T + 11}" fill="#3a3f45">After retrofit</text>`;
+  return s + `</svg>`;
+}
+
+const TABLE = `
+<table class="doc">
+  <caption><b style="font-family:Calibri,Carlito,'Segoe UI',sans-serif;color:#1f3b57">Table 1.</b> Measures installed and installed cost per house</caption>
+  <thead><tr><th>House</th><th>Walls</th><th>Floor junction</th><th>Windows</th><th class="n">n50 after</th><th class="n">Cost (€)</th></tr></thead>
+  <tbody>
+    <tr><td>H01</td><td>Internal wood fibre, 60 mm</td><td>Sealed, taped</td><td>Kept, draught-stripped</td><td class="n">4.6</td><td class="n">18 400</td></tr>
+    <tr><td>H02</td><td>Blown cellulose</td><td>Sealed, taped</td><td>Replaced, triple</td><td class="n">3.2</td><td class="n">26 900</td></tr>
+    <tr><td>H03</td><td>Internal wood fibre, 60 mm</td><td>Sealed</td><td>Kept, draught-stripped</td><td class="n">4.9</td><td class="n">17 750</td></tr>
+    <tr><td>H04</td><td>External EPS, 100 mm</td><td>Sealed, taped</td><td>Replaced, triple</td><td class="n">3.8</td><td class="n">34 100</td></tr>
+    <tr><td>H05</td><td>Blown cellulose</td><td>Sealed</td><td>Secondary glazing</td><td class="n">4.4</td><td class="n">15 300</td></tr>
+    <tr><td>H06</td><td>Internal wood fibre, 80 mm</td><td>Sealed, taped</td><td>Kept, draught-stripped</td><td class="n">4.0</td><td class="n">21 650</td></tr>
+  </tbody>
+</table>`;
+
+function page(n) {
+  let inner = "";
+  if (n === 1) {
+    inner = `
+      <div class="title-block">
+        <div class="kicker">Northfield Building Performance Group · Report NBPG-26-07</div>
+        <h1>${mark("Thermal retrofit of timber-frame housing", ["hit"])}</h1>
+        <div class="sub">Interim report on twelve monitored houses</div>
+        <div class="who">Maryam Okafor, Jonas Lindqvist and Alba Reyes<br>December 2026</div>
+        <div class="abstract"><h3>Summary</h3><p>${mark("We measured the heat loss of twelve occupied timber-frame houses before and after a package of insulation and airtightness work. The retrofit reduced whole-house heat loss by 36 per cent on average, at a median installed cost of €19 800 per house. Air leakage at the junction of the ground floor and external walls was the largest single source of avoidable loss.", ["hit"])}</p></div>
+      </div>`;
+  } else if (n === 2) {
+    inner = running() + `
+      <h3><span class="num">2.2</span>Occupancy and monitoring</h3>
+      <p>${P[1]}</p><p>${P[2]}</p><p>${P[0]}</p>
+      <h3><span class="num">2.3</span>Coheating tests</h3>
+      <p>Each house was heated electrically to a constant 21 °C with fan heaters controlled from a central logger, while mixing fans kept the air temperature even between rooms. Ventilation openings were sealed and the heating, hot water and cooking appliances were switched off at the consumer unit for the duration of the test.</p>
+      <p>The heat loss coefficient was calculated as the slope of a regression of daily mean heat input against the daily mean temperature difference between inside and outside. Solar gains were estimated from the measured south-facing irradiance and removed with a second regression term, following the approach in Appendix B.</p>
+      <p>${P[6]}</p><p>${P[3]}</p>` + folio(2);
+  } else if (n === 3) {
+    inner = running(true) + `
+      <h2><span class="num">3</span>Results</h2>
+      <h3><span class="num">3.1</span>Whole-house heat loss</h3>
+      <p>${mark("Coheating tests were repeated on all twelve houses in the winter after the retrofit, using the same heaters, sensors and analysis as the baseline campaign described in Section 2.3. Each test ran for at least fourteen days with the houses unoccupied and held at 21 °C.", ["hit"])}</p>
+      <p>${mark("Across the sample, the retrofit reduced the mean heat loss coefficient<sup>1</sup> from 268 W/K to 171 W/K, a reduction of 36 per cent (Figure 2). The spread between houses narrowed as well. The three worst-performing houses before the retrofit, H04, H09 and H11, improved the most, because their baseline losses were dominated by air leakage that the airtightness work addressed directly.", ["hit cur", "hit"])}</p>
+      <figure>${chartSVG()}<figcaption><b>Figure 2.</b> ${mark("Heat loss coefficient per house before and after retrofit, from coheating tests. Error bars show the 95 per cent confidence interval of the regression.", ["hit"])}</figcaption></figure>
+      <h3><span class="num">3.2</span>Airtightness</h3>
+      <p>Air permeability at 50 Pa fell from a mean of 11.8 to 4.1 m³/(h·m²). Table 1 lists the measures installed in each house and their cost. The largest single gain came from sealing the junction between the ground floor and the external walls, which had been left open behind skirting boards in nine of the twelve houses.</p>
+      <p>${P[7]}</p>
+      <div class="footnote"><sup>1</sup> Heat loss coefficient (HLC): the steady-state heat flow per kelvin of inside–outside temperature difference, in W/K.</div>` + folio(3);
+  } else if (n === 4) {
+    inner = running() + `<p>${P[4]}</p>` + TABLE + `<p>${P[3]}</p><h3><span class="num">3.3</span>Comfort and condensation</h3><p>${P[6]}</p><p>${P[5]}</p>` + folio(4);
+  } else {
+    const k = n % 4, a = P[n % P.length], b = P[(n + 3) % P.length], c = P[(n + 5) % P.length];
+    const sec = Math.min(9, 3 + Math.floor(n / 4));
+    if (k === 0) inner = running() + `<h2><span class="num">${sec}</span>${["Discussion", "Costs", "Moisture", "Occupants", "Ventilation", "Limitations"][n % 6]}</h2><p>${a}</p><p>${b}</p><p>${c}</p><p>${P[(n + 1) % P.length]}</p><p>${P[(n + 2) % P.length]}</p>` + folio(n);
+    else if (k === 1) inner = running() + `<p>${a}</p><figure>${chartSVG()}<figcaption><b>Figure ${n - 2}.</b> Monthly mean internal temperature against external temperature.</figcaption></figure><p>${b}</p><p>${c}</p>` + folio(n);
+    else if (k === 2) inner = running() + `<h3><span class="num">${sec}.${n % 3 + 1}</span>Detailed measurements</h3><p>${a}</p>` + TABLE + `<p>${b}</p><p>${c}</p>` + folio(n);
+    else inner = running() + `<p>${a}</p><p>${b}</p><h3><span class="num">${sec}.${n % 3 + 1}</span>Observations</h3><p>${c}</p><p>${P[(n + 1) % P.length]}</p><p>${P[(n + 6) % P.length]}</p><p>${P[(n + 4) % P.length]}</p>` + folio(n);
+  }
+  return `<div class="pg"><div class="pg-render">${inner}</div></div>`;
+}
+
+function mini(n, width) {
+  const s = width / 794;
+  return `<div class="mini" aria-hidden="true" style="width:${width}px;height:${Math.round(1123 * s)}px">${page(n).replace('class="pg"', `class="pg" style="transform:scale(${s})"`)}</div>`;
+}
+
+/* -------------------------------------------------------------- Rendering */
+const $ = id => document.getElementById(id);
+
+// Pages 2-4 in the continuous view (the rest would be virtualized).
+$("pages").innerHTML = [2, 3, 4].map(page).join("");
+$("pages").children[1].setAttribute("aria-label", "Page 3");
+
+// Sidebar thumbnails
+$("thumbs").innerHTML = Array.from({ length: 8 }, (_, i) =>
+  `<button class="thumb" ${i === 2 ? 'aria-current="page"' : ""} aria-label="Page ${i + 1}">${mini(i + 1, 120)}<span class="lbl">${i + 1}</span></button>`
+).join("");
+
+// Organize grid
+$("grid").innerHTML = Array.from({ length: 24 }, (_, i) => {
+  const n = i + 1, sel = n === 5 || n === 6, hover = n === 9;
+  return `<div class="gitem${hover ? " is-hover" : ""}" role="option" tabindex="${n === 5 ? 0 : -1}" aria-selected="${sel}" aria-label="Page ${n}">
+    ${mini(n, 176)}<span class="lbl">${n}</span>
+    <span class="badge"><svg class="i i16" style="width:14px;height:14px;stroke-width:3"><use href="#i-check"/></svg></span>
+    <span class="pill"><button class="ib sm" aria-label="Rotate left"><svg class="i i16"><use href="#i-rotate-ccw"/></svg></button><button class="ib sm" aria-label="Rotate right"><svg class="i i16"><use href="#i-rotate-cw"/></svg></button><button class="ib sm" aria-label="Delete page"><svg class="i i16"><use href="#i-trash"/></svg></button></span>
+    ${n === 13 ? '<span class="insert-bar"></span>' : ""}
+  </div>`;
+}).join("");
+
+// Recent files
+const files = [
+  { name: "Retrofit study 2026", path: "D:\\Reports\\Energy\\2026", when: "Today, 09:41", pages: 24, pin: true, pg: 1 },
+  { name: "Lease agreement Unit 4B", path: "C:\\Users\\Maryam\\Documents\\Flat", when: "Yesterday", pages: 12, pin: true, pg: 4 },
+  { name: "Invoice 2026-118", path: "C:\\Users\\Maryam\\Downloads", when: "Monday", pages: 2, pg: 5 },
+  { name: "Ventilation design guide, 3rd edition", path: "D:\\Library\\Building services", when: "12 Dec 2026", pages: 186, pg: 6 },
+  { name: "Board minutes November", path: "\\\\nas\\shared\\Housing co-op\\Minutes", when: "3 Dec 2026", pages: 7, pg: 7 },
+  { name: "Scan 2026-11-20 0932", path: "E:\\Scans", when: "20 Nov 2026", pages: 3, missing: true, pg: 8 },
+];
+const row = f => `<li class="${f.missing ? "missing" : ""}" tabindex="0">
+  ${mini(f.pg, 32)}
+  <div style="min-width:0"><div class="name">${f.name}</div><div class="path">${f.missing ? "File not found: " : ""}${f.path}</div></div>
+  <span class="meta">${f.when}</span>
+  <span class="meta">${f.pages} pages</span>
+  <span class="acts">${f.missing
+    ? `<button class="ib sm" aria-label="Remove from list" data-tip="Remove from list"><svg class="i i16"><use href="#i-x"/></svg></button>`
+    : `<button class="ib sm" aria-pressed="${!!f.pin}" aria-label="${f.pin ? "Unpin" : "Pin"}" data-tip="${f.pin ? "Unpin" : "Pin"}"><svg class="i i16"><use href="#i-pin"/></svg></button>`}
+    <button class="ib sm tip-end" aria-label="More" data-tip="More"><svg class="i i16"><use href="#i-ellipsis"/></svg></button></span>
+</li>`;
+$("pinned").innerHTML = files.filter(f => f.pin).map(row).join("");
+$("recent").innerHTML = files.filter(f => !f.pin).map(row).join("");
+
+// Tabs
+function renderTabs(view) {
+  const docTabs = `
+    <button class="tab" role="tab" aria-selected="true" title="D:\\Reports\\Energy\\2026\\Retrofit study 2026.pdf"><i class="sep"></i><span class="tab-label">Retrofit study 2026</span><span class="tab-close" aria-label="Close tab"><svg class="i i16"><use href="#i-x"/></svg></span></button>
+    <button class="tab" role="tab" aria-selected="false" aria-label="Lease agreement Unit 4B, unsaved changes" title="C:\\Users\\Maryam\\Documents\\Flat\\Lease agreement Unit 4B.pdf"><i class="sep"></i><span class="tab-label">Lease agreement Unit 4B</span><span class="tab-dot" aria-hidden="true"></span><span class="tab-close" aria-label="Close tab"><svg class="i i16"><use href="#i-x"/></svg></span></button>`;
+  const startTab = `<button class="tab" role="tab" aria-selected="true"><i class="sep"></i><span class="tab-label">Start</span><span class="tab-close" aria-label="Close tab"><svg class="i i16"><use href="#i-x"/></svg></span></button>`;
+  $("tabs").innerHTML = view === "start" ? startTab : docTabs;
+  document.title = (view === "start" ? "Start" : "Retrofit study 2026") + " – Recto (mockup)";
+}
+
+/* ---------------------------------------------------------- Find markers */
+$("ticks").innerHTML = [2, 3.4, 9.2, 10.1, 10.6, 11.4, 13.0, 15.5, 22, 37, 48, 61, 74, 88]
+  .map((t, i) => `<i class="${i === 2 ? "cur" : ""}" style="top:${t}%"></i>`).join("");
+
+/* -------------------------------------------------------------- Behavior */
+const win = $("win");
+function setMode(mode) {
+  win.dataset.mode = mode;
+  document.querySelectorAll("#modes button").forEach(b => b.setAttribute("aria-checked", b.dataset.mode === mode));
+}
+function setState(state) {
+  win.dataset.view = state === "start" ? "start" : "reader";
+  setMode(state === "organize" ? "organize" : "read");
+  renderTabs(win.dataset.view);
+  document.querySelectorAll(".mock [data-state]").forEach(b => b.setAttribute("aria-pressed", b.dataset.state === state));
+  if (state === "reader") scrollToPage3();
+}
+function scrollToPage3() {
+  const c = $("canvas"), p3 = $("pages").children[1];
+  c.scrollTop = p3.offsetTop - 64; // show the foot of page 2 and the gap
+  c.scrollLeft = (c.scrollWidth - c.clientWidth) / 2;
+}
+document.querySelectorAll("#modes button").forEach(b => b.addEventListener("click", () => {
+  setMode(b.dataset.mode);
+  document.querySelectorAll(".mock [data-state]").forEach(x => x.setAttribute("aria-pressed", x.dataset.state === (b.dataset.mode === "organize" ? "organize" : "reader")));
+}));
+document.querySelectorAll(".mock [data-state]").forEach(b => b.addEventListener("click", () => setState(b.dataset.state)));
+$("sidebarToggle").addEventListener("click", e => {
+  const open = win.dataset.sidebar !== "open";
+  win.dataset.sidebar = open ? "open" : "closed";
+  e.currentTarget.setAttribute("aria-pressed", open);
+});
+$("darkPages").addEventListener("click", e => {
+  const on = win.dataset.darkPages !== "true";
+  win.dataset.darkPages = on;
+  e.currentTarget.setAttribute("aria-pressed", on);
+});
+document.querySelectorAll(".seg:not(.modes), .swatches").forEach(g => g.addEventListener("click", e => {
+  const b = e.target.closest("[role=radio]");
+  if (!b || b.disabled) return;
+  g.querySelectorAll("[role=radio]").forEach(x => x.setAttribute("aria-checked", x === b));
+}));
+const mq = matchMedia("(prefers-color-scheme: dark)");
+function isDark() { return (document.documentElement.dataset.theme || (mq.matches ? "dark" : "light")) === "dark"; }
+function syncThemeBtn() { $("themeBtn").setAttribute("aria-pressed", isDark()); }
+$("themeBtn").addEventListener("click", () => { document.documentElement.dataset.theme = isDark() ? "light" : "dark"; syncThemeBtn(); });
+mq.addEventListener("change", syncThemeBtn);
+$("mockToggle").addEventListener("click", () => $("mock").classList.toggle("min"));
+
+// Allow ?state=start|organize|reader&theme=dark for screenshots.
+const q = new URLSearchParams(location.search);
+if (q.get("theme")) document.documentElement.dataset.theme = q.get("theme");
+syncThemeBtn();
+setState(q.get("state") || "reader");
+if (q.get("mode")) setMode(q.get("mode"));
+</script>
+</body>
+</html>
