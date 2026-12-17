@@ -105,9 +105,14 @@
   outline-offset: -2px;
 }
 
-/* The selected annotation: the accent bar the outline uses for its current entry. */
+/* The selected annotation: a selected sidebar row (DESIGN 6), with the
+   accent bar the outline uses for its current entry. */
 .selected .main {
-  background: var(--color-fill-selected);
+  background: var(--color-accent-subtle);
+}
+
+.entry.selected:hover .main {
+  background: var(--color-accent-subtle-hover);
 }
 
 .selected::before {
