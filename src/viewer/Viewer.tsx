@@ -30,8 +30,10 @@ import {
   type Anchor,
   type Layout,
 } from "./layout";
+import { PageLayers } from "./PageLayers";
 import { PageView, type PageOverlay } from "./PageView";
 import { ViewRenderer } from "./renderers";
+import { installTextSelection } from "./textSelection";
 import { useDevicePixelRatio } from "./useDevicePixelRatio";
 import { MIN_ZOOM, clampZoom, maxZoomFor, rotatedSize, stepZoom, wheelZoom } from "./zoom";
 import styles from "./Viewer.module.css";
@@ -46,10 +48,9 @@ interface ViewerProps {
   tabId: string;
   doc: DocumentInfo;
   view: ViewState;
-  overlay?: PageOverlay;
 }
 
-export function Viewer({ tabId, doc, view, overlay }: ViewerProps) {
+export function Viewer({ tabId, doc, view }: ViewerProps) {
   const patch = useViews((state) => state.patch);
   const darkPages = useSettings((state) => state.darkPages);
   const scroller = useRef<HTMLDivElement>(null);
@@ -70,6 +71,10 @@ export function Viewer({ tabId, doc, view, overlay }: ViewerProps) {
     [doc],
   );
   const brokenFound = useBrokenPages((state) => state.byDoc[doc.docId]);
+  const overlay = useCallback<PageOverlay>(
+    (props) => <PageLayers tabId={tabId} docId={doc.docId} {...props} />,
+    [tabId, doc.docId],
+  );
   // A layout effect, so the renderer is live again before the relayout effect
   // below asks it for renders after a (StrictMode) remount.
   useLayoutEffect(() => {
@@ -275,6 +280,8 @@ export function Viewer({ tabId, doc, view, overlay }: ViewerProps) {
     return () => window.clearTimeout(timer);
   }, [view.page, view.zoom, view.fit, view.rotation, doc.path, patch, setView, tabId]);
 
+  useEffect(() => installTextSelection(scroller.current!), []);
+
   // Ctrl+wheel and touchpad pinch zoom around the pointer.
   useEffect(() => {
     const element = scroller.current!;
@@ -417,6 +424,8 @@ export function Viewer({ tabId, doc, view, overlay }: ViewerProps) {
       tabIndex={0}
       aria-label={doc.fileName}
       data-viewer
+      data-tool={view.tool === "hand" || spaceHeld ? "hand" : "select"}
+      data-rotation={view.rotation}
       onScroll={scheduleSync}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}

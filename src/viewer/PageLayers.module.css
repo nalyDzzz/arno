@@ -1,0 +1,64 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Page overlays (ARCHITECTURE "Text layer", DESIGN.md 2.5 and 2.7). Lengths
+   are points times --s, the page's CSS pixels per point. */
+.layers {
+  position: absolute;
+  inset: 0;
+}
+
+/* ------------------------------------------------------------ Text layer */
+.text {
+  position: absolute;
+  inset: 0;
+  line-height: 1;
+  color: transparent;
+  user-select: text;
+  cursor: default;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  /* Selection paints over the page; keep it off the chrome's stacking. */
+  isolation: isolate;
+}
+
+.text > span {
+  position: absolute;
+  white-space: pre;
+  transform-origin: 0 0;
+  cursor: text;
+}
+
+.text ::selection {
+  background: var(--color-text-selection);
+  color: transparent;
+}
+
+.text br::selection {
+  background: transparent;
+}
+
+/* Covers the layer behind the spans while selecting, so moving over empty
+   space does not jump the selection (textSelection.ts). */
+.endOfContent {
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: -1;
+  display: block;
+  cursor: default;
+  user-select: none;
+}
+
+:global(.selecting) > .endOfContent {
+  top: 0;
+}
+
+/* Hand tool and Space-drag: the page pans instead of selecting. */
+[data-tool="hand"] .text {
+  pointer-events: none;
+  user-select: none;
+}
+
+@media (forced-colors: active) {
+  .text ::selection {
+    background: Highlight;
+  }
+}
