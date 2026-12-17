@@ -6,12 +6,11 @@ import { useState } from "react";
 import { Button, Segmented } from "../components/controls";
 import { Popover } from "../components/Popover";
 import type { Annotation, AnnotationPatch, DocumentInfo } from "../lib/api/types";
-import { changeAnnotation, flattenOne, lockedText, removeAnnotation } from "./actions";
+import { changeAnnotation, flattenOne, removeAnnotation } from "./actions";
 import { formatPdfDate } from "./dates";
 import { Swatches } from "./Swatches";
 import { useAnnotate } from "./store";
-import { annotationKind, FONT_SIZES, OPACITIES, STROKE_WIDTHS, toolForAnnotation, TOOLS } from "./tools";
-import { DEFAULT_STYLES } from "./tools";
+import { DEFAULT_STYLES, annotationKind, FONT_SIZES, OPACITIES, STROKE_WIDTHS, toolForAnnotation, TOOLS } from "./tools";
 import styles from "./Annotate.module.css";
 
 export function formatPoints(value: number) {
@@ -23,22 +22,21 @@ export function PropertiesPopover({
   doc,
   pageIndex,
   annotation,
-  styleLocked,
   anchor,
 }: {
   tabId: string;
   doc: Pick<DocumentInfo, "docId" | "permissions" | "needsRepair">;
   pageIndex: number;
   annotation: Annotation;
-  styleLocked: boolean;
   anchor: () => DOMRect | null;
 }) {
   const docId = doc.docId;
   const tool = toolForAnnotation(annotation);
   const info = tool ? TOOLS[tool] : null;
   const canEdit = doc.permissions.annotate && !doc.needsRepair && !annotation.readOnly;
-  const canStyle = canEdit && !styleLocked;
-  const lock = lockedText(annotation, styleLocked) ?? (!doc.permissions.annotate ? "The document's permissions don't allow changing comments." : null);
+  const canStyle = canEdit && annotation.editable.restyle;
+  const canComment = canEdit && annotation.editable.contents;
+  const lock = annotation.lockedReason;
   const [comment, setComment] = useState(annotation.contents);
   const close = () => useAnnotate.getState().setProperties(tabId, false);
 
@@ -57,7 +55,7 @@ export function PropertiesPopover({
 
   const saveComment = () => {
     const value = comment.replace(/\s+$/, "");
-    if (value !== annotation.contents && canEdit) void changeAnnotation(docId, pageIndex, annotation.id, { contents: value });
+    if (value !== annotation.contents && canComment) void changeAnnotation(docId, pageIndex, annotation.id, { contents: value });
   };
 
   const options = info?.options ?? [];
@@ -80,7 +78,7 @@ export function PropertiesPopover({
         {annotation.modified && <span className={styles.meta}>{formatPdfDate(annotation.modified)}</span>}
       </div>
       {lock && <p className={styles.lock}>{lock}</p>}
-      <div className={styles.propertyGrid}>
+      <div className={styles.propertyGrid} title={lock}>
         {options.includes("color") && info && (
           <>
             <span className={styles.propertyLabel}>Color</span>
@@ -89,6 +87,7 @@ export function PropertiesPopover({
               palette={info.palette}
               value={annotation.color ?? DEFAULT_STYLES.note.color}
               disabled={!canStyle}
+              disabledReason={lock}
               onChange={(color) => apply({ color })}
             />
           </>
@@ -163,8 +162,8 @@ export function PropertiesPopover({
               className={styles.commentField}
               rows={3}
               value={comment}
-              readOnly={!canEdit}
-              placeholder={canEdit ? "Add a comment" : ""}
+              readOnly={!canComment}
+              placeholder={canComment ? "Add a comment" : ""}
               onChange={(event) => setComment(event.target.value)}
               onBlur={saveComment}
             />
@@ -175,7 +174,9 @@ export function PropertiesPopover({
         {annotation.subtype === "Stamp" && (
           <Button
             disabled={!canEdit || !doc.permissions.modify}
-            data-tip="Paints the signature into the page content. It can't be moved afterwards, except by Undo."
+            data-tip={!canEdit ? lock : !doc.permissions.modify
+              ? "This document does not allow flattening."
+              : "Paints the signature into the page content. It can't be moved afterwards, except by Undo."}
             onClick={() => void flattenOne(docId, pageIndex, annotation.id, tabId)}
           >
             Flatten into page
@@ -186,6 +187,7 @@ export function PropertiesPopover({
           variant="subtle"
           className={styles.danger}
           disabled={!canEdit}
+          data-tip={!canEdit ? lock : undefined}
           onClick={() => void removeAnnotation(docId, pageIndex, annotation.id, tabId)}
         >
           Delete

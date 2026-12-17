@@ -8,14 +8,13 @@ import { useViews } from "../stores/views";
 import type { Rotation } from "../viewer/layout";
 import { changeAnnotation, flattenOne, removeAnnotation } from "./actions";
 import { clientToPage, hitAnnotation } from "./hit";
-import { isLocked, useAnnotate } from "./store";
-import { hexToColor, sameColor, toolForAnnotation, TOOLS } from "./tools";
-import { DEFAULT_STYLES } from "./tools";
+import { useAnnotate } from "./store";
+import { DEFAULT_STYLES, hexToColor, sameColor, toolForAnnotation, TOOLS } from "./tools";
 
 /** Opens an annotation's text (note, comment, text box) or its properties. */
 export function openAnnotation(tabId: string, page: number, annotation: Annotation, what: "edit" | "properties") {
   const store = useAnnotate.getState();
-  if (what === "edit" && annotation.subtype === "FreeText" && !annotation.readOnly) {
+  if (what === "edit" && annotation.subtype === "FreeText" && annotation.editable.contents) {
     store.setEditing(tabId, { kind: "textbox", page, at: { x: annotation.rect.x, y: annotation.rect.y }, id: annotation.id });
     return;
   }
@@ -47,7 +46,7 @@ export function annotationMenu(
 ): MenuEntry[] {
   const docId = doc.docId;
   const canEdit = doc.permissions.annotate && !doc.needsRepair && !annotation.readOnly;
-  const canStyle = canEdit && !isLocked(docId, annotation.id);
+  const canStyle = canEdit && annotation.editable.restyle;
   const tool = toolForAnnotation(annotation);
   const palette = tool ? TOOLS[tool].palette : [];
   const items: MenuEntry[] = [];
@@ -55,7 +54,8 @@ export function annotationMenu(
     items.push({
       id: "edit",
       label: editLabel(annotation),
-      disabled: annotation.subtype === "FreeText" && !canEdit,
+      disabled: !canEdit || !annotation.editable.contents,
+      title: annotation.lockedReason,
       onSelect: () => openAnnotation(tabId, page, annotation, "edit"),
     });
   }
@@ -70,6 +70,7 @@ export function annotationMenu(
         radio: true,
         checked: sameColor(annotation.color ?? DEFAULT_STYLES.note.color, color),
         disabled: !canStyle,
+        title: annotation.lockedReason,
         onSelect: () => {
           if (tool) useAnnotate.getState().setStyle(tool, { color });
           void changeAnnotation(docId, page, annotation.id, { color });
@@ -86,6 +87,7 @@ export function annotationMenu(
       id: "flatten",
       label: "Flatten into page",
       disabled: !canEdit || !doc.permissions.modify,
+      title: !canEdit ? annotation.lockedReason : "This document does not allow flattening.",
       onSelect: () => void flattenOne(docId, page, annotation.id, tabId),
     });
   }
@@ -97,6 +99,7 @@ export function annotationMenu(
       shortcut: "Delete",
       danger: true,
       disabled: !canEdit,
+      title: annotation.lockedReason,
       onSelect: () => void removeAnnotation(docId, page, annotation.id, tabId),
     },
   );

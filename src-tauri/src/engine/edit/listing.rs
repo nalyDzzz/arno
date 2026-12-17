@@ -228,6 +228,8 @@ impl Handle<'_> {
                 quads,
                 ink_paths,
                 in_reply_to,
+                editable: Default::default(),
+                locked_reason: Some("This annotation is locked or unsupported."),
                 read_only: !annotations::SUPPORTED.contains(&subtype.as_str())
                     || flags & (64 | 128 | 512) != 0,
                 subtype,

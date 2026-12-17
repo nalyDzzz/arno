@@ -3,7 +3,7 @@
 // and the style of each tool (saved between sessions, so the highlighter
 // keeps its last color).
 import { create } from "zustand";
-import type { DocId, Point } from "../lib/api/types";
+import type { Point } from "../lib/api/types";
 import { DEFAULT_STYLES, sanitizeStyles, type AnnotTool, type StyledTool, type ToolStyle } from "./tools";
 
 export interface AnnotationRef {
@@ -36,15 +36,12 @@ interface AnnotateState {
   styles: Record<StyledTool, ToolStyle>;
   /** The saved signature the Signature tool places. */
   signatureId: string | null;
-  /** Annotations the engine refused to restyle: `${docId}|${id}`. */
-  locked: Record<string, true>;
   setTool(tabId: string, tool: AnnotTool): void;
   select(tabId: string, selected: AnnotationRef | null, properties?: boolean): void;
   setEditing(tabId: string, editing: Editing | null): void;
   setProperties(tabId: string, open: boolean): void;
   setStyle(tool: StyledTool, patch: Partial<ToolStyle>): void;
   setSignature(id: string | null): void;
-  markLocked(docId: DocId, id: string): void;
   forgetTab(tabId: string): void;
   hydrate(saved: unknown): void;
 }
@@ -61,7 +58,6 @@ export const useAnnotate = create<AnnotateState>()((set) => {
     tabs: {},
     styles: DEFAULT_STYLES,
     signatureId: null,
-    locked: {},
     setTool: (tabId, tool) => patchTab(tabId, { tool, selected: null, editing: null, properties: false }),
     select: (tabId, selected, properties = false) =>
       patchTab(tabId, { selected, properties: selected ? properties : false }),
@@ -70,8 +66,6 @@ export const useAnnotate = create<AnnotateState>()((set) => {
     setStyle: (tool, patch) =>
       set((state) => ({ styles: { ...state.styles, [tool]: { ...state.styles[tool], ...patch } } })),
     setSignature: (signatureId) => set({ signatureId }),
-    markLocked: (docId, id) =>
-      set((state) => (state.locked[`${docId}|${id}`] ? state : { locked: { ...state.locked, [`${docId}|${id}`]: true } })),
     forgetTab: (tabId) =>
       set((state) => {
         if (!(tabId in state.tabs)) return state;
@@ -95,10 +89,6 @@ export function annotateFor(tabId: string): TabAnnotate {
 
 export function useTabAnnotate(tabId: string): TabAnnotate {
   return useAnnotate((state) => state.tabs[tabId] ?? EMPTY);
-}
-
-export function isLocked(docId: DocId, id: string) {
-  return Boolean(useAnnotate.getState().locked[`${docId}|${id}`]);
 }
 
 /** What is saved between sessions. */

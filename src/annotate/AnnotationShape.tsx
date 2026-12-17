@@ -5,8 +5,7 @@
 // enough to show what will land; the page bitmap is the real result.
 import type { Annotation, Point, Quad, Rect } from "../lib/api/types";
 import { arrowHead, mapPoint, quadPolygon } from "./geometry";
-import { colorCss } from "./tools";
-import { DEFAULT_STYLES } from "./tools";
+import { DEFAULT_STYLES, colorCss } from "./tools";
 
 const points = (list: readonly Point[]) => list.map((p) => `${round(p.x)},${round(p.y)}`).join(" ");
 

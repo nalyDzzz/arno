@@ -9,53 +9,13 @@ import {
   getSelection,
   updateAnnotation,
 } from "../lib/api";
-import type { Annotation, AnnotationPatch, AppError, DocId, NewAnnotation, Quad, Rect } from "../lib/api/types";
+import type { Annotation, AnnotationPatch, DocId, NewAnnotation, Quad, Rect } from "../lib/api/types";
 import { runEdit } from "../document/edit";
 import { existingPageEdits } from "../document/pageEdits";
-import { showToast } from "../stores/toasts";
 import { markupAnnotation } from "./build";
 import { selectedPageRanges, type PageRange } from "./textRange";
 import { useAnnotate, type AnnotationRef } from "./store";
 import type { MarkupTool } from "./tools";
-
-/** Why an annotation can't be changed, in the reader's words; null if it can. */
-export function lockedText(annotation: Pick<Annotation, "readOnly" | "subtype">, styleLocked = false): string | null {
-  const supported = [
-    "Highlight",
-    "Underline",
-    "StrikeOut",
-    "Squiggly",
-    "Text",
-    "Ink",
-    "Square",
-    "Circle",
-    "Line",
-    "FreeText",
-    "Stamp",
-  ];
-  if (annotation.readOnly) {
-    return supported.includes(annotation.subtype)
-      ? "This annotation is locked in the file, so Recto can't change, move or delete it."
-      : `Recto can't change this kind of annotation (${annotation.subtype}) yet. It stays in the file as it is.`;
-  }
-  if (styleLocked) {
-    return "This annotation was made in another app. Recto can move, resize or delete it and edit its comment, but its look stays as that app drew it.";
-  }
-  return null;
-}
-
-function refusal(docId: DocId, id: string | undefined) {
-  return (error: AppError) => {
-    if (error.code !== "unsupportedAnnotation") return false;
-    if (id) useAnnotate.getState().markLocked(docId, id);
-    showToast({
-      kind: "error",
-      key: `edit-${docId}`,
-      text: "This annotation was made in another app, so Recto can't restyle it. You can still move, resize or delete it.",
-    });
-    return true;
-  };
-}
 
 /**
  * Resolves once a mounted page's list includes a new annotation, so selecting
@@ -107,7 +67,6 @@ export async function addAnnotation(
 export function changeAnnotation(docId: DocId, page: number, id: string, patch: AnnotationPatch) {
   return runEdit(docId, () => updateAnnotation(docId, page, id, patch), {
     action: "annotate",
-    onError: refusal(docId, id),
   });
 }
 

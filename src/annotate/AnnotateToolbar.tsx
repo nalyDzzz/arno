@@ -20,6 +20,7 @@ import { formatPoints } from "./PropertiesPopover";
 import { useAnnotate, useTabAnnotate } from "./store";
 import { Swatches } from "./Swatches";
 import {
+  DEFAULT_STYLES,
   FONT_SIZES,
   OPACITIES,
   STROKE_WIDTHS,
@@ -34,7 +35,6 @@ import {
   type StyledTool,
   type ToolStyle,
 } from "./tools";
-import { DEFAULT_STYLES } from "./tools";
 import styles from "./AnnotateToolbar.module.css";
 
 function tip(tool: AnnotTool) {
@@ -119,7 +119,6 @@ function SplitTool({
 export function AnnotateToolbar({ tabId, doc }: { tabId: string; doc: DocumentInfo }) {
   const tab = useTabAnnotate(tabId);
   const styleMap = useAnnotate((state) => state.styles);
-  const locked = useAnnotate((state) => state.locked);
   const signatures = useSignatures((state) => state.items);
   const signatureId = useAnnotate((state) => state.signatureId);
   const edit = useEdits((state) => state.docs[doc.docId]);
@@ -196,15 +195,8 @@ export function AnnotateToolbar({ tabId, doc }: { tabId: string; doc: DocumentIn
     : tab.tool !== "select" && tab.tool !== "signature"
       ? tab.tool
       : null;
-  const editable =
-    !disabled && (!selection || (!selection.readOnly && !locked[`${doc.docId}|${selection.id}`]));
-  // Why the selection's style can't change, for the options' tooltips and clicks.
-  const lockReason =
-    !disabled && selection && !editable
-      ? selection.readOnly
-        ? "This annotation is locked in the file, so Recto can't change its style."
-        : "This annotation was made in another app, so Recto can't restyle it."
-      : undefined;
+  const editable = !disabled && (!selection || selection.editable.restyle);
+  const lockReason = selection?.lockedReason;
   const current: Partial<ToolStyle> | null = selection
     ? { color: selection.color ?? DEFAULT_STYLES.note.color, opacity: selection.opacity, strokeWidth: selection.strokeWidth, fontSize: selection.fontSize }
     : optionsTool
@@ -375,7 +367,7 @@ function ToolOptions({
             data-tip={lockReason}
             onClickCapture={() => disabled && explainLock(lockReason)}
           >
-            <Swatches label={`${what} color`} palette={info.palette} value={color} disabled={disabled} small onChange={(c) => onChange({ color: c })} />
+            <Swatches label={`${what} color`} palette={info.palette} value={color} disabled={disabled} disabledReason={lockReason} small onChange={(c) => onChange({ color: c })} />
           </div>
           <button
             ref={colorButton}

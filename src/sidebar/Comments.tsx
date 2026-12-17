@@ -5,13 +5,12 @@
 // ⋯ button or a right-click opens the annotation menu. A filter hides kinds.
 import { Ellipsis, ListFilter, MessageSquare, PenLine, Stamp } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
-import { changeAnnotation, lockedText, removeAnnotation } from "../annotate/actions";
+import { changeAnnotation, removeAnnotation } from "../annotate/actions";
 import { shortPdfDate, formatPdfDate } from "../annotate/dates";
 import { annotationMenu } from "../annotate/menus";
 import { setMode } from "../annotate/mode";
-import { annotateFor, isLocked, useAnnotate, useTabAnnotate } from "../annotate/store";
-import { colorCss, toolForAnnotation, TOOLS } from "../annotate/tools";
-import { DEFAULT_STYLES } from "../annotate/tools";
+import { annotateFor, useAnnotate, useTabAnnotate } from "../annotate/store";
+import { DEFAULT_STYLES, colorCss, toolForAnnotation, TOOLS } from "../annotate/tools";
 import { openContextMenu } from "../components/ContextMenu";
 import { Button, Icon, IconButton, cx } from "../components/controls";
 import { Menu, useMenu, type MenuEntry } from "../components/Menu";
@@ -159,7 +158,7 @@ export function Comments({ tabId, doc }: SidebarPanelProps) {
   };
 
   const startEdit = (annotation: Annotation) => {
-    if (!canEdit || annotation.readOnly || annotation.subtype === "Stamp") return;
+    if (!canEdit || !annotation.editable.contents || annotation.subtype === "Stamp") return;
     setEditing({ id: annotation.id, draft: annotation.contents });
   };
 
@@ -177,7 +176,7 @@ export function Comments({ tabId, doc }: SidebarPanelProps) {
         ? {
             ...item,
             label: annotation.contents ? "Edit text" : "Add text",
-            disabled: !canEdit || annotation.readOnly,
+            disabled: !canEdit || !annotation.editable.contents,
             onSelect: () => startEdit(annotation),
           }
         : item,
@@ -272,7 +271,7 @@ export function Comments({ tabId, doc }: SidebarPanelProps) {
               const text = commentText(annotation);
               const title = commentTitle(annotation);
               const date = shortPdfDate(annotation.modified, now);
-              const locked = lockedText(annotation, isLocked(doc.docId, annotation.id));
+              const locked = annotation.lockedReason;
               const swatch = annotation.subtype !== "Stamp";
               const onContext = (event: MouseEvent) =>
                 openContextMenu(event, "Annotation", menuFor(group.page, annotation));

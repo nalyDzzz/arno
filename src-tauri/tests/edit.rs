@@ -388,6 +388,8 @@ fn foreign_annotations_replies_and_repeated_incremental_save() {
         let note = annotations(&id, 0).await.pop().unwrap();
         assert_eq!(note.contents, "Check the water level.");
         assert_eq!(note.subtype, "Text");
+        assert!(note.editable.movable && note.editable.contents && !note.editable.restyle);
+        assert!(note.locked_reason.is_some());
         let mut reply = annotation("Text");
         reply.props.in_reply_to = Some(note.id.clone());
         let key = e
@@ -421,6 +423,7 @@ fn foreign_annotations_replies_and_repeated_incremental_save() {
         let id = open(&path).await;
         let link = annotations(&id, 0).await.pop().unwrap();
         assert!(link.read_only);
+        assert!(!link.editable.movable && !link.editable.contents && !link.editable.restyle);
         assert_eq!(
             e.delete_annotation(id.clone(), 0, link.id)
                 .await

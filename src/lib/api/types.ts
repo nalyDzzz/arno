@@ -278,6 +278,8 @@ export interface NewAnnotation extends AnnotationPatch {
   rect: Rect;
 }
 export interface Annotation extends Omit<AnnotationPatch, "color"> {
+  editable: { move: boolean; restyle: boolean; contents: boolean };
+  lockedReason?: string;
   id: string;
   subtype: string;
   readOnly: boolean;

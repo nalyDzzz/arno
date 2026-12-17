@@ -51,12 +51,24 @@ pub struct AnnotationPatch {
     pub image_png: Option<Vec<u8>>,
 }
 
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Editable {
+    #[serde(rename = "move")]
+    pub movable: bool,
+    pub restyle: bool,
+    pub contents: bool,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Annotation {
     pub id: String,
     pub subtype: String,
     pub read_only: bool,
+    pub editable: Editable,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub locked_reason: Option<&'static str>,
     pub rect: Rect,
     pub color: Option<[u8; 3]>,
     pub opacity: f32,
@@ -143,13 +155,49 @@ pub(super) fn graphics_style(da: &str, stroke: bool) -> (Option<f32>, Option<[u8
 }
 
 impl Editor {
-    fn annotation(
-        &self,
-        display: Display,
-        dict: &Dictionary,
-        id: String,
-        direct: bool,
-    ) -> Annotation {
+    fn access(&self, dict: &Dictionary, subtype: &str) -> (Editable, Option<&'static str>) {
+        let flags = self
+            .get(dict, b"F")
+            .and_then(|o| o.as_i64().ok())
+            .unwrap_or(0);
+        if !SUPPORTED.contains(&subtype) || flags & (64 | 128 | 512) != 0 {
+            return (
+                Editable::default(),
+                Some("This annotation is locked or unsupported."),
+            );
+        }
+        let foreign = !dict.has(b"RctStyle")
+            || dict.has(b"RC")
+            || dict.has(b"IC")
+            || self
+                .get(dict, b"BS")
+                .and_then(|o| o.as_dict().ok())
+                .is_some_and(|bs| {
+                    bs.has(b"D")
+                        || bs
+                            .get(b"S")
+                            .and_then(Object::as_name)
+                            .is_ok_and(|s| s != b"S")
+                })
+            || (subtype == "Stamp" && !dict.has(b"RectoImage"));
+        let contents = !foreign || (subtype != "FreeText" && !dict.has(b"RC"));
+        let reason = if !contents {
+            Some("Recto can move this annotation but cannot change its text or appearance.")
+        } else if foreign {
+            Some("Recto preserves the appearance created by another app.")
+        } else {
+            None
+        };
+        (
+            Editable {
+                movable: true,
+                restyle: !foreign,
+                contents,
+            },
+            reason,
+        )
+    }
+    fn annotation(&self, display: Display, dict: &Dictionary, id: String) -> Annotation {
         let get = |key: &[u8]| self.get(dict, key);
         let string = |key: &[u8]| get(key).map(string_value).unwrap_or_default();
         let number =
@@ -175,11 +223,12 @@ impl Editor {
             display_rect(display, get(b"Rect"))
         };
         let endings = get(b"LE").and_then(|o| o.as_array().ok());
-        let read_only =
-            direct || !SUPPORTED.contains(&subtype.as_str()) || flags & (64 | 128 | 512) != 0;
+        let (editable, locked_reason) = self.access(dict, &subtype);
         Annotation {
             id,
-            read_only,
+            read_only: !editable.movable,
+            editable,
+            locked_reason,
             subtype,
             rect,
             color: Some(rgb.unwrap_or_else(|| color(&numbers(get(b"C"))))),
@@ -557,7 +606,7 @@ impl Document {
                 )
             }
         };
-        let mut a = editor.annotation(display, &dict, editor.public_id(page, key), false);
+        let mut a = editor.annotation(display, &dict, editor.public_id(page, key));
         if a.read_only {
             return Err(unsupported_annotation());
         }
@@ -581,21 +630,7 @@ impl Document {
                 flatten::paint(editor, &mut change, page, &dict, display.rotation)?;
             }
         } else {
-            let foreign = updating
-                && (!dict.has(b"RctStyle")
-                    || dict.has(b"RC")
-                    || dict.has(b"IC")
-                    || editor
-                        .get(&dict, b"BS")
-                        .and_then(|o| o.as_dict().ok())
-                        .is_some_and(|bs| {
-                            bs.has(b"D")
-                                || bs
-                                    .get(b"S")
-                                    .and_then(Object::as_name)
-                                    .is_ok_and(|s| s != b"S")
-                        })
-                    || (a.subtype == "Stamp" && !dict.has(b"RectoImage")));
+            let foreign = updating && !a.editable.restyle;
             if foreign
                 && (patch.color.is_some()
                     || patch.opacity.is_some()
@@ -607,7 +642,7 @@ impl Document {
                     || patch.line_endings.is_some()
                     || patch.icon.is_some()
                     || patch.image_png.is_some()
-                    || (patch.contents.is_some() && (a.subtype == "FreeText" || dict.has(b"RC"))))
+                    || (patch.contents.is_some() && !a.editable.contents))
             {
                 return Err(unsupported_annotation());
             }
@@ -664,8 +699,37 @@ impl Document {
 
 impl Engine {
     pub async fn list_annotations(&self, doc_id: DocId, page: u32) -> Result<Vec<Annotation>> {
-        self.document(doc_id, move |doc| doc.list(page, false).map(|v| v.0))
-            .await
+        self.document(doc_id, move |doc| {
+            let (mut list, _) = doc.list(page, false)?;
+            // PDFium cannot inspect nested border styles or distinguish direct
+            // objects. Resolve those against the same object table used for edits.
+            if list.iter().any(|a| !a.read_only) {
+                let permitted = doc.permissions.annotate && !doc.needs_repair;
+                let editor = if permitted { doc.editor().ok() } else { None };
+                let objects: BTreeMap<_, _> = editor
+                    .into_iter()
+                    .flat_map(|e| {
+                        e.annots(page)
+                            .unwrap_or_default()
+                            .iter()
+                            .filter_map(move |o| {
+                                let key = o.as_reference().ok()?;
+                                Some((e.public_id(page, key), e.dict(key).ok()?))
+                            })
+                    })
+                    .collect();
+                for a in &mut list {
+                    if !permitted {
+                        a.locked_reason = Some("This document does not allow annotation changes.");
+                    } else if let (Some(e), Some(dict)) = (editor, objects.get(&a.id)) {
+                        (a.editable, a.locked_reason) = e.access(dict, &a.subtype);
+                    }
+                    a.read_only = !a.editable.movable;
+                }
+            }
+            Ok(list)
+        })
+        .await
     }
     pub async fn create_annotation(
         &self,
