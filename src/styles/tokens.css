@@ -91,6 +91,11 @@
   --color-accent-text: light-dark(#136a78, #8ad4df); /* links, accent labels */
   --color-accent-subtle: light-dark(#e2eff1, rgb(95 195 209 / 0.16)); /* selected rows */
   --color-accent-subtle-hover: light-dark(#d5e8eb, rgb(95 195 209 / 0.22));
+  /* Form fields on the page (FormLayer). The page stays white in both
+     themes, so these are page-relative, not theme-relative. */
+  --color-field: rgb(66 133 244 / 0.14);
+  --color-field-hover: rgb(66 133 244 / 0.1);
+  --color-field-required: rgb(196 43 28 / 0.7);
 
   /* Focus ring: 2px accent outline + 1px inner halo in the surface color. */
   --color-focus: light-dark(#136a78, #8ad4df);

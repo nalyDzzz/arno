@@ -30,6 +30,9 @@ import { openFind, useFind } from "../find/findSession";
 import { FOCUS_PAGE_INPUT } from "../app/events";
 import { AnnotateToolbar } from "../annotate/AnnotateToolbar";
 import { setMode } from "../annotate/mode";
+import { useUi } from "../app/ui";
+import { resetFields } from "../forms/actions";
+import { formFlattenBlocked } from "../forms/FormBar";
 import controls from "../components/controls.module.css";
 import styles from "./Toolbar.module.css";
 
@@ -239,10 +242,33 @@ function ZoomControl({ tabId, view }: { tabId: string; view: ViewState }) {
   );
 }
 
-function MoreMenu({ hasDocument, docId }: { hasDocument: boolean; docId?: string }) {
+function formItems(doc: DocumentInfo | undefined, highlight: boolean): MenuEntry[] {
+  if (!doc?.hasForm || doc.needsRepair) return [];
+  const canFill = doc.permissions.fillForms;
+  return [
+    { type: "separator", id: "s-form" },
+    {
+      id: "highlight-fields",
+      label: "Highlight form fields",
+      checked: highlight,
+      onSelect: () => useSettings.getState().setHighlightFields(!highlight),
+    },
+    { id: "reset-form", label: "Reset form", disabled: !canFill, onSelect: () => void resetFields(doc.docId) },
+    {
+      id: "flatten-form",
+      label: "Flatten form…",
+      disabled: !canFill || Boolean(formFlattenBlocked(doc)),
+      onSelect: () => useUi.getState().openDialog("flattenForm"),
+    },
+  ];
+}
+
+function MoreMenu({ hasDocument, doc }: { hasDocument: boolean; doc?: DocumentInfo }) {
+  const docId = doc?.docId;
   const menu = useMenu();
   const theme = useSettings((state) => state.theme);
   const darkPages = useSettings((state) => state.darkPages);
+  const highlightFields = useSettings((state) => state.highlightFields);
   const edit = useEdits((state) => (docId ? state.docs[docId] : undefined));
   const themes: [Theme, string][] = [
     ["system", "System theme"],
@@ -301,6 +327,7 @@ function MoreMenu({ hasDocument, docId }: { hasDocument: boolean; docId?: string
       disabled: !hasDocument,
       onSelect: () => runCommand("documentProperties"),
     },
+    ...formItems(doc, highlightFields),
     { type: "separator", id: "s1" },
     ...themes.map(
       ([value, label]): MenuEntry => ({
@@ -423,7 +450,7 @@ export function Toolbar({ tabId, doc, view }: { tabId: string; doc?: DocumentInf
         inert={!enabled}
         onClick={() => (findOpen ? dismissFind(tabId) : openFind(tabId))}
       />
-      <MoreMenu hasDocument={enabled} docId={doc?.docId} />
+      <MoreMenu hasDocument={enabled} doc={doc} />
       <span className="visually-hidden" aria-live="polite">
         {announce}
       </span>

@@ -21,7 +21,8 @@ function isTextField(element: Element): boolean {
 /**
  * Canvas keys (arrows, Space) belong to the document only when focus is on
  * the viewer or on nothing in particular; anywhere else they keep their
- * native meaning (buttons, lists, tabs, menus).
+ * native meaning (buttons, lists, tabs, menus). Form fields on the page
+ * (`data-field`) are widgets too: Space ticks a checkbox there.
  */
 export function describeFocus(element: Element | null): FocusInfo {
   if (!element || element === document.body || element === document.documentElement) {
@@ -30,7 +31,7 @@ export function describeFocus(element: Element | null): FocusInfo {
   const dialog = element.closest("[role=dialog]");
   return {
     inTextField: isTextField(element),
-    inWidget: !element.closest("[data-viewer]"),
+    inWidget: !element.closest("[data-viewer]") || Boolean(element.closest("[data-field]")),
     dialog: !dialog ? "none" : dialog.hasAttribute("data-tab-modal") ? "tab" : "window",
   };
 }

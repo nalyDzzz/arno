@@ -87,12 +87,20 @@ describe("recent files", () => {
 
 describe("settings and view helpers", () => {
   test("settings from disk are validated", () => {
-    expect(sanitizeSettings({ theme: "dark", sidebarWidth: 9999, darkPages: true })).toEqual({
+    expect(
+      sanitizeSettings({ theme: "dark", sidebarWidth: 9999, darkPages: true, highlightFields: true }),
+    ).toEqual({
       theme: "dark",
       sidebarWidth: 400,
       darkPages: true,
+      highlightFields: true,
     });
-    expect(sanitizeSettings(null)).toEqual({ theme: "system", sidebarWidth: 216, darkPages: false });
+    expect(sanitizeSettings(null)).toEqual({
+      theme: "system",
+      sidebarWidth: 216,
+      darkPages: false,
+      highlightFields: false,
+    });
     expect(clampSidebarWidth(100)).toBe(168);
   });
 

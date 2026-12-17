@@ -11,18 +11,22 @@ export interface Settings {
   theme: Theme;
   sidebarWidth: number;
   darkPages: boolean;
+  /** Tint fillable form fields (the form bar's "Highlight fields"). */
+  highlightFields: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
   theme: "system",
   sidebarWidth: SIDEBAR_DEFAULT,
   darkPages: false,
+  highlightFields: false,
 };
 
 interface SettingsState extends Settings {
   setTheme(theme: Theme): void;
   setSidebarWidth(width: number): void;
   setDarkPages(on: boolean): void;
+  setHighlightFields(on: boolean): void;
   hydrate(saved: unknown): void;
 }
 
@@ -41,6 +45,7 @@ export function sanitizeSettings(saved: unknown): Settings {
         ? clampSidebarWidth(value.sidebarWidth)
         : SIDEBAR_DEFAULT,
     darkPages: value.darkPages === true,
+    highlightFields: value.highlightFields === true,
   };
 }
 
@@ -49,9 +54,15 @@ export const useSettings = create<SettingsState>()((set) => ({
   setTheme: (theme) => set({ theme }),
   setSidebarWidth: (width) => set({ sidebarWidth: clampSidebarWidth(width) }),
   setDarkPages: (darkPages) => set({ darkPages }),
+  setHighlightFields: (highlightFields) => set({ highlightFields }),
   hydrate: (saved) => set(sanitizeSettings(saved)),
 }));
 
 export function settingsSnapshot(state: Settings): Settings {
-  return { theme: state.theme, sidebarWidth: state.sidebarWidth, darkPages: state.darkPages };
+  return {
+    theme: state.theme,
+    sidebarWidth: state.sidebarWidth,
+    darkPages: state.darkPages,
+    highlightFields: state.highlightFields,
+  };
 }
