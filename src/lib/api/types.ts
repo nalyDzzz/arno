@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 export type DocId = string;
-export type ErrorCode =
-  | "passwordRequired"
-  | "invalidPassword"
-  | "fileNotFound"
-  | "invalidPdf"
-  | "unsupported"
-  | "io"
-  | "docNotFound"
-  | "pageOutOfRange"
-  | "brokenPage"
-  | "cancelled"
-  | "engineUnavailable"
-  | "internal";
+export const errorCodes = [
+  "passwordRequired",
+  "invalidPassword",
+  "fileNotFound",
+  "invalidPdf",
+  "unsupported",
+  "io",
+  "docNotFound",
+  "pageOutOfRange",
+  "brokenPage",
+  "cancelled",
+  "engineUnavailable",
+  "internal",
+] as const;
+export type ErrorCode = (typeof errorCodes)[number];
 export interface AppError {
   code: ErrorCode;
   message: string;

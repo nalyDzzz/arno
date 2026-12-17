@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
+import {
+  Channel,
+  convertFileSrc,
+  invoke as tauriInvoke,
+} from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
+import { errorCodes } from "./types";
 import type {
+  AppError,
   DocId,
   DocumentInfo,
   OutlineItem,
@@ -13,11 +19,42 @@ import type {
   SearchEvent,
 } from "./types";
 
+export function asAppError(error: unknown): AppError {
+  if (typeof error === "object" && error !== null) {
+    const { code, message, name } = error as Record<string, unknown>;
+    if (typeof message === "string") {
+      const known = errorCodes.find((value) => value === code);
+      return {
+        code: known ?? (name === "AbortError" ? "cancelled" : "internal"),
+        message,
+      };
+    }
+  }
+  return {
+    code: "internal",
+    message: typeof error === "string" ? error : "Unexpected application error",
+  };
+}
+
+async function normalized<T>(operation: () => Promise<T>): Promise<T> {
+  try {
+    return await operation();
+  } catch (error) {
+    throw asAppError(error);
+  }
+}
+
+function invoke<T>(command: string, args: Record<string, unknown>) {
+  return normalized(() => tauriInvoke<T>(command, args));
+}
+
 export function choosePdf() {
-  return open({
-    multiple: false,
-    filters: [{ name: "PDF", extensions: ["pdf"] }],
-  });
+  return normalized(() =>
+    open({
+      multiple: false,
+      filters: [{ name: "PDF", extensions: ["pdf"] }],
+    }),
+  );
 }
 
 export function openDocument(path: string, password?: string) {
@@ -50,10 +87,12 @@ export function renderUrl({
   return `${convertFileSrc("render", "recto")}/${encodeURIComponent(docId)}/${pageIndex}?${params}`;
 }
 
-export async function renderPage(request: RenderRequest, signal?: AbortSignal) {
-  const response = await fetch(renderUrl(request), { signal });
-  if (!response.ok) throw await response.json();
-  return createImageBitmap(await response.blob());
+export function renderPage(request: RenderRequest, signal?: AbortSignal) {
+  return normalized(async () => {
+    const response = await fetch(renderUrl(request), { signal });
+    if (!response.ok) throw await response.json();
+    return createImageBitmap(await response.blob());
+  });
 }
 
 export function getOutline(docId: DocId) {
@@ -108,7 +147,7 @@ export function startSearch(
   query: string,
   opts: SearchOptions,
   onEvent: (event: SearchEvent) => void,
-  onError: (error: unknown) => void,
+  onError: (error: AppError) => void,
 ) {
   let active = true;
   const channel = new Channel<SearchEvent>((event) => {
@@ -118,7 +157,7 @@ export function startSearch(
   });
   const pending = searchDocument(docId, query, opts, channel);
   void pending.catch((error: unknown) => {
-    if (active) onError(error);
+    if (active) onError(asAppError(error));
     active = false;
   });
   return () => {

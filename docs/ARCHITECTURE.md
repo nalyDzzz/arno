@@ -89,7 +89,7 @@ This is a selection overlay. Embedded Unicode maps and PDFium determine ligature
 
 ## IPC contract (phase 1)
 
-Commands are `async`, return `Result<T, AppError>`, and are wrapped one-to-one in `src/lib/api/`. Field names below are as the UI sees them (camelCase).
+Commands are `async`, return `Result<T, AppError>`, and are wrapped one-to-one in `src/lib/api/`. Field names below are as the UI sees them (camelCase). The API wrappers normalize rejected commands, dialogs, network requests, JSON parsing and bitmap decoding into `AppError`. Recognized codes survive unchanged, aborts use `cancelled` and other failures use `internal`.
 
 ```ts
 type DocId = string;
