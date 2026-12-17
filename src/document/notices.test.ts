@@ -37,6 +37,20 @@ test("restrictions name what is not allowed", () => {
   expect(none!.text).toContain("You can read and print it");
 });
 
+test("page changes forbidden by permissions are named", () => {
+  const [notice] = documentNotices({
+    doc: { needsRepair: false, permissions: { ...open, assemble: false } },
+    recovered: false,
+    signatureFields: 0,
+  });
+  expect(notice!.text).toBe("The document's permissions don't allow you to add, remove or move pages.");
+});
+
+test("removed content that the file still holds gets a warning that stays", () => {
+  const notices = documentNotices({ doc: doc(), recovered: false, signatureFields: 0, removedContentRecoverable: true });
+  expect(notices.map((notice) => [notice.id, notice.tone])).toEqual([["removedContent", "warning"]]);
+});
+
 test("signatures and recovered copies say so", () => {
   const notices = documentNotices({ doc: doc(), recovered: true, signatureFields: 1 });
   expect(notices.map((notice) => notice.id)).toEqual(["recovered", "signed"]);

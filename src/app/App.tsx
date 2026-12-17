@@ -19,6 +19,8 @@ import { activeTab, useTabs, type DocTab } from "../stores/tabs";
 import { useViews } from "../stores/views";
 import { Viewer } from "../viewer/Viewer";
 import { FindBar } from "../find/FindBar";
+import { OrganizeView } from "../organize/OrganizeView";
+import { OrganizeDialogs } from "../organize/OrganizeDialogs";
 import { useUi } from "./ui";
 import styles from "./App.module.css";
 
@@ -56,8 +58,14 @@ function DocumentTab({ tab }: { tab: DocTab }) {
       <div className={styles.workspace}>
         {sidebar && <Sidebar tabId={tab.id} doc={doc} view={view} />}
         <main className={styles.stage} aria-label="Document">
-          <Viewer key={doc.docId} tabId={tab.id} doc={doc} view={view} />
-          <FindBar tabId={tab.id} docId={doc.docId} />
+          {view.mode === "organize" ? (
+            <OrganizeView key={doc.docId} tabId={tab.id} doc={doc} view={view} />
+          ) : (
+            <>
+              <Viewer key={doc.docId} tabId={tab.id} doc={doc} view={view} />
+              <FindBar tabId={tab.id} docId={doc.docId} />
+            </>
+          )}
         </main>
       </div>
     </div>
@@ -87,6 +95,7 @@ export function App() {
       </div>
       <AppDialogs />
       <SignatureDialogHost />
+      <OrganizeDialogs />
       <ClosePromptDialog />
       <ContextMenuHost />
       {dropCount > 0 && <DropOverlay count={dropCount} />}

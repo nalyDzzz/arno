@@ -139,7 +139,9 @@ function distanceOrder(layout: Layout, range: [number, number], center: number) 
 }
 
 export function planMain(input: MainPlanInput): { plans: PagePlan[]; jobs: RenderJob[] } {
-  const { prefix, layout, pages, range, viewport } = input;
+  const { prefix, layout, pages, viewport } = input;
+  // A range measured before the page list shrank may run past its end.
+  const range: [number, number] = [input.range[0], Math.min(input.range[1], pages.length - 1, layout.tops.length - 1)];
   const plans: PagePlan[] = [];
   const jobs: RenderJob[] = [];
   if (range[1] < range[0]) return { plans, jobs };
@@ -229,7 +231,9 @@ export function planThumbnails(
   revisionOf: (pageIndex: number) => number = () => 0,
 ): RenderJob[] {
   const jobs: RenderJob[] = [];
-  for (let i = range[0]; i <= range[1]; i++) {
+  // A range measured before the page list shrank may run past its end.
+  const last = Math.min(range[1], pages.length - 1);
+  for (let i = range[0]; i <= last; i++) {
     if (isBroken?.(i)) continue;
     const scale = thumbnailScale(pages[i]!, rotation, boxWidth, dpr);
     const revision = revisionOf(i);

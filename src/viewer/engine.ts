@@ -4,6 +4,12 @@
 import { renderPage } from "../lib/api";
 import { BitmapCache } from "./bitmapCache";
 import { GenerationSource, type Fetcher, type ViewName } from "./renderQueue";
+import {
+  forgetStructuralWindow,
+  isStable,
+  staleOrderError,
+  structuralEpoch,
+} from "./structuralWindow";
 
 /** Page and tile bitmaps of the main views, all tabs together. */
 export const pageCache = new BitmapCache<ImageBitmap>(192 * 1024 * 1024);
@@ -35,8 +41,14 @@ export function thumbPrefix(docId: string) {
   return `${docId}/thumbs`;
 }
 
-export const fetchBitmap: Fetcher<ImageBitmap> = (call, signal) =>
-  renderPage(
+/**
+ * Renders one page or tile. An answer that may show the page order of an
+ * edit still on its way (structuralWindow.ts) is dropped as cancelled, so
+ * the queue asks again under the new indices.
+ */
+export const fetchBitmap: Fetcher<ImageBitmap> = async (call, signal) => {
+  const epoch = structuralEpoch(call.docId);
+  const bitmap = await renderPage(
     {
       docId: call.docId,
       pageIndex: call.pageIndex,
@@ -47,7 +59,16 @@ export const fetchBitmap: Fetcher<ImageBitmap> = (call, signal) =>
       revision: call.revision,
     },
     signal,
-  );
+  ).catch((error: unknown) => {
+    // An index that just left the document is no failure of the page.
+    throw isStable(call.docId, epoch) ? error : staleOrderError();
+  });
+  if (!isStable(call.docId, epoch)) {
+    bitmap.close();
+    throw staleOrderError();
+  }
+  return bitmap;
+};
 
 const forgetters = new Set<(docId: string) => void>();
 
@@ -66,4 +87,5 @@ export function forgetDocument(docId: string) {
   for (const key of [...generations.keys()]) {
     if (key === docId || key.startsWith(prefix)) generations.delete(key);
   }
+  forgetStructuralWindow(docId);
 }

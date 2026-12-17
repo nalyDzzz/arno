@@ -12,6 +12,7 @@ import { getOutline } from "../lib/api";
 import type { OutlineItem } from "../lib/api/types";
 import { controllerFor } from "../viewer/controllers";
 import { onForgetDocument } from "../viewer/engine";
+import { onPageListChange, usePageListVersion } from "../document/pageListEvents";
 import type { SidebarPanelProps } from "./Sidebar";
 import {
   buildTree,
@@ -24,9 +25,11 @@ import {
 } from "./outlineTree";
 import styles from "./Sidebar.module.css";
 
-// Outlines are read once per document.
+// Outlines are read once per document, and again after the page list
+// changed: their destinations name pages by index.
 const outlines = new Map<string, Promise<OutlineItem[]>>();
 onForgetDocument((docId) => outlines.delete(docId));
+onPageListChange(({ docId }) => outlines.delete(docId));
 
 function loadOutline(docId: string) {
   let pending = outlines.get(docId);
@@ -54,6 +57,7 @@ type Loaded = { docId: string; items: OutlineItem[] } | { docId: string; failed:
 
 export function Outline({ tabId, doc, view }: SidebarPanelProps) {
   const [loaded, setLoaded] = useState<Loaded>();
+  const pageListVersion = usePageListVersion((state) => state.byDoc[doc.docId] ?? 0);
   useEffect(() => {
     let live = true;
     loadOutline(doc.docId).then(
@@ -67,7 +71,7 @@ export function Outline({ tabId, doc, view }: SidebarPanelProps) {
     return () => {
       live = false;
     };
-  }, [doc.docId]);
+  }, [doc.docId, pageListVersion]);
 
   const items = loaded?.docId === doc.docId && "items" in loaded ? loaded.items : undefined;
   const failed = loaded?.docId === doc.docId && "failed" in loaded;

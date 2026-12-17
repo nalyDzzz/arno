@@ -55,15 +55,34 @@ function release(canvas: HTMLCanvasElement) {
   canvas.height = 0;
 }
 
-function paintCanvas(canvas: HTMLCanvasElement, bitmap: ImageBitmap, width?: number, height?: number) {
-  canvas.width = width ?? bitmap.width;
-  canvas.height = height ?? bitmap.height;
+/**
+ * Draws a bitmap at `width` x `height`. A `turn` (a page rotated in Organize
+ * whose new render has not arrived) draws it turned clockwise, so the canvas
+ * takes the page's new shape at once.
+ */
+function paintCanvas(
+  canvas: HTMLCanvasElement,
+  bitmap: ImageBitmap,
+  width = bitmap.width,
+  height = bitmap.height,
+  turn = 0,
+) {
+  const quarter = turn % 180 !== 0;
+  canvas.width = quarter ? height : width;
+  canvas.height = quarter ? width : height;
   const context = canvas.getContext("2d", { alpha: false });
   if (!context) return;
   context.imageSmoothingQuality = "high";
   context.fillStyle = "#fff";
   context.fillRect(0, 0, canvas.width, canvas.height);
-  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  if (!turn) {
+    context.drawImage(bitmap, 0, 0, width, height);
+    return;
+  }
+  context.translate(canvas.width / 2, canvas.height / 2);
+  context.rotate((turn * Math.PI) / 180);
+  context.drawImage(bitmap, -width / 2, -height / 2, width, height);
+  context.setTransform(1, 0, 0, 1, 0, 0);
 }
 
 interface MountedPage {
@@ -189,7 +208,7 @@ export class ViewRenderer {
       revision,
     );
     if (entry && shouldRedraw(page.drawn, entry, target)) {
-      paintCanvas(page.base, entry.bitmap);
+      paintCanvas(page.base, entry.bitmap, undefined, undefined, entry.turn);
       page.drawn = { key: entry.key, scale: entry.scale, revision: entry.revision };
     }
     // Once the edited page shows at its sharp scale, older revisions are useless.
@@ -344,7 +363,7 @@ export class ThumbRenderer {
     if (!entry || !shouldRedraw(thumb.drawn, entry, scale)) return;
     const width = Math.max(1, Math.round(entry.bitmap.width * (scale / entry.scale)));
     const height = Math.max(1, Math.round(entry.bitmap.height * (scale / entry.scale)));
-    paintCanvas(thumb.canvas, entry.bitmap, width, height);
+    paintCanvas(thumb.canvas, entry.bitmap, width, height, entry.turn);
     thumb.drawn = {
       key: entry.key,
       scale: entry.scale >= scale ? scale : entry.scale,

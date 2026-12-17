@@ -9,10 +9,32 @@ import type { DocTab } from "../stores/tabs";
 import { requestCloseTab } from "./closing";
 import { documentNotices, type Notice, type NoticeId } from "./notices";
 import { scanSignatureFields, useDocFacts } from "./pageEdits";
+import { useEdits } from "../stores/edits";
 import { saveTab } from "./save";
 import styles from "./document.module.css";
 
 const dismissed = new Map<string, Set<NoticeId>>();
+
+function persistent(id: NoticeId) {
+  return id === "recovered" || id === "removedContent";
+}
+
+/**
+ * HOOK(qpdf): "Save clean copy" rewrites the file without the earlier
+ * revisions (qpdf --linearize or a full rewrite), so removed content is
+ * really gone. qpdf isn't part of Recto yet; until it is, this returns
+ * nothing and the notice only explains. Turn it on by setting
+ * CLEAN_COPY_AVAILABLE and calling the engine's clean-save command here.
+ */
+const CLEAN_COPY_AVAILABLE = false;
+function SaveCleanCopy({ tabId }: { tabId: string }) {
+  if (!CLEAN_COPY_AVAILABLE) return null;
+  return (
+    <Button variant="subtle" onClick={() => void saveTab(tabId, { as: true })}>
+      Save clean copy…
+    </Button>
+  );
+}
 
 export function NoticeLine({
   tone,
@@ -43,15 +65,19 @@ export function NoticeLine({
 
 export function DocumentNotices({ tab, doc, children }: { tab: DocTab; doc: DocumentInfo; children?: ReactNode }) {
   const signatureFields = useDocFacts((state) => state.signatureFields[doc.docId] ?? 0);
+  const removedContentRecoverable = useEdits((state) => Boolean(state.docs[doc.docId]?.removedContentRecoverable));
   const [hidden, setHidden] = useState<Set<NoticeId>>(() => dismissed.get(tab.id) ?? new Set());
 
   useEffect(() => {
     void scanSignatureFields(doc);
   }, [doc]);
 
-  const notices = documentNotices({ doc, recovered: Boolean(tab.recovered), signatureFields }).filter(
-    (notice) => !hidden.has(notice.id),
-  );
+  const notices = documentNotices({
+    doc,
+    recovered: Boolean(tab.recovered),
+    signatureFields,
+    removedContentRecoverable,
+  }).filter((notice) => !hidden.has(notice.id));
   if (notices.length === 0 && !children) return null;
 
   const dismiss = (id: NoticeId) => {
@@ -66,9 +92,12 @@ export function DocumentNotices({ tab, doc, children }: { tab: DocTab; doc: Docu
         <NoticeLine
           key={notice.id}
           tone={notice.tone}
-          onDismiss={notice.id === "recovered" ? undefined : () => dismiss(notice.id)}
+          // Recovered copies and recoverable removed content stay until resolved.
+          onDismiss={persistent(notice.id) ? undefined : () => dismiss(notice.id)}
           actions={
-            notice.id === "recovered" ? (
+            notice.id === "removedContent" ? (
+              <SaveCleanCopy tabId={tab.id} />
+            ) : notice.id === "recovered" ? (
               <>
                 <Button variant="subtle" onClick={() => void saveTab(tab.id, { as: true })}>
                   Save as…

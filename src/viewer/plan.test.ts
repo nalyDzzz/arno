@@ -141,6 +141,11 @@ describe("thumbnails", () => {
     const jobs = planThumbnails("1/thumbs", pages, 0, [3, 8], 120, 1, 6);
     expect(jobs.map((j) => j.pageIndex)).toEqual([6, 5, 7, 4, 8, 3]);
   });
+
+  test("ignores a range left over from a longer page list", () => {
+    const jobs = planThumbnails("1/thumbs", pages.slice(0, 4), 0, [2, 8], 120, 1, 2);
+    expect(jobs.map((j) => j.pageIndex)).toEqual([2, 3]);
+  });
 });
 
 describe("broken pages", () => {
@@ -160,6 +165,22 @@ describe("broken pages", () => {
     expect(plans.map((plan) => plan.pageIndex).sort()).toEqual([0, 1, 2, 3]);
     expect(jobs.some((job) => job.pageIndex === 1)).toBe(false);
     expect(jobs.some((job) => job.pageIndex === 2)).toBe(true);
+  });
+
+  test("a range left over from a longer page list stops at the last page", () => {
+    const short = pages.slice(0, 3);
+    const layout = computeLayout({ pages: short, zoom: 1, dpr: 1, rotation: 0, gap: 16, padding: 24, viewportWidth: 1200 });
+    const { plans } = planMain({
+      prefix: "1/main",
+      layout,
+      pages: short,
+      range: [0, 9],
+      viewport: { x: 0, y: 0, width: 1200, height: 800 },
+      settled: true,
+      hasAny: () => false,
+      msPerMegapixel: 1000,
+    });
+    expect(plans.map((plan) => plan.pageIndex).sort()).toEqual([0, 1, 2]);
   });
 
   test("get no thumbnail renders", () => {

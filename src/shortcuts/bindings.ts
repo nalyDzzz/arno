@@ -61,6 +61,10 @@ export type Command =
   | "toolArrow"
   | "toolTextBox"
   | "toolSignature"
+  | "deletePages"
+  | "rotatePagesLeft"
+  | "movePagesBack"
+  | "movePagesForward"
   | "undo"
   | "redo"
   | "save"
@@ -91,7 +95,12 @@ export const BINDINGS: readonly Binding<Command>[] = [
   { command: "lastTab", keys: ["Ctrl+9"], label: "Go to last tab" },
   { command: "documentProperties", keys: ["Ctrl+D"], label: "Document properties" },
   { command: "find", keys: ["Ctrl+F"], label: "Find" },
-  { command: "selectAll", keys: ["Ctrl+A"], scope: "view", label: "Select all text on the page" },
+  {
+    command: "selectAll",
+    keys: ["Ctrl+A"],
+    scope: "view",
+    label: "Select all text on the page (pages in Organize)",
+  },
   { command: "findNext", keys: ["F3"], label: "Next result" },
   { command: "findPrevious", keys: ["Shift+F3"], label: "Previous result" },
   { command: "goToPage", keys: ["Ctrl+G", "Ctrl+Shift+N"], label: "Go to page" },
@@ -132,7 +141,7 @@ export const BINDINGS: readonly Binding<Command>[] = [
   { command: "escape", keys: ["Esc"], scope: "view" },
   { command: "modeRead", keys: ["Alt+1"], label: "Read mode" },
   { command: "modeAnnotate", keys: ["Alt+2"], label: "Annotate mode" },
-  { command: "modeOrganize", keys: ["Alt+3"] },
+  { command: "modeOrganize", keys: ["Alt+3"], label: "Organize mode" },
   { command: "save", keys: ["Ctrl+S"], label: "Save" },
   { command: "saveAs", keys: ["Ctrl+Shift+S"], label: "Save as" },
   { command: "print", keys: ["Ctrl+P"], label: "Print" },
@@ -146,7 +155,12 @@ export const BINDINGS: readonly Binding<Command>[] = [
   { command: "toolStrikeout", keys: ["K"], scope: "view", label: "Strikeout (Annotate)" },
   { command: "toolNote", keys: ["N"], scope: "view", label: "Note (Annotate)" },
   { command: "toolPen", keys: ["P"], scope: "view", label: "Pen (Annotate)" },
-  { command: "toolRectangle", keys: ["R"], scope: "view", label: "Rectangle (Annotate)" },
+  // R is the rectangle in Annotate mode and rotates pages right in Organize.
+  { command: "toolRectangle", keys: ["R"], scope: "view", label: "Rectangle (Annotate), rotate right (Organize)" },
+  { command: "rotatePagesLeft", keys: ["Shift+R"], scope: "view", label: "Rotate pages left (Organize)" },
+  { command: "deletePages", keys: ["Delete"], scope: "view", label: "Delete pages (Organize)" },
+  { command: "movePagesBack", keys: ["Ctrl+Left"], scope: "view", label: "Move pages back (Organize)" },
+  { command: "movePagesForward", keys: ["Ctrl+Right"], scope: "view", label: "Move pages forward (Organize)" },
   { command: "toolEllipse", keys: ["O"], scope: "view", label: "Ellipse (Annotate)" },
   { command: "toolLine", keys: ["L"], scope: "view", label: "Line (Annotate)" },
   { command: "toolArrow", keys: ["A"], scope: "view", label: "Arrow (Annotate)" },

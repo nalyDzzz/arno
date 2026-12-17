@@ -17,11 +17,18 @@ export interface PageDataOptions<T> {
   /** A refreshed value equal to the cached one keeps the cached object. */
   equals?: (a: T, b: T) => boolean;
   setTimer?: (callback: () => void, ms: number) => unknown;
+  /**
+   * Tells whether an answer can be trusted: one that may reflect a page
+   * order the cache is not keyed by yet is dropped and asked for again
+   * (structuralWindow.ts).
+   */
+  guard?: { epoch(): number; stable(epoch: number): boolean };
 }
 
 export class PageDataSource<T> {
   private cache = new Map<number, T>();
-  private inFlight = new Set<number>();
+  /** Pages being fetched, each with the token of its request. */
+  private inFlight = new Map<number, object>();
   private wanted = new Map<number, number>();
   private failed = new Set<number>();
   /** Pages whose in-flight request started before the last refresh. */
@@ -86,6 +93,32 @@ export class PageDataSource<T> {
   }
 
   /**
+   * The page list changed: values move to their page's new index
+   * (`toNew` returns undefined for removed pages). Requests still running
+   * were made by the old indices, so their answers are dropped; mounted
+   * pages that have nothing now load again.
+   */
+  remap(toNew: (oldIndex: number) => number | undefined) {
+    if (this.disposed) return;
+    const moved = new Map<number, T>();
+    for (const [index, value] of this.cache) {
+      const target = toNew(index);
+      if (target !== undefined) moved.set(target, value);
+    }
+    this.cache = moved;
+    this.inFlight.clear();
+    this.failed.clear();
+    this.stale.clear();
+    for (const index of this.wanted.keys()) if (!this.cache.has(index)) this.request(index);
+    this.notify();
+  }
+
+  /** Drops every value (they refer to page indices that changed); mounted pages load again. */
+  reset() {
+    this.remap(() => undefined);
+  }
+
+  /**
    * The page changed in the engine (an edit). A mounted page loads again and
    * keeps showing the old value until the new one arrives; an unmounted one
    * is dropped from the cache.
@@ -125,13 +158,29 @@ export class PageDataSource<T> {
 
   private request(pageIndex: number, refreshing = false) {
     if (this.disposed || this.inFlight.has(pageIndex) || this.failed.has(pageIndex)) return;
-    const { generations, fetch } = this.options;
+    const { generations, fetch, guard } = this.options;
     const generation = generations.current;
-    this.inFlight.add(pageIndex);
+    const token = {};
+    const epoch = guard?.epoch() ?? 0;
+    this.inFlight.set(pageIndex, token);
+    const setTimer = this.options.setTimer ?? ((callback, ms) => setTimeout(callback, ms));
+    const again = (delay: number) =>
+      setTimer(() => {
+        if (this.wanted.has(pageIndex) && (refreshing || !this.cache.has(pageIndex))) {
+          this.request(pageIndex, refreshing);
+        }
+      }, delay);
     fetch(pageIndex, generation).then(
       (value) => {
+        // Remapped while this ran: the answer belongs to an old index.
+        if (this.inFlight.get(pageIndex) !== token) return;
         this.inFlight.delete(pageIndex);
         if (this.disposed) return;
+        if (guard && !guard.stable(epoch)) {
+          this.stale.delete(pageIndex);
+          again(this.options.retryDelay ?? 150);
+          return;
+        }
         if (this.stale.delete(pageIndex)) {
           // An edit landed while this was loading: ask again.
           this.request(pageIndex, true);
@@ -145,20 +194,16 @@ export class PageDataSource<T> {
         this.notify();
       },
       (error: unknown) => {
+        if (this.inFlight.get(pageIndex) !== token) return;
         this.inFlight.delete(pageIndex);
         this.stale.delete(pageIndex);
         if (this.disposed) return;
-        if (isCancelled(error)) {
+        // An index that just left the document is no failure of the page.
+        if (isCancelled(error) || (guard && !guard.stable(epoch))) {
           if (!this.wanted.has(pageIndex)) return;
           // Superseded by a newer generation: ask again under it. If nothing
           // advanced it here, the render queue will catch up shortly.
-          const delay = generations.current === generation ? (this.options.retryDelay ?? 150) : 0;
-          const setTimer = this.options.setTimer ?? ((callback, ms) => setTimeout(callback, ms));
-          setTimer(() => {
-            if (this.wanted.has(pageIndex) && (refreshing || !this.cache.has(pageIndex))) {
-              this.request(pageIndex, refreshing);
-            }
-          }, delay);
+          again(generations.current === generation ? (this.options.retryDelay ?? 150) : 0);
           return;
         }
         this.failed.add(pageIndex);

@@ -244,6 +244,21 @@ export function refreshFind(tabId: string, docId: string) {
     search(tabId);
 }
 
+/**
+ * The page list changed: the engine cancelled the running search, and hits
+ * name pages by their old indices. An open bar searches again from the
+ * current page; a closed one forgets its hits.
+ */
+export function restartFind(tabId: string) {
+  const state = findFor(tabId);
+  if (state.open && state.query) {
+    search(tabId);
+    return;
+  }
+  cancel(tabId);
+  if (state.results !== NO_RESULTS) patch(tabId, { results: NO_RESULTS });
+}
+
 export function forgetFind(tabId: string) {
   cancel(tabId);
   running.delete(tabId);
