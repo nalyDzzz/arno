@@ -159,7 +159,7 @@ Register the main window's `open-paths` listener **before** calling `takeLaunchP
 ## OCR
 
 Windows recognition runs locally against installed language packs. Recto ships
-no OCR models and writes no text to the PDF. The commands are Windows-only.
+no OCR models. Recognition alone never changes the PDF. The commands are Windows-only.
 
 ```ts
 ocrLanguages(): Promise<{ languages: { tag: string, name: string }[], defaultLanguage: string | null }>
@@ -227,10 +227,65 @@ interface OcrPage {
   letters, numbers and underscores. Each matching substring highlights the
   full rectangle of every touched word. Native matches come first and suppress
   overlapping OCR duplicates. Both sources share the same hit limits.
-- Future invisible text stamping should revalidate the revision, map word
-  quads back through `Display::user`, fit a Unicode font along their axes and
-  use invisible PDF text rendering. The quads already include text rotation.
-  Consume results page by page so eviction cannot lose earlier pages.
+
+### Make searchable
+
+```ts
+makeSearchable(docId: DocId, pages: readonly number[] | "all",
+               options: { language?: string, skipPagesWithText?: boolean },
+               onEvent: Channel<SearchableEvent>): Promise<OcrJobId>
+ocrLayerPages(docId: DocId): Promise<number[]>
+removeOcrLayer(docId: DocId, pages: readonly number[] | "all"): Promise<EditResult>
+
+type SearchableEvent =
+  | { kind: "progress", pageIndex: number, pagesProcessed: number, pageCount: number,
+      cached: boolean, skipped: boolean }
+  | { kind: "done", edit: EditResult }
+  | { kind: "error", error: AppError }
+  | { kind: "cancelled" }
+```
+
+Pass `searchableChannel(handle)` before awaiting the job ID. Use `cancelOcr(jobId)`.
+Recognition and Make searchable share one active job per document. Starting
+either supersedes the other. Registration rejects invalid selections or
+language packs. Editing requires the same content permissions and document
+checks as stamping, with no signature override. Listing and removal need no
+language pack. Page indices are zero-based, deduplicated and in document order.
+
+Progress counts staged and skipped pages. Only `done` confirms publication.
+Apply its normal edit result, invalidate affected UI text and restart search.
+By default skip pages with native text other than Recto's own layer. Setting
+`skipPagesWithText: false` can duplicate existing native text. Empty recognition
+leaves the page unchanged, including any previous layer. The job reuses cached
+results matching the revision and resolved language. Fresh results remain
+private. Above 64 MiB of estimated staged OCR storage the job fails with
+`tooLarge`. Cancellation, close, stale revisions or failure discard the batch.
+After the last progress event the engine rechecks all selected revisions and
+publishes one verified edit. Cancellation queued after commit cannot undo it.
+Publication retires affected cache entries. Undo and redo work across saves.
+
+Each page gets one self-contained `q BT 3 Tr … ET Q` stream before the original
+contents so even unbalanced transforms cannot affect the layer. The stream's
+`RectoOCR` key names a collision-free entry in a page-local copy of the font
+resources. Listing finds these streams and replacement and removal target them
+independently of visible stamps. Verify a SHA-256 digest of the decoded
+stream before removal in case another editor combined it with page content.
+Incremental saves preserve the original scan
+and prior revisions. Removing text is not secure erasure.
+
+One shared Type0 font uses Identity-H and a CIDFontType2 descendant. The
+embedded TrueType program has one blank glyph with a half-em advance and a
+zero-area contour for tight bounds. Regenerate it with
+`python scripts/build-ocr-font.py` using fonttools 4.69.1. All CIDs map to that
+glyph. An append-only UTF-8 alphabet in the font dictionary assigns one CID per
+Unicode scalar starting at 32 (space), up to 65,504 distinct characters. The
+ToUnicode CMap supplies UTF-16BE destinations, including surrogate pairs.
+Every word gets its own text matrix from the OCR quad via `Display::user`.
+This incorporates the crop origin, page rotation and per-tile text angle
+exactly once. Word advances fill the top edge and the ascent and descent span
+the height in an 80/20 split. Explicit spaces separate words. Character
+widths within a word are approximate. Readers may infer different line
+breaks on skewed text or reorder bidirectional runs.
 
 ## Printing
 

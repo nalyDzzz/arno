@@ -27,6 +27,8 @@ import type {
   OcrJobId,
   OcrLanguages,
   OcrOptions,
+  SearchableEvent,
+  SearchableOptions,
   OutlineItem,
   PageLink,
   PageText,
@@ -189,6 +191,27 @@ export function recognizePages(
   onEvent: Channel<OcrEvent>,
 ) {
   return invoke<OcrJobId>("recognizePages", { docId, pages, options, onEvent });
+}
+
+export function searchableChannel(handle: (event: SearchableEvent) => void) {
+  return new Channel<SearchableEvent>(handle);
+}
+
+export function makeSearchable(
+  docId: DocId,
+  pages: readonly number[] | "all",
+  options: SearchableOptions,
+  onEvent: Channel<SearchableEvent>,
+) {
+  return invoke<OcrJobId>("makeSearchable", { docId, pages, options, onEvent });
+}
+
+export function ocrLayerPages(docId: DocId) {
+  return invoke<number[]>("ocrLayerPages", { docId });
+}
+
+export function removeOcrLayer(docId: DocId, pages: readonly number[] | "all") {
+  return invoke<EditResult>("removeOcrLayer", { docId, pages });
 }
 
 export function cancelOcr(jobId: OcrJobId) {
