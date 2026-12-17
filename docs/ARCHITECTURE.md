@@ -573,7 +573,7 @@ interface RewriteResult {
   and allows copying. Recheck permissions, dimensions, count, encryption,
   both xrefs and page identity. Ambiguous trees still fail as sourceInvalid.
 - All rewrites invalidate digital signatures. Refuse signed inputs with
-  signedDocument unless allowInvalidatingSignatures is true. Success retains
+  signedDocument unless allowInvalidatingSignatures is true. The override\n  never bypasses certification restrictions (DocMDP). Success retains
   docId and maps opaque page IDs in order onto the new indirect objects.
   Reset undo, redo, removedContentRecoverable, OCR and geometry, cancel searches
   and advance page revisions. Replace UI metadata and pages from rewrite.document,

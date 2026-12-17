@@ -173,13 +173,21 @@ impl Change {
 
 type ImageRanges = BTreeMap<ObjectId, std::ops::Range<usize>>;
 
+// A repaired document keeps two locks until Save: one on the damaged
+// original and one here on the prefix used by previews and output jobs.
+// Field order releases the Windows lock before attempting deletion.
+struct Repaired {
+    _lock: File,
+    path: tempfile::TempPath,
+}
+
 pub(super) struct Editor {
     deferred_images: ImageRanges,
     removed_content_recoverable: bool,
     file: IncrementalDocument,
     ids: BTreeMap<(ObjectId, ObjectId), String>,
     initial: BTreeMap<ObjectId, String>,
-    repaired: Option<tempfile::TempPath>,
+    repaired: Option<Repaired>,
     published_pages: Vec<ObjectId>,
     original_max: u32,
     pages: Vec<ObjectId>,

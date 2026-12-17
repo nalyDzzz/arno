@@ -134,6 +134,7 @@ fn needs_repair(file: &File, password: Option<&str>) -> bool {
 }
 
 pub(super) struct Document {
+    pub certified: bool,
     pub signed: bool,
     pub page_epoch: u64,
     #[cfg(windows)]
@@ -370,6 +371,7 @@ pub(super) fn open(
         .collect();
     Ok((
         Document {
+            certified: policy < 4,
             signed,
             page_epoch: 0,
             #[cfg(windows)]

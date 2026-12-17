@@ -189,6 +189,7 @@ pub(super) fn budget(bytes: u64) -> Result<()> {
 }
 
 struct Source {
+    encrypted: bool,
     file: File,
     suffix: preview::Tail,
     password: Option<String>,
@@ -212,8 +213,12 @@ impl Source {
             ));
         }
         Ok(Self {
+            encrypted: !matches!(
+                doc.pdf.permissions().security_handler_revision(),
+                Ok(pdfium_render::prelude::PdfSecurityHandlerRevision::Unprotected)
+            ),
             file: match doc.editor.as_ref().and_then(|e| e.repaired.as_ref()) {
-                Some(temp) => File::open(temp)?,
+                Some(repair) => File::open(&repair.path)?,
                 None => locked(&doc.path)?,
             },
             suffix: doc
@@ -261,6 +266,9 @@ impl Source {
                 self.count,
                 Some(&mut ranges),
             )?;
+            if file.get_prev_documents().was_encrypted() != self.encrypted {
+                return Err(save::failed("Readers disagree on source encryption"));
+            }
             let mut editor = Editor::from_source(file, pages, Some(self.file));
             editor.deferred_images = ranges;
             Ok((editor, self.password))

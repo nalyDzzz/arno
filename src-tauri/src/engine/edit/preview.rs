@@ -126,7 +126,8 @@ impl Editor {
     pub(super) fn shared_reader(&self, doc: &Document) -> Result<PdfDocument<'static>> {
         let source = File::open(
             self.repaired
-                .as_deref()
+                .as_ref()
+                .map(|repair| repair.path.as_ref())
                 .unwrap_or(std::path::Path::new(&doc.path)),
         )
         .map_err(|e| AppError::new(ErrorCode::SaveFailed, e.to_string()))?;
@@ -167,7 +168,7 @@ impl Editor {
         };
         let reader = Revision {
             source: match &self.repaired {
-                Some(path) => File::open(path)?,
+                Some(repair) => File::open(&repair.path)?,
                 None => lock.try_clone()?,
             },
             prefix: prefix as u64,

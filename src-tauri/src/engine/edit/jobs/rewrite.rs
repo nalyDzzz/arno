@@ -313,6 +313,9 @@ impl Engine {
                         "Rewriting invalidates digital signatures. Confirm to continue.",
                     ));
                 }
+                // Confirmation covers signature invalidation only. DocMDP
+                // never permits rewriting the certified byte ranges.
+                require(!doc.certified)?;
                 if doc.needs_repair && !repairing {
                     return Err(repair());
                 }
@@ -329,10 +332,7 @@ impl Engine {
                     .len()
                     .saturating_add(source.suffix.len as u64);
                 budget(size)?;
-                let encrypted = !matches!(
-                    doc.pdf.permissions().security_handler_revision(),
-                    Ok(pdfium_render::prelude::PdfSecurityHandlerRevision::Unprotected)
-                );
+                let encrypted = source.encrypted;
                 Ok((
                     source,
                     doc.path.clone(),
@@ -429,6 +429,7 @@ impl Candidate {
                     .max(previous.file.new_document.max_id);
             }
         }
+        let certified = candidate.certified;
         drop(candidate);
         editor
             .initialize(doc.pdfium, password.as_deref())
@@ -459,13 +460,19 @@ impl Candidate {
             doc.editor()?;
         }
         progress.report(4, 4)?;
-        drop(editor.lock.take());
         let reader = if repairing {
             let reader = File::open(&temp)?;
-            editor.repaired = Some(temp);
+            editor.repaired = Some(Repaired {
+                _lock: editor
+                    .lock
+                    .take()
+                    .ok_or_else(|| save::failed("Missing repair lock"))?,
+                path: temp,
+            });
             editor.lock = Some(locked(&target)?);
             reader
         } else {
+            drop(editor.lock.take());
             let lock = doc.publish_verified(
                 temp,
                 &target,
@@ -485,6 +492,7 @@ impl Candidate {
         doc.password = password;
         doc.path = target;
         doc.signed = info.signed;
+        doc.certified = certified;
         doc.needs_repair = false;
         doc.permissions = info.permissions;
         doc.reset_geometry(&info.pages);
@@ -567,6 +575,7 @@ impl Source {
         // a permission denial or a mismatch between the readers.
         if !info.needs_repair {
             let attempt = Source {
+                encrypted: self.encrypted,
                 file: self.file.try_clone()?,
                 password: self.password.clone(),
                 count: self.count,

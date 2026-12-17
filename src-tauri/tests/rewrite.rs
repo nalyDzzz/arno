@@ -559,3 +559,74 @@ fn compression_measures_largest_placement_and_retains_alpha() {
         }
     });
 }
+
+#[test]
+fn rewrite_loses_to_an_edit_and_a_late_name_collision() {
+    block_on(async {
+        let (dir, doc) = open("classic.pdf").await;
+        let before = fs::read(&doc.path).unwrap();
+        let target = dir.path().join("clean.pdf");
+        let op =
+            json!({"kind":"rewrite","docId":doc.doc_id,"options":{"action":"clean","path":target}});
+        let id = doc.doc_id.clone();
+        let err = engine()
+            .run_organize_job(
+                "edit-race".into(),
+                serde_json::from_value(op.clone()).unwrap(),
+                move |p| {
+                    if p.completed == 1 {
+                        let id = id.clone();
+                        std::thread::spawn(move || {
+                            block_on(edit(&id, json!({"kind":"rotate","pages":[0],"degrees":90})))
+                                .unwrap()
+                        })
+                        .join()
+                        .unwrap();
+                    }
+                    true
+                },
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::DocumentChanged);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        let occupied = target.clone();
+        let err = engine()
+            .run_organize_job(
+                "collision".into(),
+                serde_json::from_value(op).unwrap(),
+                move |p| {
+                    if p.completed == 4 {
+                        fs::write(&occupied, b"external file").unwrap();
+                    }
+                    true
+                },
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::PathExists);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+        assert_eq!(fs::read(target).unwrap(), b"external file");
+        assert_eq!(fs::read(&doc.path).unwrap(), before);
+        let status = engine().get_edit_state(doc.doc_id.clone()).await.unwrap();
+        assert!(status.can_undo && status.dirty);
+        engine().close_document(doc.doc_id, true).await.unwrap();
+    })
+}
+
+#[test]
+fn certification_restrictions_survive_signature_override() {
+    block_on(async {
+        let (_dir, doc) = open("certified.pdf").await;
+        let bytes = fs::read(&doc.path).unwrap();
+        let err = rewrite(
+            &doc.doc_id,
+            json!({"action":"clean","allowInvalidatingSignatures":true}),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, ErrorCode::Restricted);
+        assert_eq!(fs::read(&doc.path).unwrap(), bytes);
+        engine().close(doc.doc_id).await.unwrap();
+    })
+}
