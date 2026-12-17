@@ -18,7 +18,7 @@ import { openContextMenu } from "../components/ContextMenu";
 import type { MenuEntry } from "../components/Menu";
 import { withIds } from "../document/pageList";
 import type { DocumentInfo, PageInfo } from "../lib/api/types";
-import { pageRevision } from "../stores/edits";
+import { pageRevision, useEdits } from "../stores/edits";
 import type { ViewState } from "../stores/views";
 import { isPageBroken, useBrokenPages } from "../viewer/brokenPages";
 import { ThumbRenderer } from "../viewer/renderers";
@@ -333,14 +333,16 @@ export function OrganizeView({ tabId, doc, view }: { tabId: string; doc: Documen
     measure();
   };
 
-  // Render what is mounted, nearest the middle of the view first.
+  // Render what is mounted, nearest the middle of the view first. An edit
+  // that changes no page list (a stamp) still changes page revisions.
+  const editVersion = useEdits((state) => state.docs[doc.docId]?.version ?? 0);
   useEffect(() => {
     const element = scroller.current;
     const middle = element
       ? visibleIndices(layout, element.scrollTop + element.clientHeight / 2, element.scrollTop + element.clientHeight / 2)[0]
       : 0;
     renderer.update({ pages, rotation: 0, range, boxWidth: size, dpr, focus: middle });
-  }, [renderer, range, layout, pages, size, dpr]);
+  }, [renderer, range, layout, pages, size, dpr, editVersion]);
 
   // Ctrl+wheel changes the thumbnail size.
   useEffect(() => {
