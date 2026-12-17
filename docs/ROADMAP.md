@@ -6,7 +6,7 @@ Milestones are merged to `main` in order. Each one leaves the app usable.
 - [x] Tauri 2 + React + TypeScript scaffold, lint/format/test tooling
 - [x] PDFium fetched by script, loaded at runtime, bundled in the installer
 - [x] Engine thread, open document, render one page end to end
-- [ ] Design direction, tokens and reader mockup
+- [x] Design direction, tokens and reader mockup
 
 ## Phase 1: Reader
 - [ ] Tabs, open via dialog, drag and drop, command line and file association (single instance)
