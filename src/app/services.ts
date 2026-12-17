@@ -34,10 +34,24 @@ function debounce(fn: () => void, ms: number) {
 
 function keyboard(): Cleanup {
   const onKeyDown = (event: KeyboardEvent) => {
+    // A lone Alt would reach the frameless window as SC_KEYMENU and put it in
+    // Windows' keyboard menu mode, which stalls the web view until the next
+    // key. Recto has no menu bar for Alt to open.
+    if (event.key === "Alt") {
+      event.preventDefault();
+      return;
+    }
     dispatchKey(event, describeFocus(document.activeElement), runCommand);
   };
+  const onKeyUp = (event: KeyboardEvent) => {
+    if (event.key === "Alt") event.preventDefault();
+  };
   window.addEventListener("keydown", onKeyDown);
-  return () => window.removeEventListener("keydown", onKeyDown);
+  window.addEventListener("keyup", onKeyUp);
+  return () => {
+    window.removeEventListener("keydown", onKeyDown);
+    window.removeEventListener("keyup", onKeyUp);
+  };
 }
 
 async function persistence(): Promise<Cleanup> {
