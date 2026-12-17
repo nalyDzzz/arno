@@ -93,20 +93,22 @@ function PageIndicator({ tabId, doc, page }: { tabId: string; doc: DocumentInfo;
   const of = hasLabels ? `(${page + 1} of ${doc.pageCount})` : `of ${doc.pageCount}`;
   return (
     <>
-      <IconButton
-        icon={ArrowUp}
-        label="Previous page"
-        tip={"Previous page  PgUp"}
-        inert={page <= 0}
-        onClick={() => controllerFor(tabId)?.previousPage()}
-      />
-      <IconButton
-        icon={ArrowDown}
-        label="Next page"
-        tip={"Next page  PgDn"}
-        inert={page >= doc.pageCount - 1}
-        onClick={() => controllerFor(tabId)?.nextPage()}
-      />
+      <span className={styles.pageArrows}>
+        <IconButton
+          icon={ArrowUp}
+          label="Previous page"
+          tip={"Previous page  PgUp"}
+          inert={page <= 0}
+          onClick={() => controllerFor(tabId)?.previousPage()}
+        />
+        <IconButton
+          icon={ArrowDown}
+          label="Next page"
+          tip={"Next page  PgDn"}
+          inert={page >= doc.pageCount - 1}
+          onClick={() => controllerFor(tabId)?.nextPage()}
+        />
+      </span>
       <label
         className={cx(controls.field, styles.pageInput)}
         data-tip={"Go to page  Ctrl+G"}
@@ -347,7 +349,7 @@ export function Toolbar({ tabId, doc, view }: { tabId: string; doc?: DocumentInf
   const announce = useAnnouncedPage(view?.page, doc?.pageCount);
 
   return (
-    <div className={styles.toolbar} role="toolbar" aria-label="Document">
+    <div className={styles.toolbar} role="toolbar" aria-label="Document" data-mode={view?.mode}>
       <IconButton
         icon={PanelLeft}
         label="Sidebar"

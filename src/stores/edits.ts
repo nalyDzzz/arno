@@ -73,7 +73,19 @@ export function changedPages(before: DocEditState | undefined, after: DocEditSta
 export function undoText(state: DocEditState | undefined, which: "undo" | "redo") {
   const verb = which === "undo" ? "Undo" : "Redo";
   const label = which === "undo" ? state?.undoLabel : state?.redoLabel;
-  return label ? `${verb} ${lowerFirst(label)}` : verb;
+  return label ? `${verb} ${lowerFirst(friendlyLabel(label))}` : verb;
+}
+
+/** The engine names annotations by PDF subtype; say what the tools call them. */
+const SUBTYPE_WORDS: Record<string, string> = {
+  square: "rectangle",
+  circle: "ellipse",
+  ink: "drawing",
+  freetext: "text box",
+};
+
+export function friendlyLabel(label: string) {
+  return label.replace(/\b(square|circle|ink|freetext)$/i, (word) => SUBTYPE_WORDS[word.toLowerCase()] ?? word);
 }
 
 function lowerFirst(text: string) {

@@ -65,3 +65,14 @@
 .save {
   margin-right: var(--space-1);
 }
+
+.pageArrows {
+  display: contents;
+}
+
+/* Annotate tools need the room: PgUp and PgDn still turn pages. */
+@media (max-width: 1399px) {
+  .toolbar[data-mode="annotate"] .pageArrows {
+    display: none;
+  }
+}

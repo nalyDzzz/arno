@@ -254,7 +254,8 @@
   flex: 1;
 }
 
-.danger {
+.popoverFooter .danger,
+.popoverFooter .danger:hover {
   color: var(--color-danger);
 }
 

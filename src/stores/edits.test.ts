@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, test } from "vitest";
 import type { EditResult } from "../lib/api/types";
 import {
+  friendlyLabel,
   applyEditResult,
   changedPages,
   initialEditState,
@@ -113,4 +114,11 @@ describe("edits store", () => {
     expect(useEdits.getState().docs.a).toBeUndefined();
     expect(pageRevision("a", 0)).toBe(0);
   });
+});
+
+test("undo labels use the tools' names for annotation kinds", () => {
+  expect(friendlyLabel("Edit circle")).toBe("Edit ellipse");
+  expect(friendlyLabel("Add square")).toBe("Add rectangle");
+  expect(friendlyLabel("Delete ink")).toBe("Delete drawing");
+  expect(friendlyLabel("Add highlight")).toBe("Add highlight");
 });

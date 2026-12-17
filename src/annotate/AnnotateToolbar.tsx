@@ -285,12 +285,60 @@ function ToolOptions({
 }) {
   const info = TOOLS[tool];
   const colorMenu = useMenu();
-  const widthMenu = useMenu();
-  const opacityMenu = useMenu();
-  const sizeMenu = useMenu();
+  const styleMenu = useMenu();
   const colorButton = useRef<HTMLButtonElement>(null);
   const what = forSelection ? "Selected annotation" : info.label;
   const color = style.color;
+  const opacity = style.opacity ?? 1;
+  // Width, opacity and font size share one menu, so the toolbar fits.
+  const styleItems: MenuEntry[] = [];
+  const shown: string[] = [];
+  if (info.options.includes("strokeWidth")) {
+    shown.push(formatPoints(style.strokeWidth ?? 1));
+    styleItems.push(
+      { type: "header", id: "width", label: "Line width" },
+      ...STROKE_WIDTHS.map(
+        (width): MenuEntry => ({
+          id: `w${width}`,
+          label: formatPoints(width),
+          radio: true,
+          checked: Math.abs(width - (style.strokeWidth ?? 1)) < 0.01,
+          onSelect: () => onChange({ strokeWidth: width }),
+        }),
+      ),
+    );
+  }
+  if (info.options.includes("fontSize")) {
+    shown.push(formatPoints(style.fontSize ?? 12));
+    styleItems.push(
+      { type: "header", id: "size", label: "Font size" },
+      ...FONT_SIZES.map(
+        (size): MenuEntry => ({
+          id: `f${size}`,
+          label: formatPoints(size),
+          radio: true,
+          checked: size === style.fontSize,
+          onSelect: () => onChange({ fontSize: size }),
+        }),
+      ),
+    );
+  }
+  if (info.options.includes("opacity")) {
+    if (shown.length === 0 || opacity < 1) shown.push(`${Math.round(opacity * 100)}%`);
+    styleItems.push(
+      { type: "header", id: "opacity", label: "Opacity" },
+      ...OPACITIES.map(
+        (value): MenuEntry => ({
+          id: `o${value}`,
+          label: `${Math.round(value * 100)}%`,
+          radio: true,
+          checked: Math.abs(value - opacity) < 0.01,
+          onSelect: () => onChange({ opacity: value }),
+        }),
+      ),
+    );
+  }
+  const styleValue = shown.join(", ");
   return (
     <div className={styles.options} role="group" aria-label={`${what} options`}>
       {info.options.includes("color") && color && (
@@ -327,50 +375,8 @@ function ToolOptions({
           )}
         </>
       )}
-      {info.options.includes("strokeWidth") && (
-        <OptionButton
-          label="Line width"
-          value={formatPoints(style.strokeWidth ?? 1)}
-          disabled={disabled}
-          menu={widthMenu}
-          items={STROKE_WIDTHS.map((width) => ({
-            id: String(width),
-            label: formatPoints(width),
-            radio: true,
-            checked: Math.abs(width - (style.strokeWidth ?? 1)) < 0.01,
-            onSelect: () => onChange({ strokeWidth: width }),
-          }))}
-        />
-      )}
-      {info.options.includes("opacity") && (
-        <OptionButton
-          label="Opacity"
-          value={`${Math.round((style.opacity ?? 1) * 100)}%`}
-          disabled={disabled}
-          menu={opacityMenu}
-          items={OPACITIES.map((opacity) => ({
-            id: String(opacity),
-            label: `${Math.round(opacity * 100)}%`,
-            radio: true,
-            checked: Math.abs(opacity - (style.opacity ?? 1)) < 0.01,
-            onSelect: () => onChange({ opacity }),
-          }))}
-        />
-      )}
-      {info.options.includes("fontSize") && (
-        <OptionButton
-          label="Font size"
-          value={formatPoints(style.fontSize ?? 12)}
-          disabled={disabled}
-          menu={sizeMenu}
-          items={FONT_SIZES.map((size) => ({
-            id: String(size),
-            label: formatPoints(size),
-            radio: true,
-            checked: size === style.fontSize,
-            onSelect: () => onChange({ fontSize: size }),
-          }))}
-        />
+      {styleItems.length > 0 && (
+        <OptionButton label={`${what} style`} value={styleValue} disabled={disabled} menu={styleMenu} items={styleItems} />
       )}
     </div>
   );
