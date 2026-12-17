@@ -1,5 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 export type DocId = string;
+export type PrintJobId = string;
+export interface PrintOptions {
+  /** "all" (default), "current", or one-based ranges such as "1-3, 7". */
+  range?: string;
+  /** Zero-based. Required for "current". Enables Current Page in the dialog. */
+  currentPageIndex?: number;
+  scaling?: "fit" | "actualSize" | "shrink";
+  autoRotate?: boolean;
+  center?: boolean;
+  includeAnnotations?: boolean;
+  printAsImage?: boolean;
+}
+export type PrintOutcome =
+  | { kind: "started"; jobId: PrintJobId }
+  | { kind: "cancelled" };
+export type PrintEvent =
+  | { kind: "progress"; pagesPrinted: number; pageCount: number }
+  | { kind: "done" }
+  | { kind: "cancelled" }
+  | { kind: "error"; error: AppError };
+
 export const errorCodes = [
   "passwordRequired",
   "invalidPassword",

@@ -23,6 +23,10 @@ import type {
   PageLink,
   PageText,
   Point,
+  PrintEvent,
+  PrintJobId,
+  PrintOptions,
+  PrintOutcome,
   Selection,
   RenderRequest,
   SearchId,
@@ -156,6 +160,22 @@ export function getPageText(
     view,
     generation,
   });
+}
+
+export function printChannel(handle: (event: PrintEvent) => void) {
+  return new Channel<PrintEvent>(handle);
+}
+
+export function printDocument(
+  docId: DocId,
+  options: PrintOptions,
+  onEvent: Channel<PrintEvent>,
+) {
+  return invoke<PrintOutcome>("printDocument", { docId, options, onEvent });
+}
+
+export function cancelPrint(jobId: PrintJobId) {
+  return invoke<void>("cancelPrint", { jobId });
 }
 
 export function searchDocument(
