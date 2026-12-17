@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #![cfg(windows)]
 mod common;
+#[path = "searchable/review.rs"]
+mod review;
 use recto::engine::{ocr::*, *};
 use recto::error::ErrorCode;
 use std::{
@@ -255,6 +257,7 @@ fn searchable_scans() {
             status => assert!(status.unwrap().success()),
         }
         let engine = Engine::start(root.join("vendor")).unwrap();
+        review::review(&engine, temp.path()).await;
         for (name, n) in [("geometry", 5), ("form", 2)] {
             let input = root.join(format!("../fixtures/searchable/{name}.pdf"));
             let id = engine

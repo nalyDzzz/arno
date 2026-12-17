@@ -11,6 +11,8 @@ try:
     import pymupdf as mu
     import pypdf
     import pikepdf
+    import pypdfium2 as pdfium
+    from contextlib import closing
     from fontTools.ttLib import TTFont
     from pdfminer.layout import LTChar
 except ModuleNotFoundError:
@@ -74,11 +76,13 @@ def verify(path, expected):
     extra = list(extract(path))
     errors = []
     fonts = set()
-    with mu.open(path) as doc, open(path, "rb") as stream:
+    with mu.open(path) as doc, open(path, "rb") as stream, closing(pdfium.PdfDocument(path)) as pdf:
+
         reader = pypdf.PdfReader(stream, strict=True)
         assert len(reader.pages) == len(doc) == len(expected)
         for page, py, ocr in zip(doc, reader.pages, expected, strict=True):
-            texts = (page.get_text(), py.extract_text(), *extra[page.number])
+            with closing(pdf[page.number]) as native, closing(native.get_textpage()) as layer:
+                texts = (page.get_text(), py.extract_text(), layer.get_text_bounded(), *extra[page.number])
             texts = tuple(" ".join(t.split()) for t in texts)
             if not ocr:
                 assert not any(t.strip() for t in texts), texts
@@ -115,9 +119,11 @@ if sys.argv[1] == "generate":
     generate(sys.argv[2])
 elif sys.argv[1] == "unicode":
     path = sys.argv[2]
-    with mu.open(path) as doc, pikepdf.open(path) as pdf:
+    with mu.open(path) as doc, pikepdf.open(path) as pdf, closing(pdfium.PdfDocument(path)) as native:
         assert not pdf.check_pdf_syntax()
-        texts = (doc[0].get_text(), pypdf.PdfReader(path, strict=True).pages[0].extract_text(),
+        with closing(native[0]) as page, closing(page.get_textpage()) as layer:
+            pdfium_text = layer.get_text_bounded()
+        texts = (pdfium_text, doc[0].get_text(), pypdf.PdfReader(path, strict=True).pages[0].extract_text(),
                  *next(extract(path)))
         assert all("A🦀B" in text for text in texts), repr(texts)
 else:
