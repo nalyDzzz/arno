@@ -161,7 +161,7 @@ pub(super) fn create(
     }
     for (i, path) in paths.iter().enumerate() {
         progress.report(i, paths.len())?;
-        let (key, w, h, exif) = add_image(&mut pdf, path)?;
+        let (key, w, h, exif) = add_image(&mut pdf, path).map_err(source_error)?;
         let landscape = match orientation {
             Orientation::Auto => w > h,
             Orientation::Portrait => false,
@@ -229,9 +229,13 @@ impl Engine {
             Format::Png => "png",
             Format::Jpeg => "jpg",
         };
+        let paths = preflight(
+            selection
+                .iter()
+                .map(|&index| filename(&output.0, &output.1, index, &[index], ext)),
+        )?;
         progress.report(0, selection.len())?;
-        for (n, &index) in selection.iter().enumerate() {
-            let path = filename(&output.0, &output.1, index, &[index], ext)?;
+        for (n, (&index, path)) in selection.iter().zip(paths).enumerate() {
             let (width, height) = self
                 .document(doc_id.clone(), move |doc| {
                     unchanged(doc, state)?;
@@ -294,7 +298,8 @@ fn revision(doc: &Document) -> u64 {
 }
 fn unchanged(doc: &Document, state: u64) -> Result<()> {
     if revision(doc) != state {
-        return Err(invalid(
+        return Err(AppError::new(
+            ErrorCode::DocumentChanged,
             "Document changed during export. Retry the operation.",
         ));
     }

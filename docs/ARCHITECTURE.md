@@ -470,8 +470,11 @@ removes Recto content stamps only.
   unsaved revisions. Parsing, graph copy, codecs and staging run on blocking
   workers. PDFium probes, export strips, output verification and the single
   incremental merge commit run on the engine thread behind main-view renders.
-  A changed destination aborts the merge. Stage and sync every file before publishing with
-  no-overwrite moves. On cancellation or failure, discard the staged batch
+  A changed destination aborts the merge with documentChanged. Malformed
+  source PDFs return sourceInvalid. Preflight every output name before parsing
+  or rendering. Existing files, duplicate names and publication races return
+  pathExists. Stage and sync every file using hidden save temporaries and
+  the same long-path, retrying, no-overwrite moves as Save As. On cancellation or failure, discard the staged batch
   and roll back files already published by this job.
 - PNG, JPEG, BMP, GIF and WebP inputs use the first frame. Fit uses one
   point per pixel plus margins. Margins are in points. JPEG keeps its DCT

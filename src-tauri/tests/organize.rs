@@ -375,7 +375,7 @@ fn cancel_or_collide_without_partial_files() {
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
         let collision = dir.path().join("part-2.pdf");
         fs::write(&collision, b"original").unwrap();
-        assert!(job(split).await.is_err());
+        assert_eq!(job(split).await.unwrap_err().code, ErrorCode::PathExists);
         assert_eq!(fs::read(collision).unwrap(), b"original");
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
         assert!(!engine().get_edit_state(id.clone()).await.unwrap().dirty);
@@ -1109,6 +1109,56 @@ fn merge_discards_scripts_and_preserves_non_script_actions() {
         let bytes = fs::read(path).unwrap();
         assert!(!bytes.windows(10).any(|w| w == b"JavaScript"));
         assert!(bytes.windows(4).any(|w| w == b"/URI"));
+        engine().close(id).await.unwrap();
+    })
+}
+
+#[test]
+fn preflight_catches_batch_patterns_and_existing_names_before_work() {
+    block_on(async {
+        let (dir, doc) = open("text.pdf").await;
+        let id = doc.doc_id;
+        for op in [
+            json!({"kind":"split","docId":id,"directory":dir.path(),"pattern":"same","split":{"mode":"every","count":1}}),
+            json!({"kind":"exportImages","docId":id,"directory":dir.path(),"pattern":"image","format":"png","dpi":30}),
+            json!({"kind":"imagesToPdf","paths":["does-not-exist"],"size":"fit","orientation":"auto","margin":0,"path":doc.path}),
+        ] {
+            let result = engine()
+                .run_organize_job(
+                    "preflight".into(),
+                    serde_json::from_value(op).unwrap(),
+                    |p| p.total == 0,
+                )
+                .await;
+            assert_eq!(result.unwrap_err().code, ErrorCode::PathExists);
+        }
+        let output = dir.path().join("race-2.pdf");
+        let race = output.clone();
+        let op = json!({"kind":"split","docId":id,"directory":dir.path(),"pattern":"race-{n}","split":{"mode":"every","count":1}});
+        let result = engine()
+            .run_organize_job(
+                "publish-race".into(),
+                serde_json::from_value(op).unwrap(),
+                move |p| {
+                    if p.completed == 3 {
+                        fs::write(&race, b"external").unwrap();
+                    }
+                    true
+                },
+            )
+            .await;
+        assert_eq!(result.unwrap_err().code, ErrorCode::PathExists);
+        assert_eq!(fs::read(output).unwrap(), b"external");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+        let bad = json!({"kind":"insertFile","docId":id,"target":0,"path":fixture("twice.pdf")});
+        assert_eq!(job(bad).await.unwrap_err().code, ErrorCode::SourceInvalid);
+        let folder = dir.path().join("long".repeat(35)).join("folder".repeat(20));
+        fs::create_dir_all(&folder).unwrap();
+        let result =
+            job(json!({"kind":"extract","docId":id,"pages":[1],"path":folder.join("résumé.pdf")}))
+                .await
+                .unwrap();
+        check(&result.paths[0], "", false);
         engine().close(id).await.unwrap();
     })
 }

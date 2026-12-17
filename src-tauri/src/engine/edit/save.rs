@@ -10,7 +10,7 @@ use tempfile::NamedTempFile;
 const PREFIX: &str = ".recto-save-";
 const EXT: &str = ".tmp";
 
-fn temporary(target: &Path) -> Result<NamedTempFile> {
+pub(super) fn temporary(target: &Path) -> Result<NamedTempFile> {
     let dir = target
         .parent()
         .filter(|s| !s.as_os_str().is_empty())
@@ -82,8 +82,9 @@ mod windows {
         }
         Ok(())
     }
-    pub(super) fn replace(temp: &Path, target: &Path) -> io::Result<()> {
+    pub(super) fn replace(temp: &Path, target: &Path, overwrite: bool) -> io::Result<()> {
         let old = match target.metadata() {
+            Ok(_) if !overwrite => return Err(io::ErrorKind::AlreadyExists.into()),
             Ok(m) => Some(m.file_attributes()),
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => return Err(e),
@@ -119,6 +120,19 @@ mod windows {
                 Ok(())
             }
         })
+    }
+}
+
+// Job outputs always use the no-overwrite branch, even if another
+// process creates a file after preflight.
+pub(super) fn publish_new(temp: tempfile::TempPath, path: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        windows::replace(&temp, path, false)
+    }
+    #[cfg(not(windows))]
+    {
+        temp.persist_noclobber(path).map_err(|e| e.error)
     }
 }
 
@@ -404,7 +418,7 @@ impl Document {
         drop(editor.lock.take());
         let temp = temp.into_temp_path();
         #[cfg(windows)]
-        let result = windows::replace(&temp, target);
+        let result = windows::replace(&temp, target, true);
         #[cfg(not(windows))]
         let result = std::fs::rename(&temp, target);
         if let Err(err) = result {

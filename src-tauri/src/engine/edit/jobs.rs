@@ -3,6 +3,7 @@
 //! requests, page probes and publication need to enter the PDFium queue.
 use super::*;
 mod images;
+use super::save::temporary;
 use crate::engine::{Request, document, navigation};
 pub use images::{Format as ImageFormat, Orientation as ImageOrientation, Size as ImageSize};
 use pdfium_render::prelude::Pdfium;
@@ -14,6 +15,39 @@ use std::{
     },
 };
 use tempfile::TempPath;
+
+fn source_error(error: AppError) -> AppError {
+    match error.code {
+        ErrorCode::InvalidPdf
+        | ErrorCode::InvalidEdit
+        | ErrorCode::NeedsRepair
+        | ErrorCode::Unsupported => AppError::new(ErrorCode::SourceInvalid, error.message),
+        _ => error,
+    }
+}
+
+fn collision(path: &Path) -> AppError {
+    AppError::new(
+        ErrorCode::PathExists,
+        format!("Output name is already in use: {}", path.display()),
+    )
+}
+
+fn preflight(paths: impl Iterator<Item = Result<PathBuf>>) -> Result<Vec<PathBuf>> {
+    let mut seen = BTreeSet::new();
+    paths
+        .map(|path| {
+            let path = path?;
+            let key = std::path::absolute(&path)?;
+            #[cfg(windows)]
+            let key = key.to_string_lossy().to_lowercase();
+            if !seen.insert(key) || path.try_exists()? {
+                return Err(collision(&path));
+            }
+            Ok(path)
+        })
+        .collect()
+}
 
 #[derive(Deserialize)]
 #[serde(
@@ -263,6 +297,7 @@ impl Engine {
                 margin,
                 orientation,
             } => {
+                preflight(std::iter::once(Ok(path.clone().into())))?;
                 let count = paths.len();
                 let notify = progress.clone();
                 let pdf =
@@ -306,23 +341,26 @@ impl Engine {
                             document::open(pdfium, String::new(), path, password.as_deref())?;
                         Source::snapshot(&doc, false)
                     })
-                    .await?;
+                    .await
+                    .map_err(source_error)?;
                 let indexes = organize::selection(source.count, pages)?;
                 progress.report(0, indexes.len())?;
-                let editor = source.load(self, &progress).await?;
+                let editor = source.load(self, &progress).await.map_err(source_error)?;
                 let notify = progress.clone();
                 let bundle = background(move || {
                     editor.copy_pages(&indexes, destination, false, |n| {
                         notify.report(n, indexes.len())
                     })
                 })
-                .await?;
+                .await
+                .map_err(source_error)?;
                 let edit = self
                     .queued_document(doc_id, Request::JobSlice, move |doc| {
                         progress.check()?;
                         let e = doc.editor()?;
                         if version != e.version() {
-                            return Err(invalid(
+                            return Err(AppError::new(
+                                ErrorCode::DocumentChanged,
                                 "Document changed during import. Retry the operation.",
                             ));
                         }
@@ -342,11 +380,12 @@ impl Engine {
                 pages,
                 path,
             } => {
+                preflight(std::iter::once(Ok(path.clone().into())))?;
                 let source = self
                     .document(doc_id, |doc| Source::snapshot(doc, false))
                     .await?;
                 let indexes = organize::selection(source.count, Some(pages))?;
-                let editor = source.load(self, &progress).await?;
+                let editor = source.load(self, &progress).await.map_err(source_error)?;
                 let len = indexes.len();
                 let progress = progress.clone();
                 let pdf = background(move || {
@@ -366,13 +405,18 @@ impl Engine {
                     .document(doc_id, move |doc| Source::snapshot(doc, bookmarks))
                     .await?;
                 let parts = source.parts(split)?;
+                let paths = preflight(
+                    parts
+                        .iter()
+                        .enumerate()
+                        .map(|(i, indexes)| filename(&directory, &pattern, i, indexes, "pdf")),
+                )?;
                 let total = parts.len();
                 progress.report(0, total)?;
                 let editor = Arc::new(source.load(self, &progress).await?);
-                for (i, indexes) in parts.into_iter().enumerate() {
+                for (i, (indexes, path)) in parts.into_iter().zip(paths).enumerate() {
                     progress.check()?;
                     let len = indexes.len();
-                    let path = filename(&directory, &pattern, i, &indexes, "pdf")?;
                     let src = editor.clone();
                     let cancel = progress.clone();
                     let pdf =
@@ -503,27 +547,19 @@ struct Staged {
     temp: TempPath,
     path: PathBuf,
 }
-fn temporary(path: &Path) -> Result<tempfile::NamedTempFile> {
-    if path.try_exists()? {
-        return Err(invalid(format!("File already exists: {}", path.display())));
-    }
-    let dir = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    Ok(tempfile::Builder::new()
-        .prefix(".recto-output-")
-        .suffix(".tmp")
-        .tempfile_in(dir)?)
-}
-
 fn publish(files: Vec<Staged>, progress: &Progress) -> Result<JobResult> {
     let mut paths = vec![];
     for file in files {
         let result = progress.check().and_then(|_| {
-            file.temp
-                .persist_noclobber(&file.path)
-                .map_err(|e| AppError::from(e.error))
+            save::publish_new(file.temp, &file.path).map_err(|error| {
+                if error.kind() == std::io::ErrorKind::AlreadyExists
+                    || matches!(error.raw_os_error(), Some(80 | 183))
+                {
+                    collision(&file.path)
+                } else {
+                    AppError::new(ErrorCode::SaveFailed, error.to_string())
+                }
+            })
         });
         if let Err(err) = result {
             for path in paths {
