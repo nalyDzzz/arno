@@ -193,6 +193,50 @@ export type OcrEvent =
   | { kind: "done" }
   | { kind: "cancelled" };
 
+export interface SearchableOptions {
+  language?: string;
+  skipPagesWithText?: boolean;
+}
+export type OcrSkipReason =
+  | "nativeText"
+  | "noImage"
+  | "noLayer"
+  | "modifiedLayer"
+  | "implausible"
+  | "stale"
+  | "failed";
+
+export interface OcrPageResult {
+  pageIndex: number;
+  cached: boolean;
+  skipReason: OcrSkipReason | null;
+  error: AppError | null;
+}
+
+export interface RemovalResult extends EditResult {
+  results: OcrPageResult[];
+}
+
+interface SearchableReport {
+  results: OcrPageResult[];
+  chunks: number[][];
+}
+
+export type SearchableEvent =
+  | {
+      kind: "progress";
+      pageIndex: number;
+      pagesProcessed: number;
+      pageCount: number;
+      cached: boolean;
+      skipped: boolean;
+      skipReason: OcrSkipReason | null;
+    }
+  | { kind: "chunk"; edit: EditResult }
+  | ({ kind: "done"; edit: EditResult } & SearchableReport)
+  | ({ kind: "error"; error: AppError } & SearchableReport)
+  | ({ kind: "cancelled" } & SearchableReport);
+
 export type SearchId = string;
 export interface SearchOptions {
   matchCase: boolean;

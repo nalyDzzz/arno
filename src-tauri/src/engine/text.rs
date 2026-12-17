@@ -67,7 +67,10 @@ impl Span {
     }
 
     fn starts_line(&self, next: &Span) -> bool {
-        self.angle != next.angle
+        // Independently fitted word matrices on the same skewed OCR line
+        // differ slightly after PDF number rounding and atan2.
+        let delta = (self.angle - next.angle).abs();
+        delta.min(360. - delta) > 0.01
             || (self.origin - next.origin).abs() > 0.5 * self.font_size.max(next.font_size)
             || next.left < self.right - self.font_size
     }
@@ -235,6 +238,22 @@ fn runs(
             size,
             angle,
         );
+        // Projecting axis-aligned glyph boxes twice inflates skewed text.
+        // Recto's invisible CID font has known half-em advances and 80/20
+        // metrics, so recover its cell directly from the baseline matrix.
+        if glyph.unscaled_font_size().value == 1.
+            && matches!(
+                glyph.font_name().as_str(),
+                "RectoOCR" | "RectoOCR-Identity-H"
+            )
+            && let Ok(m) = glyph.matrix()
+        {
+            let (sin, cos) = angle.to_radians().sin_cos();
+            next.left = x.unwrap() * cos + y.unwrap() * sin;
+            next.right = next.left + m.a().hypot(m.b()) * 0.5;
+            next.top = next.origin - size * 0.8;
+            next.bottom = next.origin + size * 0.2;
+        }
         let hyphen = ch == '\u{2}';
         let ch = if hyphen { '-' } else { ch };
         if let Some(mut line) = span.take() {
@@ -288,5 +307,10 @@ mod tests {
         assert!(line.starts_line(&span(25., 20.)));
         assert!(line.starts_line(&span(50., 35.)));
         assert!(!line.starts_line(&span(48., 21.)));
+        let mut next = span(48., 21.);
+        next.angle = 359.9999;
+        assert!(!line.starts_line(&next));
+        next.angle = 1.;
+        assert!(line.starts_line(&next));
     }
 }

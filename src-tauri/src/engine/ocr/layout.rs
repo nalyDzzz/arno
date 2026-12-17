@@ -95,7 +95,7 @@ impl Region {
     }
 }
 
-fn bounds(points: impl IntoIterator<Item = Point>) -> Rect {
+pub(super) fn bounds(points: impl IntoIterator<Item = Point>) -> Rect {
     let (mut x, mut y, mut right, mut bottom) = (
         f32::INFINITY,
         f32::INFINITY,

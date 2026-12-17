@@ -142,6 +142,8 @@ pub(super) struct Document {
     #[cfg(windows)]
     pub active_ocr: Option<super::ocr::Active>,
     pub qpdf_warning: bool,
+    #[cfg(windows)]
+    pub active_searchable: Option<super::ocr::Active>,
     pub needs_repair: bool,
     pub permissions: Permissions,
     pub pdfium: &'static Pdfium,
@@ -164,7 +166,7 @@ impl Document {
         {
             // Queued OCR jobs use page indices from the previous tree.
             self.active_ocr = None;
-            self.ocr = Default::default();
+            self.ocr.clear_viewer();
         }
         self.pages = pages
             .iter()
@@ -379,6 +381,8 @@ pub(super) fn open(
             ocr: Default::default(),
             #[cfg(windows)]
             active_ocr: None,
+            #[cfg(windows)]
+            active_searchable: None,
             pdfium,
             needs_repair: info.needs_repair,
             qpdf_warning: false,

@@ -62,6 +62,12 @@ fn main() {
             #[cfg(windows)]
             commands::ocr::recognize_pages,
             #[cfg(windows)]
+            commands::ocr::make_searchable,
+            #[cfg(windows)]
+            commands::ocr::ocr_layer_pages,
+            #[cfg(windows)]
+            commands::ocr::remove_ocr_layer,
+            #[cfg(windows)]
             commands::ocr::cancel_ocr,
             #[cfg(windows)]
             commands::ocr::page_needs_ocr,
