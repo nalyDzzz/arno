@@ -27,6 +27,7 @@ import { forgetOutline } from "../sidebar/Outline";
 import { isCancelled } from "../viewer/renderQueue";
 import { runCommand } from "./commands";
 import { listenForWindowClose } from "../document/closing";
+import { startRecovery } from "../document/recovery";
 import { reportEngineDown } from "./documentErrors";
 import { describeFocus, dispatchKey } from "./keyboard";
 import { useUi } from "./ui";
@@ -200,16 +201,30 @@ const SESSION_KEY = "recto.session";
  * what was open, each at its last page from the recent list.
  */
 function session(): Cleanup {
-  let saved: { paths: string[]; active?: string } | undefined;
+  type Saved = {
+    paths: string[];
+    active?: string;
+    /** Tabs showing a recovery copy, so they reopen marked as one. */
+    recovered?: { path: string; originalPath?: string; title: string }[];
+  };
+  let saved: Saved | undefined;
   try {
     const text = window.sessionStorage.getItem(SESSION_KEY);
-    saved = text ? (JSON.parse(text) as typeof saved) : undefined;
+    saved = text ? (JSON.parse(text) as Saved) : undefined;
   } catch {
     saved = undefined;
   }
   if (saved && Array.isArray(saved.paths) && saved.paths.length) {
-    const paths = saved.paths.filter((path) => typeof path === "string");
+    const recovered = Array.isArray(saved.recovered) ? saved.recovered : [];
+    const isRecovered = (path: string) => recovered.some((item) => item.path === path);
+    const paths = saved.paths.filter((path) => typeof path === "string" && !isRecovered(path));
     useTabs.getState().openPaths(paths);
+    for (const item of recovered) {
+      if (typeof item?.path !== "string") continue;
+      useTabs
+        .getState()
+        .openRecovered({ recoveryPath: item.path, originalPath: item.originalPath }, String(item.title ?? ""));
+    }
     const active = useTabs
       .getState()
       .tabs.find((tab) => tab.kind === "doc" && tab.path === saved.active);
@@ -225,7 +240,10 @@ function session(): Cleanup {
         JSON.stringify({
           paths: docs.map((tab) => tab.path),
           active: active?.kind === "doc" ? active.path : undefined,
-        }),
+          recovered: docs
+            .filter((tab) => tab.recovered)
+            .map((tab) => ({ path: tab.path, originalPath: tab.recovered!.originalPath, title: tab.title })),
+        } satisfies Saved),
       );
     } catch {
       // Storage is a convenience; nothing depends on it.
@@ -368,7 +386,7 @@ export function startServices(): Cleanup {
         return;
       }
       stopPersistence = stop;
-      cleanups.push(session(), launchPaths());
+      cleanups.push(session(), launchPaths(), startRecovery());
     });
   return () => {
     stopped = true;

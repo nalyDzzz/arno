@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Recovery copies (ARCHITECTURE "Object editing"): the engine writes them to
-// the app data folder and lists them; the UI opens, keeps or discards them.
-import { remove } from "@tauri-apps/plugin-fs";
-import { asAppError } from "./index";
+// the app data folder and lists them; the UI opens or saves them. The UI has
+// no file system access to delete one: the dialog plugin widens the fs scope
+// with every path the user picks, so a remove permission would reach those
+// files too. Deleting a copy waits for an engine command.
 
 const PREFIX = "Recto-recovery-";
 
@@ -26,14 +27,4 @@ export function recoveredStem(path: string) {
     .slice(PREFIX.length)
     .replace(/-[A-Za-z0-9]{16}\.pdf$/i, "")
     .replace(/\.pdf$/i, "");
-}
-
-/** Deletes a recovery copy the user discarded. Only recovery copies, never other files. */
-export async function removeRecoveryFile(path: string) {
-  if (!isRecoveryPath(path)) throw asAppError({ code: "internal", message: "Not a recovery copy" });
-  try {
-    await remove(path);
-  } catch (error) {
-    throw asAppError(error);
-  }
 }

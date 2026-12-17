@@ -13,9 +13,9 @@ export function promptCopy(docs: PromptDoc[], kind: PromptKind) {
   if (single?.recovered) {
     return {
       title: `Keep the recovered copy of “${single.title}”?`,
-      body: "It holds changes that weren't saved when Recto last closed this document. If you don't save it, the copy is deleted.",
+      body: "It holds changes that weren't saved when this document last closed. If you discard it, Recto won't offer it again.",
       save: "Save as…",
-      discard: "Delete copy",
+      discard: "Discard",
     };
   }
   const closing = kind === "window" ? "Recto closes" : docs.length === 1 ? "the tab closes" : "the tabs close";

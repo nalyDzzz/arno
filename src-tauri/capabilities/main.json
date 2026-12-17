@@ -1,6 +1,6 @@
 {
   "identifier": "main",
-  "description": "What the main window's UI may do: events, its own window chrome, choosing and checking local PDFs, choosing where to save, deleting discarded recovery copies, settings storage, and opening confirmed web links.",
+  "description": "What the main window's UI may do: events, its own window chrome, choosing and checking local PDFs, choosing where to save, settings storage, and opening confirmed web links.",
   "windows": [
     "main"
   ],
@@ -36,14 +36,6 @@
         },
         {
           "url": "mailto:*"
-        }
-      ]
-    },
-    {
-      "identifier": "fs:allow-remove",
-      "allow": [
-        {
-          "path": "$APPDATA/recovery/Recto-recovery-*.pdf"
         }
       ]
     },

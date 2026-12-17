@@ -3,7 +3,6 @@
 // real dependencies for closeFlow.ts.
 import { create } from "zustand";
 import { asAppError, confirmWindowClose, onCloseRequested } from "../lib/api";
-import { removeRecoveryFile } from "../lib/api/recovery";
 import { closeWindow } from "../lib/api/window";
 import { useEdits } from "../stores/edits";
 import { useTabs, type DocTab } from "../stores/tabs";
@@ -17,6 +16,7 @@ import {
   type WindowCloseDeps,
 } from "./closeFlow";
 import { editErrorText } from "./errorText";
+import { dismissRecovery } from "./recovery";
 import { saveTab } from "./save";
 
 export interface ClosePrompt {
@@ -71,7 +71,7 @@ const deps: WindowCloseDeps = {
   async closeTab(tabId, discard) {
     const tab = docTabs().find((item) => item.id === tabId);
     await useTabs.getState().closeTab(tabId, discard);
-    if (discard && tab?.recovered) await removeRecoveryFile(tab.recovered.recoveryPath).catch(() => {});
+    if (discard && tab?.recovered) dismissRecovery(tab.recovered.recoveryPath);
   },
   confirm: (requestId) => confirmWindowClose(requestId),
   requestClose: () => closeWindow(),
