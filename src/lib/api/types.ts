@@ -11,6 +11,7 @@ export type ErrorCode =
   | "pageOutOfRange"
   | "brokenPage"
   | "cancelled"
+  | "engineUnavailable"
   | "internal";
 export interface AppError {
   code: ErrorCode;

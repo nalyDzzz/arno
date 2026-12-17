@@ -135,6 +135,8 @@ fn failure(error: AppError) -> Response<Vec<u8>> {
         ErrorCode::Cancelled => 409,
         ErrorCode::DocNotFound | ErrorCode::PageOutOfRange => 404,
         ErrorCode::Internal => 500,
+        ErrorCode::EngineUnavailable => 503,
+        ErrorCode::BrokenPage => 422,
         _ => 400,
     };
     response()
@@ -147,6 +149,26 @@ fn failure(error: AppError) -> Response<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn error_status_and_body_are_stable() {
+        for (code, status) in [
+            (ErrorCode::Unsupported, 400),
+            (ErrorCode::Cancelled, 409),
+            (ErrorCode::DocNotFound, 404),
+            (ErrorCode::PageOutOfRange, 404),
+            (ErrorCode::BrokenPage, 422),
+            (ErrorCode::Internal, 500),
+            (ErrorCode::EngineUnavailable, 503),
+        ] {
+            let response = failure(AppError::new(code, "message"));
+            assert_eq!(response.status(), status);
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(response.body()).unwrap(),
+                serde_json::json!({"code":code,"message":"message"})
+            );
+        }
+    }
 
     #[test]
     fn encodes_rgba_as_png() {

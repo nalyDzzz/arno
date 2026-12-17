@@ -37,6 +37,8 @@ On Windows the engine allows shared reads only. Another program cannot overwrite
 
 Link and outline URI actions are limited to `http`, `https` and `mailto`. The UI must still confirm external navigation.
 
+Rust request panics are caught on the worker. The request fails with `internal`, and the affected document and its searches are discarded. A disconnected engine reports `engineUnavailable` and requires a restart. Native faults cannot be recovered by Rust unwinding. On main webview load, the app queues closure of all documents and cancellation of all searches before the new UI submits work.
+
 If one engine thread is ever too slow, the planned extension is N engine threads, each with its own `Pdfium` binding and its own copy of the document opened read-only for rendering. Not before measurements say so.
 
 ### Rendering transport
@@ -93,7 +95,7 @@ type DocId = string;
 interface AppError { code: ErrorCode; message: string }
 type ErrorCode =
   | "passwordRequired" | "invalidPassword" | "fileNotFound" | "invalidPdf"
-  | "unsupported" | "io" | "docNotFound" | "pageOutOfRange" | "brokenPage" | "cancelled" | "internal";
+  | "unsupported" | "io" | "docNotFound" | "pageOutOfRange" | "brokenPage" | "cancelled" | "engineUnavailable" | "internal";
 
 interface PageInfo { width: number; height: number; broken: boolean; label?: string }
 

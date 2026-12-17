@@ -80,7 +80,10 @@ impl Search {
     }
 
     pub fn cancel(&self) {
-        (self.send)(SearchEvent::Cancelled);
+        // A broken sink must not prevent cleanup of other documents.
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            (self.send)(SearchEvent::Cancelled)
+        }));
     }
 
     fn finish(&self) {

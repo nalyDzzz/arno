@@ -15,6 +15,7 @@ pub enum ErrorCode {
     PageOutOfRange,
     BrokenPage,
     Cancelled,
+    EngineUnavailable,
     Internal,
 }
 
@@ -34,6 +35,12 @@ impl AppError {
     }
     pub fn internal(error: impl fmt::Display) -> Self {
         Self::new(ErrorCode::Internal, error.to_string())
+    }
+    pub fn engine_unavailable() -> Self {
+        Self::new(
+            ErrorCode::EngineUnavailable,
+            "PDF engine unavailable. Restart Recto.",
+        )
     }
     pub fn missing_document() -> Self {
         Self::new(ErrorCode::DocNotFound, "Document is no longer open")

@@ -17,6 +17,14 @@ fn main() {
             app.manage(Engine::start(app.path().resource_dir()?)?);
             Ok(())
         })
+        .on_page_load(|webview, payload| {
+            if webview.label() == "main"
+                && payload.event() == tauri::webview::PageLoadEvent::Started
+                && let Some(engine) = webview.try_state::<Engine>()
+            {
+                let _ = engine.close_all();
+            }
+        })
         .register_asynchronous_uri_scheme_protocol("recto", commands::render::handle)
         .invoke_handler(tauri::generate_handler![
             commands::launch::take_launch_paths,
