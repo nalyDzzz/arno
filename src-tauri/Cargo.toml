@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "recto"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "A lightweight PDF reader and editor"
+
+[build-dependencies]
+tauri-build = "2.8"
+
+[dependencies]
+tauri = "2.13.1"
+tauri-plugin-dialog = "2.9"
+
+[profile.release]
+strip = true
