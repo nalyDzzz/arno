@@ -450,13 +450,17 @@ fn subset(
     let mut pdf = lopdf::Document::with_version("1.7");
     pdf.objects = copy.objects;
     pdf.max_id = copy.max;
-    finish_pdf(pdf, copy.pages, copy.form)
+    let mut catalog = Dictionary::new();
+    copy.layers.append(editor, &mut catalog);
+    labels::apply(&mut catalog, &copy.pages, copy.labels);
+    finish_pdf(pdf, copy.pages, copy.form, catalog)
 }
 
 fn finish_pdf(
     mut pdf: lopdf::Document,
     pages: Vec<ObjectId>,
     form: Option<Dictionary>,
+    mut catalog: Dictionary,
 ) -> Result<lopdf::Document> {
     let tree = pdf.add_object(dictionary! {"Type"=>"Pages","Count"=>pages.len() as i64,
     "Kids"=>pages.iter().copied().map(Object::Reference).collect::<Vec<_>>()});
@@ -465,7 +469,8 @@ fn finish_pdf(
             .map_err(|_| invalid("Missing page"))?
             .set("Parent", tree);
     }
-    let mut catalog = dictionary! {"Type"=>"Catalog","Pages"=>tree};
+    catalog.set("Type", "Catalog");
+    catalog.set("Pages", tree);
     if let Some(form) = form {
         catalog.set("AcroForm", pdf.add_object(form));
     }

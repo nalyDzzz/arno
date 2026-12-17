@@ -185,7 +185,7 @@ impl Document {
                 return self.commit(c);
             }
         }
-        editor.reorder(&mut c, order)?;
+        editor.reorder(&mut c, order, Default::default())?;
         self.commit(c)
     }
 }
@@ -216,7 +216,19 @@ impl Editor {
         Err(invalid("Page hierarchy too deep"))
     }
 
-    pub(super) fn reorder(&self, c: &mut Change, order: Vec<ObjectId>) -> Result<()> {
+    pub(super) fn reorder(
+        &self,
+        c: &mut Change,
+        order: Vec<ObjectId>,
+        mut extra: labels::Labels,
+    ) -> Result<()> {
+        extra.extend(self.labels(self.pages.iter().copied().enumerate())?);
+        if !extra.is_empty() {
+            let id = self.catalog_id()?;
+            let mut catalog = c.dict(self, id)?;
+            labels::apply(&mut catalog, &order, extra);
+            c.set(id, catalog);
+        }
         let root = self
             .dict(self.catalog_id()?)?
             .get(b"Pages")

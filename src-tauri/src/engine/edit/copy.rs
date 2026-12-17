@@ -11,6 +11,8 @@ pub(super) struct Target {
 }
 
 pub(super) struct Copied {
+    pub layers: layers::Layers,
+    pub labels: labels::Labels,
     pub objects: BTreeMap<ObjectId, Object>,
     pub pages: Vec<ObjectId>,
     pub form: Option<Dictionary>,
@@ -62,7 +64,13 @@ impl Editor {
         if let Some(form) = bundle.form {
             self.set_form(c, form)?;
         }
-        self.reorder(c, order)
+        let root = self.catalog_id()?;
+        let mut catalog = c.dict(self, root)?;
+        bundle.layers.append(self, &mut catalog);
+        if catalog != c.dict(self, root)? {
+            c.set(root, catalog);
+        }
+        self.reorder(c, order, bundle.labels)
     }
 
     // Resolve source-local destination names to explicit arrays before
@@ -207,6 +215,8 @@ impl Editor {
         for (n, &index) in indexes.iter().enumerate() {
             progress(n)?;
             let mut page = self.leaf(self.pages[index])?;
+            // Article beads belong to the source thread, not the duplicate.
+            page.remove(b"B");
             copy.visit(&mut page)?;
             objects.insert(pages[n], Object::Dictionary(page));
         }
@@ -289,7 +299,14 @@ impl Editor {
             objects.insert(new, obj);
         }
         progress(indexes.len())?;
+        let labels = self.labels(indexes.iter().copied().zip(pages.iter().copied()))?;
         Ok(Copied {
+            layers: if duplicate {
+                Default::default()
+            } else {
+                self.layers(&copy.map)?
+            },
+            labels,
             pages,
             objects,
             form: (!roots.is_empty()).then_some(target.form),
@@ -326,6 +343,22 @@ impl Copier<'_> {
             && self.src.initial.contains_key(&id)
         {
             return Ok(fallback);
+        }
+        // Preserve layer identity and share read-only resources within a file.
+        if self.duplicate
+            && self.src.object(id).is_some_and(|o| match o {
+                Object::Dictionary(d) => {
+                    d.has_type(b"OCG") || d.has_type(b"OCMD") || d.has_type(b"Font")
+                }
+                Object::Stream(s) => matches!(
+                    s.dict.get(b"Subtype").and_then(Object::as_name).ok(),
+                    Some(b"Form" | b"Image")
+                ),
+                _ => false,
+            })
+        {
+            self.map.insert(id, id);
+            return Ok(id);
         }
         // Lazy image streams in a duplicate already belong to this file.
         if self.duplicate && self.src.object(id).is_none() {

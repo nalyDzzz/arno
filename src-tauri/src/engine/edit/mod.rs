@@ -10,6 +10,8 @@ mod listing;
 pub use forms::{FieldKind, FormField, FormOption};
 mod copy;
 mod jobs;
+mod labels;
+mod layers;
 pub(super) use jobs::Jobs;
 pub use jobs::{
     ImageFormat, ImageOrientation, ImageSize, JobProgress, JobResult, OrganizeJob, SplitMode,

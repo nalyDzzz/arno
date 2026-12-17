@@ -438,6 +438,12 @@ removes Recto content stamps only.
   the first surviving page. Deletion prunes affected field branches, tagged
   content and ParentTree and IDTree entries. Surviving tags keep their logical
   reading order. Copies are untagged, with source structure keys removed.
+- Explicit page labels follow each leaf through moves, deletions and copies.
+  Rebuild the number tree in contiguous runs. Unlabeled inserts in a labeled
+  document use decimal physical page numbers. Duplicate shares fonts, Form
+  XObjects, images and layer identities. Copies between documents register
+  referenced layers in the destination default configuration, including
+  visibility and display order.
 - Merge and extraction copy the selected pages and their reachable objects,
   resolving local destination names to explicit arrays. A link outside the
   selection targets the first copied page. Duplication keeps links to the

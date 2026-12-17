@@ -754,3 +754,150 @@ fn imported_image_and_annotation_survive_saving_undone_history() {
         engine().close(doc.doc_id).await.unwrap();
     })
 }
+
+#[test]
+fn hidden_layers_stay_hidden_on_all_copy_paths() {
+    block_on(async {
+        let (dir, doc) = open("ocg.pdf").await;
+        let id = doc.doc_id;
+        edit(&id, json!({"kind":"duplicate","pages":[0]}))
+            .await
+            .unwrap();
+        let mut paths = vec![save(&id).await];
+        for op in [
+            json!({"kind":"extract","docId":id,"pages":[1],"path":dir.path().join("extract.pdf")}),
+            json!({"kind":"split","docId":id,"directory":dir.path(),"pattern":"split-{n}","split":{"mode":"every","count":1}}),
+        ] {
+            for path in job(op).await.unwrap().paths {
+                check(&path, "", false);
+                paths.push(path);
+            }
+        }
+        engine().close(id).await.unwrap();
+        let (_dir, dst) = open("classic.pdf").await;
+        job(json!({"kind":"insertFile","docId":dst.doc_id,"path":fixture("ocg.pdf"),"target":0}))
+            .await
+            .unwrap();
+        paths.push(save(&dst.doc_id).await);
+        engine().close(dst.doc_id).await.unwrap();
+        for path in paths {
+            let pdf = lopdf::Document::load(&path).unwrap();
+            let props = pdf
+                .catalog()
+                .unwrap()
+                .get_deref(b"OCProperties", &pdf)
+                .unwrap()
+                .as_dict()
+                .unwrap();
+            let groups = props.get(b"OCGs").unwrap().as_array().unwrap();
+            assert_eq!(groups.len(), 1);
+            let config = props.get(b"D").unwrap().as_dict().unwrap();
+            for key in [b"OFF".as_slice(), b"Order"] {
+                assert_eq!(config.get(key).unwrap().as_array().unwrap(), groups);
+            }
+            let doc = engine().open(path, None).await.unwrap();
+            for i in 0..doc.page_count {
+                let image = render(&doc.doc_id, i as u32).await;
+                assert!(
+                    !image
+                        .rgba
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .any(|px| px[0] > 200 && px[1] < 60 && px[2] < 60)
+                );
+            }
+            engine().close(doc.doc_id).await.unwrap();
+        }
+    })
+}
+
+#[test]
+fn labels_follow_selected_leaves_and_resume_after_insertion() {
+    block_on(async {
+        let (_dir, doc) = open("dests.pdf").await;
+        let id = doc.doc_id;
+        for (op, expected) in [
+            (json!({"kind":"delete","pages":[1]}), "i 1 2 3"),
+            (
+                json!({"kind":"insertBlank","target":1,"size":"letter"}),
+                "i 2 1 2 3",
+            ),
+            (json!({"kind":"duplicate","pages":[0,3]}), "i 2 1 2 i 2 3"),
+            (
+                json!({"kind":"move","pages":[6],"target":0}),
+                "3 i 2 1 2 i 2",
+            ),
+        ] {
+            let pages = edit(&id, op).await.unwrap().pages.unwrap();
+            assert_eq!(
+                pages
+                    .iter()
+                    .map(|p| p.label.as_deref().unwrap())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                expected
+            );
+        }
+        let op = json!({"kind":"insertFile","docId":id,"path":fixture("merge_source.pdf"),"pages":[0,2],"target":1});
+        job(op).await.unwrap();
+        let path = save(&id).await;
+        engine().close(id).await.unwrap();
+        let doc = engine().open(path, None).await.unwrap();
+        assert_eq!(
+            doc.pages
+                .iter()
+                .map(|p| p.label.as_deref().unwrap())
+                .collect::<Vec<_>>(),
+            ["3", "S-1", "S-3", "i", "2", "1", "2", "i", "2"]
+        );
+        engine().close(doc.doc_id).await.unwrap();
+    })
+}
+
+#[test]
+fn inherited_resources_materialize_and_duplicate_shares_fonts_and_forms() {
+    block_on(async {
+        let (_dir, doc) = open("tree.pdf").await;
+        let id = doc.doc_id;
+        edit(&id, json!({"kind":"move","pages":[0],"target":5}))
+            .await
+            .unwrap();
+        edit(&id, json!({"kind":"duplicate","pages":[5]}))
+            .await
+            .unwrap();
+        let path = save(&id).await;
+        let pdf = lopdf::Document::load(&path).unwrap();
+        let pages = pdf.get_pages();
+        let resource = |i, key: &[u8], name: &[u8]| {
+            pdf.get_dictionary(pages[&i])
+                .unwrap()
+                .get_deref(b"Resources", &pdf)
+                .unwrap()
+                .as_dict()
+                .unwrap()
+                .get_deref(key, &pdf)
+                .unwrap()
+                .as_dict()
+                .unwrap()
+                .get(name)
+                .unwrap()
+                .as_reference()
+                .unwrap()
+        };
+        for (key, name) in [(b"Font".as_slice(), b"F1".as_slice()), (b"XObject", b"X")] {
+            assert_eq!(resource(6, key, name), resource(7, key, name));
+        }
+        engine().close(id).await.unwrap();
+        let (_dir, doc) = open("twice.pdf").await;
+        assert!(
+            edit(
+                &doc.doc_id,
+                json!({"kind":"rotate","pages":[0],"degrees":90})
+            )
+            .await
+            .is_err()
+        );
+        engine().close(doc.doc_id).await.unwrap();
+    })
+}

@@ -198,7 +198,7 @@ pub(super) fn create(
         "Resources"=>dictionary!{"XObject"=>dictionary!{"Im"=>key}},"Contents"=>contents}));
     }
     progress.report(paths.len(), paths.len())?;
-    finish_pdf(pdf, pages, None)
+    finish_pdf(pdf, pages, None, Dictionary::new())
 }
 
 // Assemble large pages in strips so no PDFium bitmap exceeds the interactive
