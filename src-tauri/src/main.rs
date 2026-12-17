@@ -40,6 +40,10 @@ fn main() {
             commands::edit::flatten_annotation,
             commands::search_document,
             commands::cancel_search,
+            #[cfg(windows)]
+            commands::print::print_document,
+            #[cfg(windows)]
+            commands::print::cancel_print,
             commands::get_page_text,
             commands::get_selection,
             commands::get_page_links,
