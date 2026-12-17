@@ -4,7 +4,11 @@ A lightweight, open-source PDF reader and editor for people who are tired of pay
 
 Recto aims to cover what most people actually use Adobe Acrobat for (reading, annotating, filling and signing forms, organizing pages, redacting, OCR, and an optional AI assistant) in a desktop app that installs in tens of megabytes, not gigabytes. Every feature is free. There is no paid tier.
 
-> **Status** — Windows x64 foundation. Open a PDF, enter a password if prompted and scroll through fit-width pages. Editing and advanced reader features are planned.
+> **Status (first build, Windows x64):** a working reader, annotator and page organizer.
+> Read with tabs, zoom, thumbnails, bookmarks, search, text selection, dark mode and printing.
+> Annotate with highlights, comments, ink, shapes and text boxes; fill and flatten forms; sign with drawn, typed or image signatures.
+> Organize pages (reorder, rotate, delete, duplicate, insert), merge, split, extract, convert images, and add watermarks, headers and page numbers. Saves are incremental with undo and crash recovery.
+> Engines for compression, passwords, clean copies, repair, making scans searchable (OCR) and the bring-your-own-provider AI assistant are built and tested but not yet in the interface. See [Next up](docs/ROADMAP.md#next-up-deferred-from-the-first-build-2026-12-17).
 
 ## Planned features
 
