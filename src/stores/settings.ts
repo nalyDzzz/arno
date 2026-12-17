@@ -9,6 +9,7 @@ export const SIDEBAR_DEFAULT = 216;
 
 export interface Settings {
   theme: Theme;
+  commentAuthor?: string;
   sidebarWidth: number;
   darkPages: boolean;
   /** Tint fillable form fields (the form bar's "Highlight fields"). */
@@ -23,6 +24,7 @@ export const DEFAULT_SETTINGS: Settings = {
 };
 
 interface SettingsState extends Settings {
+  setCommentAuthor(author: string): void;
   setTheme(theme: Theme): void;
   setSidebarWidth(width: number): void;
   setDarkPages(on: boolean): void;
@@ -39,6 +41,7 @@ export function clampSidebarWidth(width: number) {
 export function sanitizeSettings(saved: unknown): Settings {
   const value = (saved && typeof saved === "object" ? saved : {}) as Partial<Settings>;
   return {
+    commentAuthor: typeof value.commentAuthor === "string" ? value.commentAuthor : undefined,
     theme: value.theme === "light" || value.theme === "dark" ? value.theme : "system",
     sidebarWidth:
       typeof value.sidebarWidth === "number"
@@ -51,6 +54,7 @@ export function sanitizeSettings(saved: unknown): Settings {
 
 export const useSettings = create<SettingsState>()((set) => ({
   ...DEFAULT_SETTINGS,
+  setCommentAuthor: (commentAuthor) => set({ commentAuthor }),
   setTheme: (theme) => set({ theme }),
   setSidebarWidth: (width) => set({ sidebarWidth: clampSidebarWidth(width) }),
   setDarkPages: (darkPages) => set({ darkPages }),
@@ -60,6 +64,7 @@ export const useSettings = create<SettingsState>()((set) => ({
 
 export function settingsSnapshot(state: Settings): Settings {
   return {
+    commentAuthor: state.commentAuthor,
     theme: state.theme,
     sidebarWidth: state.sidebarWidth,
     darkPages: state.darkPages,

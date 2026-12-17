@@ -294,6 +294,7 @@ interface EditResult {
   dirty: boolean; canUndo: boolean; canRedo: boolean
   undoLabel?: string; redoLabel?: string; annotationId?: string
 }
+defaultCommentAuthor(): string // Windows display name or user name, used until changed or cleared in Settings
 getEditState(docId): EditResult
 undo(docId): EditResult
 redo(docId): EditResult

@@ -3,7 +3,7 @@
 // and About. Which one is open lives in the ui store.
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { useUi } from "../app/ui";
-import { Button, Segmented } from "../components/controls";
+import { Button, Field, Segmented } from "../components/controls";
 import { Dialog } from "../components/Dialog";
 import { FlattenFormDialog } from "../forms/FormBar";
 import { appVersion } from "../lib/api/app";
@@ -27,6 +27,7 @@ function CloseFooter({ onClose }: { onClose: () => void }) {
 }
 
 function SettingsDialog({ onClose }: { onClose: () => void }) {
+  const author = useSettings((state) => state.commentAuthor);
   const theme = useSettings((state) => state.theme);
   const darkPages = useSettings((state) => state.darkPages);
   return (
@@ -60,6 +61,16 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
           onChange={(event) => useSettings.getState().setDarkPages(event.target.checked)}
         />
       </label>
+      <div className={styles.settingRow}>
+        <div>
+          <label className={styles.settingLabel} htmlFor="comment-author">Name shown on your comments</label>
+          <div className={styles.settingHint} id="author-hint">Saved in the PDF with each comment.</div>
+        </div>
+        <Field>
+          <input id="comment-author" aria-describedby="author-hint" value={author ?? ""}
+            onChange={(event) => useSettings.getState().setCommentAuthor(event.target.value)} />
+        </Field>
+      </div>
     </Dialog>
   );
 }

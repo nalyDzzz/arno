@@ -10,6 +10,7 @@ import {
   updateAnnotation,
 } from "../lib/api";
 import type { Annotation, AnnotationPatch, DocId, NewAnnotation, Quad, Rect } from "../lib/api/types";
+import { useSettings } from "../stores/settings";
 import { runEdit } from "../document/edit";
 import { existingPageEdits } from "../document/pageEdits";
 import { markupAnnotation } from "./build";
@@ -57,7 +58,8 @@ export async function addAnnotation(
   annotation: NewAnnotation,
   select?: { tabId: string; properties?: boolean },
 ) {
-  const result = await runEdit(docId, () => createAnnotation(docId, page, annotation), { action: "annotate" });
+  const author = useSettings.getState().commentAuthor ?? "";
+  const result = await runEdit(docId, () => createAnnotation(docId, page, { ...annotation, author }), { action: "annotate" });
   if (result?.annotationId && select) {
     await selectWhenListed(select.tabId, { docId, page, id: result.annotationId }, select.properties);
   }

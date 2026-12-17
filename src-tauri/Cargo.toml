@@ -40,7 +40,7 @@ windows = { version = "0.62", features = [
     "Graphics_Imaging", "Media_Ocr", "Storage_Streams",
 ] }
 windows-sys = { version = "0.61", features = [
-    "Win32_UI_WindowsAndMessaging", "Win32_Storage_FileSystem",
+    "Win32_Security_Authentication_Identity", "Win32_UI_WindowsAndMessaging", "Win32_Storage_FileSystem",
     "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_UI_Controls_Dialogs",
 ] }
 
