@@ -249,6 +249,64 @@ publishing it. No PDF objects or file handles cross the engine boundary.
 - Use closeDocument for tabs. Main-window close is intercepted on the engine queue. Clean windows close directly. For dirty documents the shell receives close-requested, can cancel by ignoring it, save and close, or explicitly discard via confirmWindowClose. A requestId is valid only for that prompt and the dirty revisions shown. Stale requests return unsavedChanges. Browser accelerators are disabled on release WebView2 windows.
 - On main-webview reload or a caught document panic, sync and verify the last published incremental revision under the app data recovery directory before discarding any dirty document. Failed copies stay in memory for retry via listRecoveryFiles. Open any returned absolute path with openDocument and restore with Save As. Encrypted copies require the original password. Recovery does not cover native crashes or power loss.
 
+## IPC contract (phase 3: organize)
+
+PageInfo gains `id: string`, stable within the open document through edits,
+history and saves. EditResult gains `pages?: PageInfo[]` with the complete new
+list for structural edits (including rotate and undo/redo). Refresh outline,
+links, searches and index-based caches on receipt. Indices are zero-based.
+Selections are nonempty sets processed in document order. Omit optional
+selections for all pages. Move target is the insertion index **after** removal.
+Duplicate inserts a block after the last selected page.
+
+```ts
+type PageSize = "neighbor" | "a4" | "letter"
+type StampPosition = "topLeft" | "topCenter" | "topRight" | "center" |
+  "bottomLeft" | "bottomCenter" | "bottomRight"
+type OrganizeEdit = { allowInvalidatingSignatures?: boolean } & (
+  | { kind: "rotate"; pages: number[]; degrees: 90 | 180 | 270 }
+  | { kind: "delete" | "duplicate"; pages: number[] }
+  | { kind: "move"; pages: number[]; target: number }
+  | { kind: "insertBlank"; target: number; size: PageSize }
+  | { kind: "stamp"; pages?: number[]; text: string; position: StampPosition;
+      fontSize: number; color: Color; opacity: number; rotation?: number; start?: number }
+  | { kind: "removeStamps"; pages?: number[] }
+)
+organize(docId: DocId, edit: OrganizeEdit): Promise<EditResult>
+type SplitMode = { mode: "ranges"; ranges: number[][] } |
+  { mode: "every"; count: number } | { mode: "bookmarks" }
+type OrganizeJob =
+  | { kind: "insertFile"; docId: DocId; path: string; password?: string;
+      pages?: number[]; target: number; allowInvalidatingSignatures?: boolean }
+  | { kind: "extract"; docId: DocId; pages: number[]; path: string }
+  | { kind: "split"; docId: DocId; split: SplitMode; directory: string; pattern: string }
+  | { kind: "imagesToPdf"; paths: string[]; path: string; size: "fit" | "a4" | "letter";
+      margin: number; orientation: "auto" | "portrait" | "landscape" }
+  | { kind: "exportImages"; docId: DocId; pages?: number[]; directory: string;
+      pattern: string; format: "png" | "jpeg"; dpi: number }
+interface JobProgress { completed: number; total: number }
+interface JobResult { paths: string[]; edit?: EditResult }
+runOrganizeJob(job: OrganizeJob, onProgress?: (progress: JobProgress) => void,
+               signal?: AbortSignal): Promise<JobResult>
+```
+
+The wrapper generates a jobId, passes a Channel as onProgress and uses
+cancelOrganizeJob(jobId) on abort. Cancellation rejects with cancelled.
+Only insertFile returns edit. New files require unused paths. A pattern is a
+filename stem with {n} (one-based part or original page), {start} and {end}
+(one-based first and last page). Extensions are automatic. Bookmarks split at
+distinct top-level internal destinations, including a leading part if needed.
+Outputs and imports require copy permission. New PDFs are unencrypted.
+
+Each edit is one history step. Signed destinations reject edits with
+`signedDocument` unless allowInvalidatingSignatures is true. Owner and DocMDP
+restrictions still apply. Imported signature values and appearances are
+discarded. Conflicting form names get a suffix. Internal destinations follow
+page references and deleted targets redirect to a surviving page. Stamps use
+WinAnsi text, {n} (selection ordinal starting at start, default 1), {total}
+(selection count), clockwise rotation in degrees and opacity 0–1. removeStamps
+removes Recto content stamps only.
+
 ## UI
 
 - React + TypeScript + Vite. State in small Zustand stores per concern (documents/tabs, viewer per tab, tools, settings).
