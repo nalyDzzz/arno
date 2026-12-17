@@ -57,7 +57,7 @@ export function Sidebar(props: SidebarPanelProps) {
 
   return (
     <>
-      <aside className={styles.sidebar} style={{ width }} aria-label="Sidebar">
+      <aside className={styles.sidebar} style={{ width }} aria-label="Sidebar" data-region="sidebar">
         <div className={styles.header}>
           <Segmented<SidebarView>
             label="Sidebar view"

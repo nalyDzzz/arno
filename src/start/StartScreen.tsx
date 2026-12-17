@@ -173,7 +173,7 @@ export function StartScreen() {
   const noMatches = !empty && groups.pinned.length === 0 && groups.recent.length === 0;
 
   return (
-    <section className={styles.start} aria-label="Start">
+    <section className={styles.start} aria-label="Start" data-region="start">
       <div className={styles.inner}>
         <div className={styles.brand}>
           <span className={styles.mark}>

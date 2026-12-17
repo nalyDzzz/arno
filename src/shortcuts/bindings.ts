@@ -47,6 +47,8 @@ export type Command =
   | "toolHand"
   | "settings"
   | "shortcutsSheet"
+  | "nextRegion"
+  | "previousRegion"
   | "reserved";
 
 export const BINDINGS: readonly Binding<Command>[] = [
@@ -107,6 +109,8 @@ export const BINDINGS: readonly Binding<Command>[] = [
   { command: "toolHand", keys: ["H"], scope: "view", label: "Hand tool" },
   { command: "settings", keys: ["Ctrl+,"], label: "Settings" },
   { command: "shortcutsSheet", keys: ["Ctrl+/"], label: "Keyboard shortcuts" },
+  { command: "nextRegion", keys: ["F6"], label: "Next region" },
+  { command: "previousRegion", keys: ["Shift+F6"], label: "Previous region" },
   // WebView2 browser shortcuts that must not reach the web view: find, print,
   // save page, reload, downloads, history, view source. Find and print get
   // their Recto meaning in a later milestone.

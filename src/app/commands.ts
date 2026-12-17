@@ -9,6 +9,7 @@ import { activeTab, useTabs, type DocTab } from "../stores/tabs";
 import { useViews } from "../stores/views";
 import { controllerFor } from "../viewer/controllers";
 import { requestPageInputFocus } from "./events";
+import { focusRegion } from "./regions";
 import { useUi } from "./ui";
 
 export type AppCommand = Command | "showInFolder" | "about";
@@ -91,6 +92,12 @@ export function runCommand(command: AppCommand, event: CommandEvent = {}): boole
       return true;
     case "about":
       ui.openDialog("about");
+      return true;
+    case "nextRegion":
+      focusRegion(1);
+      return true;
+    case "previousRegion":
+      focusRegion(-1);
       return true;
     case "toggleFullScreen":
       void toggleFullscreen();

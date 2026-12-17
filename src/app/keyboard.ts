@@ -63,6 +63,8 @@ const TAB_LEVEL = new Set<AppCommand>([
   "toggleFullScreen",
   "settings",
   "shortcutsSheet",
+  "nextRegion",
+  "previousRegion",
   "reserved",
 ]);
 
