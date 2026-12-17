@@ -1,0 +1,385 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Document toolbar (DESIGN.md 2.3, 2.6): sidebar toggle, mode switch, Read
+// tools on the left; page indicator, zoom, find and More on the right.
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronDown,
+  Ellipsis,
+  Hand,
+  Minus,
+  Moon,
+  PanelLeft,
+  Plus,
+  RotateCw,
+  Search,
+  TextCursor,
+} from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { Divider, IconButton, Segmented, cx } from "../components/controls";
+import { Menu, useMenu, type MenuEntry } from "../components/Menu";
+import type { DocumentInfo } from "../lib/api/types";
+import { useSettings, type Theme } from "../stores/settings";
+import { useViews, type Mode, type Tool, type ViewState } from "../stores/views";
+import { controllerFor } from "../viewer/controllers";
+import { ZOOM_PRESETS, formatZoom, parseZoomInput } from "../viewer/zoom";
+import { runCommand } from "../app/commands";
+import { dismissFind } from "../find/FindBar";
+import { openFind, useFind } from "../find/findSession";
+import { FOCUS_PAGE_INPUT } from "../app/events";
+import controls from "../components/controls.module.css";
+import styles from "./Toolbar.module.css";
+
+/** Finds the page a typed value means: a page label first, then a number. */
+export function parsePageInput(text: string, doc: Pick<DocumentInfo, "pages" | "pageCount">) {
+  const value = text.trim();
+  if (!value) return null;
+  const byLabel = doc.pages.findIndex((page) => page.label === value);
+  if (byLabel >= 0) return byLabel;
+  const lower = value.toLowerCase();
+  const byLabelInsensitive = doc.pages.findIndex((page) => page.label?.toLowerCase() === lower);
+  if (byLabelInsensitive >= 0) return byLabelInsensitive;
+  if (!/^\d+$/.test(value)) return null;
+  const number = Number(value);
+  if (number < 1 || number > doc.pageCount) return null;
+  return number - 1;
+}
+
+/** True when some page carries a label other than its plain number. */
+export function hasPageLabels(doc: Pick<DocumentInfo, "pages">) {
+  return doc.pages.some((info, index) => Boolean(info.label) && info.label !== String(index + 1));
+}
+
+function PageIndicator({ tabId, doc, page }: { tabId: string; doc: DocumentInfo; page: number }) {
+  const input = useRef<HTMLInputElement>(null);
+  const hasLabels = useMemo(() => hasPageLabels(doc), [doc]);
+  const display = (hasLabels ? doc.pages[page]?.label : undefined) ?? String(page + 1);
+  // Typed text while editing; otherwise the input shows the current page.
+  const [draft, setDraft] = useState<string | null>(null);
+  const text = draft ?? display;
+
+  useEffect(() => {
+    const focus = () => {
+      input.current?.focus();
+      input.current?.select();
+    };
+    window.addEventListener(FOCUS_PAGE_INPUT, focus);
+    return () => window.removeEventListener(FOCUS_PAGE_INPUT, focus);
+  }, []);
+
+  const commit = () => {
+    const target = parsePageInput(text, doc);
+    setDraft(null);
+    if (target === null) return;
+    controllerFor(tabId)?.jumpToPage(target);
+    controllerFor(tabId)?.focus();
+  };
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      commit();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      setDraft(null);
+      controllerFor(tabId)?.focus();
+    }
+  };
+
+  const of = hasLabels ? `(${page + 1} of ${doc.pageCount})` : `of ${doc.pageCount}`;
+  return (
+    <>
+      <IconButton
+        icon={ArrowUp}
+        label="Previous page"
+        tip={"Previous page  PgUp"}
+        inert={page <= 0}
+        onClick={() => controllerFor(tabId)?.previousPage()}
+      />
+      <IconButton
+        icon={ArrowDown}
+        label="Next page"
+        tip={"Next page  PgDn"}
+        inert={page >= doc.pageCount - 1}
+        onClick={() => controllerFor(tabId)?.nextPage()}
+      />
+      <label
+        className={cx(controls.field, styles.pageInput)}
+        data-tip={"Go to page  Ctrl+G"}
+      >
+        <input
+          ref={input}
+          value={text}
+          aria-label="Page number"
+          inputMode={hasLabels ? "text" : "numeric"}
+          onChange={(event) => setDraft(event.target.value)}
+          onFocus={(event) => event.target.select()}
+          onBlur={() => setDraft(null)}
+          onKeyDown={onKeyDown}
+        />
+      </label>
+      <span className={styles.of}>{of}</span>
+    </>
+  );
+}
+
+function ZoomControl({ tabId, view }: { tabId: string; view: ViewState }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const text = draft ?? formatZoom(view.zoom);
+  const menu = useMenu();
+  const chevron = useRef<HTMLButtonElement>(null);
+
+  const controller = () => controllerFor(tabId);
+  const commit = () => {
+    setDraft(null);
+    const zoom = parseZoomInput(text);
+    if (zoom !== null) controller()?.zoomTo(zoom);
+  };
+
+  const items: MenuEntry[] = [
+    {
+      id: "fit-width",
+      label: "Fit width",
+      checked: view.fit === "width",
+      onSelect: () => controller()?.setFit("width"),
+    },
+    {
+      id: "fit-page",
+      label: "Fit page",
+      checked: view.fit === "page",
+      onSelect: () => controller()?.setFit("page"),
+    },
+    {
+      id: "actual",
+      label: "Actual size",
+      checked: !view.fit && Math.abs(view.zoom - 1) < 1e-6,
+      onSelect: () => controller()?.zoomTo(1),
+    },
+    { type: "separator", id: "s" },
+    ...ZOOM_PRESETS.map(
+      (preset): MenuEntry => ({
+        id: `z${preset}`,
+        label: formatZoom(preset),
+        checked: !view.fit && preset !== 1 && Math.abs(view.zoom - preset) < 1e-6,
+        onSelect: () => controller()?.zoomTo(preset),
+      }),
+    ),
+  ];
+
+  return (
+    <>
+      <IconButton
+        icon={Minus}
+        label="Zoom out"
+        tip={"Zoom out  Ctrl+Minus"}
+        onClick={() => controller()?.zoomStep(-1)}
+      />
+      <div className={cx(controls.field, styles.zoomBox)}>
+        <input
+          value={text}
+          aria-label="Zoom"
+          role="combobox"
+          aria-expanded={Boolean(menu.anchor)}
+          aria-haspopup="menu"
+          onChange={(event) => setDraft(event.target.value)}
+          onFocus={(event) => event.target.select()}
+          onBlur={() => setDraft(null)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              commit();
+            } else if (event.key === "Escape") {
+              event.preventDefault();
+              setDraft(null);
+              controller()?.focus();
+            } else if (event.key === "ArrowDown" && event.altKey) {
+              event.preventDefault();
+              menu.open(chevron.current!);
+            }
+          }}
+        />
+        <IconButton
+          ref={chevron}
+          icon={ChevronDown}
+          small
+          label="Zoom options"
+          tip={null}
+          tabIndex={-1}
+          aria-expanded={Boolean(menu.anchor)}
+          className={styles.zoomChevron}
+          onClick={(event) => menu.toggle(event.currentTarget)}
+        />
+      </div>
+      <IconButton
+        icon={Plus}
+        label="Zoom in"
+        tip={"Zoom in  Ctrl+Plus"}
+        onClick={() => controller()?.zoomStep(1)}
+      />
+      {menu.anchor && (
+        <Menu anchor={menu.anchor} label="Zoom" items={items} startOnChecked onClose={menu.close} />
+      )}
+    </>
+  );
+}
+
+function MoreMenu({ hasDocument }: { hasDocument: boolean }) {
+  const menu = useMenu();
+  const theme = useSettings((state) => state.theme);
+  const darkPages = useSettings((state) => state.darkPages);
+  const themes: [Theme, string][] = [
+    ["system", "System theme"],
+    ["light", "Light theme"],
+    ["dark", "Dark theme"],
+  ];
+  const items: MenuEntry[] = [
+    { id: "open", label: "Open…", shortcut: "Ctrl+O", onSelect: () => runCommand("openFile") },
+    {
+      id: "folder",
+      label: "Show in folder",
+      disabled: !hasDocument,
+      onSelect: () => runCommand("showInFolder"),
+    },
+    {
+      id: "properties",
+      label: "Document properties",
+      shortcut: "Ctrl+D",
+      disabled: !hasDocument,
+      onSelect: () => runCommand("documentProperties"),
+    },
+    { type: "separator", id: "s1" },
+    ...themes.map(
+      ([value, label]): MenuEntry => ({
+        id: value,
+        label,
+        radio: true,
+        checked: theme === value,
+        onSelect: () => useSettings.getState().setTheme(value),
+      }),
+    ),
+    {
+      id: "dark-pages",
+      label: "Dark pages",
+      checked: darkPages,
+      onSelect: () => useSettings.getState().setDarkPages(!darkPages),
+    },
+    { type: "separator", id: "s2" },
+    { id: "settings", label: "Settings", shortcut: "Ctrl+,", onSelect: () => runCommand("settings") },
+    {
+      id: "shortcuts",
+      label: "Keyboard shortcuts",
+      shortcut: "Ctrl+/",
+      onSelect: () => runCommand("shortcutsSheet"),
+    },
+    { id: "about", label: "About Recto", onSelect: () => runCommand("about") },
+  ];
+  return (
+    <>
+      <IconButton
+        icon={Ellipsis}
+        label="More"
+        tipAlign="end"
+        aria-haspopup="menu"
+        aria-expanded={Boolean(menu.anchor)}
+        onClick={(event) => menu.toggle(event.currentTarget)}
+      />
+      {menu.anchor && (
+        <Menu anchor={menu.anchor} label="More" align="end" items={items} onClose={menu.close} />
+      )}
+    </>
+  );
+}
+
+const MODES: { value: Mode; label: string; tip: string; disabled?: boolean }[] = [
+  { value: "read", label: "Read", tip: "Read  Alt+1" },
+  { value: "annotate", label: "Annotate", tip: "Annotate  Alt+2\nComing in a later version", disabled: true },
+  { value: "organize", label: "Organize", tip: "Organize  Alt+3\nComing in a later version", disabled: true },
+];
+
+export function Toolbar({ tabId, doc, view }: { tabId: string; doc?: DocumentInfo; view?: ViewState }) {
+  const patch = useViews((state) => state.patch);
+  const darkPages = useSettings((state) => state.darkPages);
+  const enabled = Boolean(doc && view);
+  const findOpen = useFind((state) => Boolean(state.tabs[tabId]?.open));
+
+  const announce = useAnnouncedPage(view?.page, doc?.pageCount);
+
+  return (
+    <div className={styles.toolbar} role="toolbar" aria-label="Document">
+      <IconButton
+        icon={PanelLeft}
+        label="Sidebar"
+        tip={"Sidebar  F4"}
+        pressed={Boolean(view?.sidebarOpen)}
+        inert={!enabled}
+        onClick={() => view && patch(tabId, { sidebarOpen: !view.sidebarOpen })}
+      />
+      <Segmented
+        label="Mode"
+        items={MODES}
+        value={view?.mode ?? "read"}
+        onChange={(mode) => patch(tabId, { mode })}
+      />
+      <Divider />
+      <div className={styles.group}>
+        <Segmented<Tool>
+          label="Pointer"
+          variant="icons"
+          items={[
+            { value: "select", label: "Select text", icon: TextCursor, tip: "Select text  V" },
+            { value: "hand", label: "Hand", icon: Hand, tip: "Hand  H" },
+          ]}
+          value={view?.tool ?? "select"}
+          onChange={(tool) => patch(tabId, { tool })}
+        />
+        <IconButton
+          icon={RotateCw}
+          label="Rotate view"
+          tip={"Rotate view  Ctrl+Shift+Plus"}
+          inert={!enabled}
+          onClick={() => controllerFor(tabId)?.rotate(1)}
+        />
+        <IconButton
+          icon={Moon}
+          label="Dark pages"
+          pressed={darkPages}
+          onClick={() => useSettings.getState().setDarkPages(!darkPages)}
+        />
+      </div>
+      <div className={styles.spacer} />
+      {doc && view && (
+        <div className={styles.group}>
+          <PageIndicator tabId={tabId} doc={doc} page={view.page} />
+          <Divider />
+          <ZoomControl tabId={tabId} view={view} />
+          <Divider />
+        </div>
+      )}
+      <IconButton
+        icon={Search}
+        label="Find"
+        tip={"Find  Ctrl+F"}
+        tipAlign="end"
+        pressed={findOpen}
+        inert={!enabled}
+        onClick={() => (findOpen ? dismissFind(tabId) : openFind(tabId))}
+      />
+      <MoreMenu hasDocument={enabled} />
+      <span className="visually-hidden" aria-live="polite">
+        {announce}
+      </span>
+    </div>
+  );
+}
+
+/** "Page 3 of 24", announced once scrolling settles. */
+function useAnnouncedPage(page: number | undefined, count: number | undefined) {
+  const [text, setText] = useState("");
+  useEffect(() => {
+    if (page === undefined || count === undefined) return;
+    const timer = window.setTimeout(() => setText(`Page ${page + 1} of ${count}`), 600);
+    return () => window.clearTimeout(timer);
+  }, [page, count]);
+  return text;
+}

@@ -7,7 +7,15 @@ use serde::Serialize;
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PageText {
+    pub source: TextSource,
     pub runs: Vec<TextRun>,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum TextSource {
+    Native,
+    Ocr,
 }
 
 #[derive(Debug, Serialize)]
@@ -87,7 +95,17 @@ pub(super) fn extract(doc: &super::document::Document, index: u32) -> Result<Pag
     let page = doc.page(index)?;
     let display = doc.display(index, &page)?;
     let text = page.text().map_err(AppError::internal)?;
-    Ok(runs(&text, display, 0..=usize::MAX, false))
+    let native = runs(&text, display, 0..=usize::MAX, false);
+    #[cfg(windows)]
+    if native.runs.is_empty()
+        && let Some(page) = doc.recognized(index)
+    {
+        return Ok(PageText {
+            source: TextSource::Ocr,
+            runs: page.runs(),
+        });
+    }
+    Ok(native)
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -129,6 +147,10 @@ pub(super) fn selection(
     }
     let mut result = Selection::default();
     if nearest[0].0.is_infinite() {
+        #[cfg(windows)]
+        if let Some(page) = doc.recognized(index) {
+            return Ok(page.selection(from, to));
+        }
         return Ok(result);
     }
     let [(_, a), (_, b)] = nearest;
@@ -242,7 +264,10 @@ fn runs(
     if let Some(last) = span {
         runs.push(last.finish(true));
     }
-    PageText { runs }
+    PageText {
+        source: TextSource::Native,
+        runs,
+    }
 }
 
 #[cfg(test)]

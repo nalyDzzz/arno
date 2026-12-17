@@ -134,6 +134,10 @@ pub(super) struct Document {
     pub can_copy: bool,
     pub can_assemble: bool,
     pub page_epoch: u64,
+    #[cfg(windows)]
+    pub ocr: super::ocr::Cache,
+    #[cfg(windows)]
+    pub active_ocr: Option<super::ocr::Active>,
     pub needs_repair: bool,
     pub permissions: Permissions,
     pub pdfium: &'static Pdfium,
@@ -152,6 +156,12 @@ struct PageState {
 impl Document {
     pub fn reset_geometry(&mut self, pages: &[PageInfo]) {
         self.page_epoch += 1;
+        #[cfg(windows)]
+        {
+            // Queued OCR jobs use page indices from the previous tree.
+            self.active_ocr = None;
+            self.ocr = Default::default();
+        }
         self.pages = pages
             .iter()
             .map(|p| PageState {
@@ -357,6 +367,10 @@ pub(super) fn open(
                     _ => bits & 1024 != 0,
                 },
             page_epoch: 0,
+            #[cfg(windows)]
+            ocr: Default::default(),
+            #[cfg(windows)]
+            active_ocr: None,
             pdfium,
             needs_repair: info.needs_repair,
             permissions: info.permissions,

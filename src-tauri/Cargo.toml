@@ -21,16 +21,28 @@ png = "0.18"
 serde_json = "1"
 serde_urlencoded = "0.7"
 pdfium-render = { version = "0.9.7", default-features = false, features = ["pdfium_8179", "thread_safe"] }
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 tokio = { version = "1", features = ["sync"] }
 tauri = { version = "2.13.1", features = [] }
 tauri-plugin-dialog = "2.9"
+tauri-plugin-frame = "1.1"
+tauri-plugin-fs = "2.8"
+tauri-plugin-opener = "2.7"
 tauri-plugin-single-instance = "2"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "bmp", "gif", "webp"] }
+tauri-plugin-store = "2.5"
 
 [target.'cfg(windows)'.dependencies]
 memmap2 = "0.9"
-windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_Storage_FileSystem"] }
+pdfium-render = { version = "0.9.7", default-features = false, features = ["pdfium_use_win32"] }
+windows = { version = "0.62", features = [
+    "Win32_Graphics_Gdi", "Win32_System_WinRT", "Globalization",
+    "Graphics_Imaging", "Media_Ocr", "Storage_Streams",
+] }
+windows-sys = { version = "0.61", features = [
+    "Win32_UI_WindowsAndMessaging", "Win32_Storage_FileSystem",
+    "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_UI_Controls_Dialogs",
+] }
 
 [profile.release]
 strip = true

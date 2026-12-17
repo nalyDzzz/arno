@@ -22,11 +22,19 @@ import type {
   SaveOptions,
   DocId,
   CloseRequest,
-  DocumentInfo,
+  OpenedDocument,
+  OcrEvent,
+  OcrJobId,
+  OcrLanguages,
+  OcrOptions,
   OutlineItem,
   PageLink,
   PageText,
   Point,
+  PrintEvent,
+  PrintJobId,
+  PrintOptions,
+  PrintOutcome,
   Selection,
   RenderRequest,
   SearchId,
@@ -73,7 +81,7 @@ export function choosePdf() {
 }
 
 export function openDocument(path: string, password?: string) {
-  return invoke<DocumentInfo>("openDocument", { path, password });
+  return invoke<OpenedDocument>("openDocument", { path, password });
 }
 
 /** Cancel by ignoring the request. Confirm only after the user has decided. */
@@ -160,6 +168,47 @@ export function getPageText(
     view,
     generation,
   });
+}
+
+export function ocrLanguages() {
+  return invoke<OcrLanguages>("ocrLanguages", {});
+}
+
+export function pageNeedsOcr(docId: DocId, pageIndex: number) {
+  return invoke<boolean>("pageNeedsOcr", { docId, pageIndex });
+}
+
+export function ocrChannel(handle: (event: OcrEvent) => void) {
+  return new Channel<OcrEvent>(handle);
+}
+
+export function recognizePages(
+  docId: DocId,
+  pages: readonly number[] | "all",
+  options: OcrOptions,
+  onEvent: Channel<OcrEvent>,
+) {
+  return invoke<OcrJobId>("recognizePages", { docId, pages, options, onEvent });
+}
+
+export function cancelOcr(jobId: OcrJobId) {
+  return invoke<void>("cancelOcr", { jobId });
+}
+
+export function printChannel(handle: (event: PrintEvent) => void) {
+  return new Channel<PrintEvent>(handle);
+}
+
+export function printDocument(
+  docId: DocId,
+  options: PrintOptions,
+  onEvent: Channel<PrintEvent>,
+) {
+  return invoke<PrintOutcome>("printDocument", { docId, options, onEvent });
+}
+
+export function cancelPrint(jobId: PrintJobId) {
+  return invoke<void>("cancelPrint", { jobId });
 }
 
 export function searchDocument(

@@ -1,0 +1,169 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Page canvas (DESIGN.md 2.7). */
+
+.scroller {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  background: var(--color-canvas);
+  outline: none;
+  scrollbar-width: thin;
+  scrollbar-color: light-dark(rgb(26 27 30 / 0.35), rgb(255 255 255 / 0.3)) transparent;
+  /* Fit width must not flip-flop as a scrollbar comes and goes. */
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+  /* Touch pinch is handled as zoom, never as web view zoom. */
+  touch-action: pan-x pan-y;
+}
+
+/* The canvas is focusable; its ring sits 2px inside. */
+.scroller:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+  box-shadow: none;
+}
+
+.hand {
+  cursor: grab;
+}
+
+.dragging {
+  cursor: grabbing;
+}
+
+.content {
+  position: relative;
+}
+
+.page {
+  position: absolute;
+  background: var(--color-page);
+  box-shadow: var(--shadow-page);
+  contain: layout paint size style;
+}
+
+.surface {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+
+/* The page bitmap and its tiles: the only things Dark pages inverts. */
+.paper {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: var(--color-page);
+}
+
+.darkPages .paper {
+  filter: var(--page-invert-filter);
+}
+
+.bitmap {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.tiles {
+  position: absolute;
+  inset: 0;
+}
+
+.tiles > canvas {
+  position: absolute;
+}
+
+/* A page the engine cannot load (DESIGN.md 1.7, honest states). Upright in
+   every view rotation, outside the Dark pages filter. */
+.broken {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  overflow: hidden;
+  padding: var(--space-4);
+  background: var(--color-page);
+  /* Paper stays white in dark theme, so its text uses the light values. */
+  color-scheme: light;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-caption);
+  text-align: center;
+}
+
+.brokenTitle {
+  color: var(--color-text);
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-semibold);
+}
+
+/* Text layer, links and find hits. */
+.overlay {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-page-overlay);
+}
+
+/* Link target tooltip (DESIGN.md 2.7), styled like the chrome's tooltips. */
+.linkTip {
+  position: fixed;
+  z-index: var(--z-tooltip);
+  max-width: min(480px, calc(100vw - 16px));
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border-overlay);
+  border-radius: var(--radius-sm);
+  background: var(--color-overlay);
+  box-shadow: var(--shadow-tooltip);
+  color: var(--color-text);
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-caption);
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  transform: translateX(-50%);
+  animation: tip-in var(--duration-normal) var(--ease-decelerate);
+}
+
+.linkTip.above {
+  transform: translate(-50%, -100%);
+}
+
+@keyframes tip-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (forced-colors: active) {
+  .linkTip {
+    border-color: CanvasText;
+  }
+}
+
+/* Find hit marks beside the scrollbar (FindTicks.tsx). The canvas reads its
+   two colors from color and border-color. */
+.ticks {
+  position: absolute;
+  top: 0;
+  width: 4px;
+  z-index: var(--z-page-overlay);
+  border-top: 0 solid var(--color-find-hit-current-outline);
+  color: var(--color-find-tick);
+  pointer-events: none;
+}
+
+@media (forced-colors: active) {
+  .ticks {
+    forced-color-adjust: none;
+    border-top-color: Highlight;
+    color: CanvasText;
+  }
+}

@@ -10,6 +10,10 @@ mod lifecycle;
 pub use lifecycle::CloseRequest;
 mod geometry;
 mod navigation;
+#[cfg(windows)]
+pub mod ocr;
+#[cfg(windows)]
+pub mod print;
 mod render;
 mod scheduler;
 mod search;
@@ -21,7 +25,7 @@ pub use navigation::{Destination, OutlineItem, PageLink};
 pub use render::{Pixels, RenderRequest, Tile, View};
 pub use scheduler::ViewGeneration;
 pub use search::{SearchEvent, SearchHit, SearchId, SearchOptions};
-pub use text::{PageText, Selection, TextRun};
+pub use text::{PageText, Selection, TextRun, TextSource};
 
 use crate::error::AppError;
 use pdfium_render::prelude::Pdfium;
@@ -60,6 +64,10 @@ enum Request {
         reply: Reply<()>,
     },
     SearchPage(search::Search),
+    #[cfg(windows)]
+    OcrRender(Box<dyn FnOnce(&mut Worker<'_>) + Send>),
+    #[cfg(windows)]
+    PrintPage(Box<print::Job>),
     PageText {
         doc_id: DocId,
         page_index: u32,
@@ -354,6 +362,8 @@ impl Worker<'_> {
         self.pending.remove(id);
         self.generations.remove(id);
         self.scheduler.cancel_searches(|job| job.doc_id == id);
+        #[cfg(windows)]
+        let _ = self.scheduler.cancel_prints(|job| job.doc_id == id);
         self.documents
             .remove(id)
             .map(drop)
@@ -420,6 +430,10 @@ impl Worker<'_> {
     fn dispatch(&mut self, request: Request) {
         match request {
             Request::Document(run) | Request::JobSlice(run) => run(self),
+            #[cfg(windows)]
+            Request::OcrRender(run) => run(self),
+            #[cfg(windows)]
+            Request::PrintPage(job) => self.print_page(job),
             Request::Open {
                 path,
                 password,
@@ -557,6 +571,29 @@ mod tests {
     use crate::error::ErrorCode;
     use tauri::async_runtime::block_on;
 
+    // PDFium has one binding per test process. Serialize these tests since
+    // the recovery test deliberately closes every open document.
+    pub(super) fn with_engine(run: impl AsyncFnOnce(&Engine, &std::path::Path)) {
+        static ENGINE: std::sync::OnceLock<std::sync::Mutex<Engine>> = std::sync::OnceLock::new();
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("recovery");
+        let engine = ENGINE
+            .get_or_init(|| {
+                let vendor = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("vendor");
+                std::sync::Mutex::new(Engine::start_with_recovery(vendor, dir.clone()).unwrap())
+            })
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        block_on(engine.request(|reply| {
+            Request::Document(Box::new(move |worker| {
+                worker.recovery = dir;
+                let _ = reply.send(Ok(()));
+            }))
+        }))
+        .unwrap();
+        block_on(run(&engine, temp.path()));
+    }
+
     #[test]
     fn closed_worker_channel_is_unavailable() {
         let (sender, rx) = mpsc::channel();
@@ -574,11 +611,9 @@ mod tests {
 
     #[test]
     fn panic_is_isolated_and_reload_cancels_search_and_closes_all() {
-        block_on(async {
+        with_engine(async |engine, temp| {
             let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-            let temp = tempfile::tempdir().unwrap();
-            let dir = temp.path().join("recovery");
-            let engine = Engine::start_with_recovery(root.join("vendor"), dir.clone()).unwrap();
+            let dir = temp.join("recovery");
             let open = || {
                 engine.open(
                     root.join("../fixtures/text.pdf")
@@ -700,7 +735,7 @@ mod tests {
             );
             engine.close(recovered.doc_id).await.unwrap();
             // A failed disk write must leave the editor available for retry.
-            let moved = temp.path().join("saved");
+            let moved = temp.join("saved");
             std::fs::rename(&dir, &moved).unwrap();
             std::fs::write(&dir, b"blocked").unwrap();
             engine.close_all().unwrap();

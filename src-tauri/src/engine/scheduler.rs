@@ -29,6 +29,26 @@ pub(super) struct Scheduler {
 }
 
 impl Scheduler {
+    #[cfg(windows)]
+    pub fn cancel_prints(
+        &mut self,
+        matches: impl Fn(&super::print::Job) -> bool,
+    ) -> Result<(), AppError> {
+        let mut result = Ok(());
+        self.background.retain_mut(|request| {
+            if let Request::PrintPage(job) = request
+                && matches(job)
+            {
+                if let Err(error) = job.cancel() {
+                    result = Err(error);
+                }
+                return false;
+            }
+            true
+        });
+        result
+    }
+
     pub fn cancel_searches(&mut self, matches: impl Fn(&super::search::Search) -> bool) {
         self.background.retain(|request| {
             if let Request::SearchPage(job) = request
@@ -52,6 +72,10 @@ impl Scheduler {
             Request::JobSlice(_) | Request::SearchPage(_) | Request::Render { .. } => {
                 self.background.push_back(request)
             }
+            #[cfg(windows)]
+            Request::OcrRender(_) => self.background.push_back(request),
+            #[cfg(windows)]
+            Request::PrintPage(_) => self.background.push_back(request),
             _ => self.control.push_back(request),
         }
     }

@@ -11,6 +11,17 @@ fn main() {
             commands::launch::second_instance,
         ))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_store::Builder::new().build())
+        // Native hit-test window over the HTML maximize button, for Snap Layouts.
+        // Sizes match --size-titlebar and --size-caption-button-width.
+        .plugin(
+            tauri_plugin_frame::FramePluginBuilder::new()
+                .titlebar_height(40)
+                .button_width(46)
+                .build(),
+        )
         .plugin(startup::main_webview())
         .setup(|app| {
             startup::initialize(app).unwrap_or_else(|message| startup::fatal(&message));
@@ -43,6 +54,18 @@ fn main() {
             commands::organize::cancel_organize_job,
             commands::search_document,
             commands::cancel_search,
+            #[cfg(windows)]
+            commands::ocr::ocr_languages,
+            #[cfg(windows)]
+            commands::ocr::recognize_pages,
+            #[cfg(windows)]
+            commands::ocr::cancel_ocr,
+            #[cfg(windows)]
+            commands::ocr::page_needs_ocr,
+            #[cfg(windows)]
+            commands::print::print_document,
+            #[cfg(windows)]
+            commands::print::cancel_print,
             commands::get_page_text,
             commands::get_selection,
             commands::get_page_links,

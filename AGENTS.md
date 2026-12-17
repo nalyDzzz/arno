@@ -58,3 +58,13 @@ If a command listed here does not exist yet, add it (package.json script) rather
 ## Environment
 
 Windows 11, PowerShell. Use forward-slash or properly quoted paths. WebView2 is the web view; target modern Chromium features only.
+
+## Testing on this machine
+
+This is the maintainer's everyday computer, with their own browser, files and apps open.
+
+- When you drive the app with synthetic input or screenshots, act only on Recto's own window. Before any drag, drop, click or keystroke, confirm the target window is Recto; never let input land in another application.
+- Do not open external URLs in the user's browser. Test external links up to the confirmation dialog, or stub the opener.
+- Take screenshots of Recto's window only, not the whole desktop, and delete any capture that shows other apps.
+- Never change the user's system settings (default apps, Windows personalization, accessibility options). If a test needs one, report it instead.
+- Install builds only in temporary locations and remove them afterwards; close every Recto process you started.

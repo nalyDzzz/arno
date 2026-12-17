@@ -87,6 +87,10 @@ A new run starts at a size change or large gap. A change of direction, baseline 
 
 This is a selection overlay. Embedded Unicode maps and PDFium determine ligatures, line breaks and reading order. Complex bidi and vertical writing may need further shaping, and oblique glyph boxes are conservative.
 
+In the UI (`src/viewer/TextLayer.tsx`, `textLayout.ts`, `textMeasure.ts`), text and links are fetched only for mounted pages, with the main view's generation, and cached per page (200 pages, least recently used first). Every length is written as `calc(var(--s) * Npx)`, with `--s` (CSS pixels per point) set once per page, so zooming changes one custom property instead of every span. Each run is measured once on an `OffscreenCanvas` in three faces (Arial, Times New Roman, Courier New), and the face that needs the least stretch is used, so selection edges stay close to the glyphs. The ink of `text.trimEnd()` is scaled to `width`, and the CSS baseline is moved onto `baseline`. A `<br>` follows every `eol` run: Chromium's copy serializer emits line breaks for `<br>` but not for positioned blocks.
+
+Native selection over absolutely positioned spans needs two helpers (`textSelection.ts`). While selecting, an "end of content" element covers the layer behind the spans, as in PDF.js, so moving over empty space does not jump the selection to the start or end of the page. A press on empty page space, or on a link lying over text, puts the caret at the nearest run (`textHit.ts`) and extends the selection by hand until release. A link is followed only by a click that did not move.
+
 ## IPC contract (phase 1)
 
 Commands are `async`, return `Result<T, AppError>`, and are wrapped one-to-one in `src/lib/api/`. Field names below are as the UI sees them (camelCase). The API wrappers normalize rejected commands, dialogs, network requests, JSON parsing and bitmap decoding into `AppError`. Recognized codes survive unchanged, aborts use `cancelled` and other failures use `internal`.
@@ -121,7 +125,7 @@ closeDocument(docId: DocId): Promise<void>
 getOutline(docId: DocId): Promise<OutlineItem[]>
   interface OutlineItem { title: string; dest?: Destination; uri?: string; children: OutlineItem[] }
   interface Destination { pageIndex: number; x?: number; y?: number; zoom?: number }
-getPageText(docId: DocId, pageIndex: number, view?: "main" | "thumbs", generation?: number): Promise<{ runs: TextRun[] }>
+getPageText(docId: DocId, pageIndex: number, view?: "main" | "thumbs", generation?: number): Promise<{ source: "native" | "ocr", runs: TextRun[] }>
   interface TextRun { text: string; x: number; y: number; width: number; height: number;
                       baseline: number; fontSize: number; angle: number; eol: boolean }
   // Runs are in reading order. `angle` is degrees clockwise relative to the displayed page.
@@ -151,6 +155,119 @@ Search IDs are opaque strings. The engine processes starts, cancellations and cl
 Ownership while phase 1 is built in parallel: the engine work owns `src-tauri/src/engine/`, `src-tauri/src/commands/`, and `src/lib/api/index.ts` + `types.ts` (wrappers for every command above). The UI work owns the rest of `src/`, and adds new API helpers only as new files under `src/lib/api/` (for example the launch-paths listener).
 
 Register the main window's `open-paths` listener **before** calling `takeLaunchPaths`. Until that first call, Rust queues early second launches alongside startup arguments to avoid losing files while the WebView loads. The queue re-arms when a main page load starts. Relative paths resolve against each launching process's working directory. Every existing file is forwarded, including extensionless and leading-dash names. `openDocument` reports invalid PDFs.
+
+## OCR
+
+Windows recognition runs locally against installed language packs. Recto ships
+no OCR models and writes no text to the PDF. The commands are Windows-only.
+
+```ts
+ocrLanguages(): Promise<{ languages: { tag: string, name: string }[], defaultLanguage: string | null }>
+pageNeedsOcr(docId: DocId, pageIndex: number): Promise<boolean>
+recognizePages(docId: DocId, pages: readonly number[] | "all",
+               options: { language?: string, dpi?: number },
+               onEvent: Channel<OcrEvent>): Promise<string>
+cancelOcr(jobId: string): Promise<void>
+type OcrEvent =
+  | { kind: "page", page: OcrPage }
+  | { kind: "error", pageIndex: number, error: AppError }
+  | { kind: "progress", pagesProcessed: number, pageCount: number }
+  | { kind: "done" } | { kind: "cancelled" }
+interface OcrPage {
+  pageIndex: number
+  revision: number
+  language: string
+  textAngle: number | null
+  lines: { text: string, rect: Rect, words: { text: string, rect: Rect, quad: Quad }[] }[]
+}
+```
+
+- Use an installed BCP 47 tag. The default follows the Windows profile, falling
+  back to the first installed recognizer. An empty list has a null default.
+  Missing packs, unknown tags, zero DPI and invalid ranges reject with
+  `unsupported`. Use a nonempty array of zero-based indices in request order.
+  The scan hint checks for no native characters, no cached result and at least
+  half-page image coverage on a 16 × 16 grid. It checks up to 2,048 top-level
+  objects without rendering. Nested images and decorative artwork can fool it.
+- Pass `ocrChannel(handle)` before awaiting the opaque job ID. For each page,
+  expect a page or error followed by progress. Errors including out-of-range
+  indices count toward completion. A connected job ends with done or cancelled.
+  Cancellation is idempotent. Replacement on the same document and close also
+  cancel. A render or Windows recognition already underway can finish before
+  cancellation takes effect. Ignore events from superseded jobs.
+- Each page gets one background PDFium render. The default is 300 DPI. For a
+  single image, the default limits enlargement to 2.5 times source DPI with a
+  144 DPI floor. An explicit positive integer DPI overrides this heuristic.
+  All renders obey the 16 Mi pixel budget and a 32,767 pixel OCR axis cap.
+  Only one raster at a time enters the pipeline across tabs. A separate,
+  process-lifetime WinRT MTA thread converts to grayscale, softens enlarged
+  scans and calls Windows.Media.Ocr. It reads `OcrEngine.MaxImageDimension`
+  at runtime. Larger images use overlapping tiles with word-center ownership.
+- All boxes use display points. Rectangles are axis-aligned. Quads keep
+  text-local TL, TR, BL, BR corners after rotating around the tile center by
+  [Windows TextAngle](https://learn.microsoft.com/en-us/uwp/api/windows.media.ocr.ocrresult.textangle?view=winrt-28000)
+  and adding the tile offset. The page angle is clockwise degrees or null if
+  unknown. On tiled pages it comes from the most populated tile with an angle.
+  Mixed orientations, small type, low-resolution originals, handwriting,
+  columns, tile seams and scripts without word spaces can give wrong text,
+  segmentation or reading order. Windows provides no word confidence or font
+  metrics. Verify results before relying on them.
+- The document owns up to 512 pages or 16 MiB of estimated result storage,
+  oldest first. Rerunning replaces the page. Close drops the cache. An edit
+  invalidates affected pages. The engine checks the initial page revision
+  before rendering and publication, reporting `invalidEdit` on change.
+  A page event follows caching. Check the revision, invalidate any UI copy of
+  that page's text and re-fetch it. Restart active searches to include pages
+  already visited. Evicted pages need recognition again.
+- Native runs take priority. With no native runs, cached words become one run
+  each. Width excludes the inserted space, the last word has `eol`, and the
+  estimated baseline is 85% of box height. Explicit selection snaps to words.
+  Search joins words and lines with spaces, collapses query whitespace, and
+  uses Unicode lowercase unless case-sensitive. Whole-word boundaries exclude
+  letters, numbers and underscores. Each matching substring highlights the
+  full rectangle of every touched word. Native matches come first and suppress
+  overlapping OCR duplicates. Both sources share the same hit limits.
+- Future invisible text stamping should revalidate the revision, map word
+  quads back through `Display::user`, fit a Unicode font along their axes and
+  use invisible PDF text rendering. The quads already include text rotation.
+  Consume results page by page so eviction cannot lose earlier pages.
+
+## Printing
+
+On Windows, call `printDocument(docId, options, printChannel(handle))`. The third
+argument is a `Channel<PrintEvent>`. Install the handler before invoking the
+command since events may arrive before the promise resolves.
+
+- `range` defaults to `"all"`. Pass `"current"` with a zero-based
+  `currentPageIndex`, or one-based inclusive ranges like `"1-3, 7"`.
+  Ranges must be ascending and disjoint, up to 256 intervals. Supply the
+  index even for All to enable Current Page. The owned Windows
+  print dialog makes the final selection and delegates copies and collation
+  to the driver. Counts refer to selected pages before driver copies.
+- `scaling` is `"fit"` (default), `"actualSize"` (can clip), or `"shrink"`
+  (never enlarge). `autoRotate`, `center` and `includeAnnotations` default to
+  true. The last includes printable annotations and form values together.
+  `printAsImage` defaults to false.
+- Cancellation in the dialog resolves to `{kind:"cancelled"}` and sends
+  `{kind:"cancelled"}`. Setup failures reject with AppError. Success resolves
+  to `{kind:"started", jobId}`. The engine sends
+  `{kind:"progress", pagesPrinted, pageCount}` after each page, then one
+  terminal event with kind `done`, `cancelled` or `error` (with `error: AppError`).
+  Done means the spooler accepted the job. `cancelPrint(jobId)` is idempotent.
+- The dialog and StartDoc (which can prompt for an output file) run outside
+  the engine. One background slice prints one page. Cancellation and close
+  abort the spool job between pages. A change to the published revision
+  aborts with `invalidEdit`. A driver call can delay the next slice.
+- Effective PDF permissions are checked before the dialog. Printing disabled
+  gives `restricted`. Low-quality-only forces a bitmap capped at 150 dpi.
+  Image mode, pages requiring form widget painting and destinations above
+  128 Mi pixels use up to 300 dpi with a 16 Mi pixel budget. This bounds
+  the intermediate bitmap even on very large sheets. Other pages use
+  PDFium's GDI print renderer. PDFium 8179 sent glyph outlines to Microsoft
+  Print to PDF. The resulting text was sharp but could not be extracted.
+  Run `cargo test --manifest-path src-tauri/Cargo.toml --lib engine::print -- --nocapture`
+  to repeat the extraction and vector checks. The spool tests use temporary
+  files and skip when that virtual printer is absent.
 
 ## Editing and saving (phases 2 to 4)
 
@@ -346,9 +463,19 @@ removes Recto content stamps only.
 
 ## UI
 
-- React + TypeScript + Vite. State in small Zustand stores per concern (documents/tabs, viewer per tab, tools, settings).
+- React + TypeScript + Vite. State in small Zustand stores per concern (`src/stores/`): `tabs` (documents and Start tabs), `views` (page, zoom, rotation and sidebar per tab), `settings`, `recents`. Settings and recent files persist through `tauri-plugin-store` (`recto.json`), with debounced writes; the last page and zoom of each file live in its recent entry.
 - Styling: plain CSS with design tokens as CSS custom properties (light and dark), CSS Modules per component. No component kit. Icons from `lucide-react`.
-- The viewer is a virtualized continuous scroll: page offsets computed from `pages[]` sizes and zoom; only pages in or near the viewport mount. Zoom keeps the point under the cursor fixed.
+- The viewer is a virtualized continuous scroll: page offsets computed from `pages[]` sizes and zoom; only pages in or near the viewport mount. Zoom keeps the point under the cursor fixed. Layout, zoom and tile math (`src/viewer/layout.ts`, `zoom.ts`, `tiles.ts`, `plan.ts`) are pure functions with unit tests.
+- **Render pipeline** (`src/viewer/`): each view plans its jobs from the visible range: quick low-resolution previews for visible pages that show nothing yet (when the sharp render is expected to take over 50 ms), then sharp visible pages or tiles, then tile backdrops, then the overscan. A `RenderQueue` keeps a few requests in flight. When planned work goes stale it advances the document's generation, aborts the old fetches and sends again what is still wanted. Late decodes are dropped, and a cancelled (409) render is normal, not an error. During a zoom gesture, pages stretch their last bitmap and request nothing until it settles. Above 8 MP a page becomes 1024px tiles over a 2 MP backdrop.
+- Bitmaps live in two LRU caches sized in bytes, 192 MB for pages and 48 MB for thumbnails; evicted `ImageBitmap`s are closed. Thumbnails render in the engine's `thumbs` view with their own generation counter.
+- Generation counters (`src/viewer/engine.ts`) live outside React for as long as the document is open, one per document view, so remounts and tab switches continue from the last value. A new counter starts at a microsecond clock and every bump is at least the clock, so a counter recreated for an open document (module reload) still starts above what the engine has seen. If a render comes back `cancelled` although the queue did not advance its generation, the engine is ahead and the queue bumps once to catch up.
+- Renderers live outside React and survive StrictMode's double effects: cleanup calls `dispose()`, the next effect calls `resume()`.
+- Engine errors with a document-wide meaning go through `src/app/documentErrors.ts`. `brokenPage` marks the page; it gets a placeholder and is never requested again. `docNotFound` reopens the file in its tab (once per 10 s, then the tab shows an error). `engineUnavailable` shows one error toast that asks for a restart. After a webview reload the engine has closed every document; the open paths and active tab are kept in `sessionStorage` and reopened.
+- **Navigation** (`destinations.ts`, `history.ts`): link and outline destinations become scroll positions through the same layout math as rendering, honoring x, y and zoom. Each tab has a back/forward stack of locations (anchor, zoom, fit) for jumps from links, the outline, go to page, thumbnails and find; Alt+Left/Alt+Right and the mouse's back and forward buttons walk it. Jumps that share a tag (all hits of one find-bar opening) share one entry.
+- **Find** (`src/find/`): a pure state machine (`findState.ts`) applies engine events tagged with their search, so a replaced or cancelled search cannot touch current results. A session per tab, outside React (`findSession.ts`), debounces typing by 150 ms, cancels the running search at the first keystroke through `startSearch`'s cleanup, and applies queued events once per animation frame. Hits draw per page under the text layer; their positions also draw as ticks on a canvas beside the scrollbar.
+- Outlines are read once per document. Context menus are one at a time (`src/components/ContextMenu.tsx`), opened at the pointer or, for Shift+F10 and the Menu key, at the focused element; WebView2's own menu is suppressed outside text fields.
+- Keyboard: one keymap (`src/shortcuts/bindings.ts`) with global, view and canvas scopes. A single window listener dispatches by focus (text field, composite widget, tab-modal or window-modal dialog). The shortcuts sheet is generated from the keymap.
+- Window chrome: frameless window with Mica. The title bar uses `app-region: drag`, and `tauri-plugin-frame` answers `HTMAXBUTTON` over the maximize button for Snap Layouts (DESIGN 2.1).
 - System font stack (`"Segoe UI Variable", "Segoe UI", system-ui, sans-serif` on Windows). No web font downloads.
 
 ## Packaging
@@ -366,3 +493,7 @@ removes Recto content stamps only.
 | 2026-12-17 | GPL-3.0-or-later | Forks that are distributed stay open, which matches the project's purpose. |
 | 2026-12-17 | One engine thread with priority scheduling | PDFium is single-threaded; avoids lifetime and locking problems; keeps scrolling responsive. |
 | 2026-12-17 | PNG over the async render scheme | Lower median WebView2 time at both measured sizes and lossless text edges. |
+| 2026-12-17 | `tauri-plugin-frame` for the caption buttons | wry's windowed WebView2 can't report `HTMAXBUTTON`, which Snap Layouts needs. The plugin places a native child window over the maximize button (MIT). |
+| 2026-12-17 | Text layer picks one of three system faces per run | One stretched face drifts inside a run when its widths differ from the document's font; choosing the closest of sans, serif and mono keeps selection edges on the glyphs without shipping fonts. |
+| 2026-12-17 | Generation counters start at a microsecond clock | A counter recreated for an open document (module reload, HMR) must not start below the engine's last value; the engine would cancel every request. |
+| 2026-12-17 | The session survives a webview reload through `sessionStorage` | The engine closes all documents when the page reloads; reopening the same paths beats leaving tabs pointing at dead document ids. |
