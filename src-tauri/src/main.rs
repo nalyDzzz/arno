@@ -17,6 +17,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             commands::open_document,
             commands::close_document,
+            commands::get_page_links,
+            commands::get_outline,
             #[cfg(feature = "transport-bench")]
             commands::benchmark::record_samples
         ])

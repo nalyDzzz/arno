@@ -157,3 +157,13 @@ pub(super) fn open(
     };
     Ok((doc, info))
 }
+
+pub(super) fn page<'a>(doc: &'a PdfDocument<'_>, page_index: u32) -> Result<PdfPage<'a>, AppError> {
+    let out_of_range = || AppError::new(ErrorCode::PageOutOfRange, "Page does not exist");
+    let index = i32::try_from(page_index).map_err(|_| out_of_range())?;
+    if index >= doc.pages().len() {
+        return Err(out_of_range());
+    }
+    let page = doc.pages().get(index).map_err(AppError::internal)?;
+    Ok(page)
+}

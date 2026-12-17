@@ -67,6 +67,14 @@ fn displayed_page_geometry() {
                 (320., 480., 270)
             ]
         );
+        let links = engine().page_links(doc.doc_id.clone(), 1).await.unwrap();
+        let r = links[0].rect;
+        assert_eq!((r.x, r.y, r.width, r.height), (356., 30., 16., 120.));
+        let dest = links[0].dest.as_ref().unwrap();
+        assert_eq!(
+            (dest.page_index, dest.x, dest.y),
+            (1, Some(360.), Some(30.))
+        );
         engine().close(doc.doc_id).await.unwrap();
     });
 }
@@ -219,5 +227,54 @@ fn high_zoom_allocates_only_the_tile_and_rejects_invalid_requests() {
             ErrorCode::PageOutOfRange
         );
         engine.close(doc.doc_id).await.unwrap();
+    });
+}
+
+#[test]
+fn outline_tree_labels_and_xyz() {
+    block_on(async {
+        let doc = engine().open(fixture("outline.pdf"), None).await.unwrap();
+        let labels: Vec<_> = doc.pages.iter().map(|page| page.label.as_deref()).collect();
+        assert_eq!(labels, [Some("i"), Some("Station 1"), Some("Station 2")]);
+        let items = engine().outline(doc.doc_id.clone()).await.unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].title, "North");
+        assert_eq!(items[0].dest.as_ref().unwrap().page_index, 0);
+        assert_eq!(items[0].children.len(), 1);
+        let river = &items[0].children[0];
+        assert_eq!(river.title, "River");
+        let dest = river.dest.as_ref().unwrap();
+        assert_eq!(
+            (dest.page_index, dest.x, dest.y, dest.zoom),
+            (1, Some(40.), Some(92.), Some(1.5))
+        );
+        assert_eq!(items[1].title, "South");
+        assert_eq!(items[1].dest.as_ref().unwrap().page_index, 2);
+        engine().close(doc.doc_id).await.unwrap();
+    });
+}
+
+#[test]
+fn internal_and_uri_links() {
+    block_on(async {
+        let doc = engine().open(fixture("links.pdf"), None).await.unwrap();
+        assert!(doc.pages[0].label.is_none());
+        let links = engine().page_links(doc.doc_id.clone(), 0).await.unwrap();
+        assert_eq!(links.len(), 2);
+        assert_eq!(links[0].dest.as_ref().unwrap().page_index, 1);
+        assert!(links[0].uri.is_none());
+        let r = links[0].rect;
+        assert_eq!((r.x, r.y, r.width, r.height), (40., 78., 120., 16.));
+        assert_eq!(links[1].uri.as_deref(), Some("https://example.org/"));
+        assert_eq!(links[1].rect.y, 118.);
+        assert!(links[1].dest.is_none());
+        assert!(
+            engine()
+                .page_links(doc.doc_id.clone(), 1)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        engine().close(doc.doc_id).await.unwrap();
     });
 }

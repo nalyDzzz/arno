@@ -57,3 +57,27 @@ export interface RenderRequest {
   view?: "main" | "thumbs";
   tile?: Tile;
 }
+
+export interface Destination {
+  pageIndex: number;
+  x?: number;
+  y?: number;
+  zoom?: number;
+}
+export interface OutlineItem {
+  title: string;
+  dest?: Destination;
+  uri?: string;
+  children: OutlineItem[];
+}
+export interface Rect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+export interface PageLink {
+  rect: Rect;
+  dest?: Destination;
+  uri?: string;
+}

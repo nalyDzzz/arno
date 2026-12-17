@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { DocId, DocumentInfo, RenderRequest } from "./types";
+import type {
+  DocId,
+  DocumentInfo,
+  OutlineItem,
+  PageLink,
+  RenderRequest,
+} from "./types";
 
 export function choosePdf() {
   return open({
@@ -44,4 +50,12 @@ export async function renderPage(request: RenderRequest, signal?: AbortSignal) {
   const response = await fetch(renderUrl(request), { signal });
   if (!response.ok) throw await response.json();
   return createImageBitmap(await response.blob());
+}
+
+export function getOutline(docId: DocId) {
+  return invoke<OutlineItem[]>("getOutline", { docId });
+}
+
+export function getPageLinks(docId: DocId, pageIndex: number) {
+  return invoke<PageLink[]>("getPageLinks", { docId, pageIndex });
 }

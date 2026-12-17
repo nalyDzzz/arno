@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 mod document;
+mod geometry;
+mod navigation;
+pub use geometry::Rect;
+pub use navigation::{Destination, OutlineItem, PageLink};
 mod render;
 mod scheduler;
 pub use render::{Pixels, RenderRequest, Tile, View};
@@ -17,6 +21,15 @@ pub type DocId = String;
 type Reply<T> = oneshot::Sender<Result<T, AppError>>;
 
 enum Request {
+    PageLinks {
+        doc_id: DocId,
+        page_index: u32,
+        reply: Reply<Vec<PageLink>>,
+    },
+    Outline {
+        doc_id: DocId,
+        reply: Reply<Vec<OutlineItem>>,
+    },
     Render {
         job: RenderRequest,
         priority: Priority,
@@ -106,6 +119,24 @@ impl Engine {
         .await
     }
 
+    pub async fn outline(&self, doc_id: DocId) -> Result<Vec<OutlineItem>, AppError> {
+        self.request(|reply| Request::Outline { doc_id, reply })
+            .await
+    }
+
+    pub async fn page_links(
+        &self,
+        doc_id: DocId,
+        page_index: u32,
+    ) -> Result<Vec<PageLink>, AppError> {
+        self.request(|reply| Request::PageLinks {
+            doc_id,
+            page_index,
+            reply,
+        })
+        .await
+    }
+
     pub async fn close(&self, doc_id: DocId) -> Result<(), AppError> {
         self.request(|reply| Request::Close { doc_id, reply }).await
     }
@@ -117,6 +148,28 @@ fn run(pdfium: &'static Pdfium, receiver: mpsc::Receiver<Request>, generations: 
     let mut scheduler = Scheduler::default();
     while let Some(request) = scheduler.next(&receiver) {
         match request {
+            Request::PageLinks {
+                doc_id,
+                page_index,
+                reply,
+            } => {
+                if !reply.is_closed() {
+                    let result = documents
+                        .get(&doc_id)
+                        .ok_or_else(AppError::missing_document)
+                        .and_then(|doc| navigation::links(doc, page_index));
+                    let _ = reply.send(result);
+                }
+            }
+            Request::Outline { doc_id, reply } => {
+                if !reply.is_closed() {
+                    let result = documents
+                        .get(&doc_id)
+                        .ok_or_else(AppError::missing_document)
+                        .map(navigation::outline);
+                    let _ = reply.send(result);
+                }
+            }
             Request::Render { job, reply, .. } => {
                 if reply.is_closed() {
                     continue;
