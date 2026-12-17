@@ -3,6 +3,8 @@
 import { Ellipsis, FileClock, FolderOpen, Pin, Search, X } from "lucide-react";
 import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
 import { Button, Field, Icon, IconButton, cx } from "../components/controls";
+import { Dialog } from "../components/Dialog";
+import { formatBytes } from "../dialogs/format";
 import { useRecovery, type RecoveryOffer } from "../document/recovery";
 import { Menu, useMenu, type MenuEntry } from "../components/Menu";
 import { pdfExists, showInFolder } from "../lib/api/files";
@@ -150,9 +152,20 @@ function moveBetweenRows(event: KeyboardEvent<HTMLElement>) {
 
 /** Unsaved work Recto kept when a document closed unexpectedly. */
 function RecoveredSection({ offers }: { offers: RecoveryOffer[] }) {
+  const [pending, setPending] = useState<RecoveryOffer | null>(null);
   const { open, discard } = useRecovery.getState();
   return (
     <section className={styles.recovered} aria-labelledby="recovered-heading">
+      {pending && (
+        <Dialog title="Discard recovered changes?" onClose={() => setPending(null)} footer={
+          <>
+            <Button onClick={() => setPending(null)}>Cancel</Button>
+            <Button variant="primary" onClick={() => { setPending(null); void discard(pending); }}>Discard</Button>
+          </>
+        }>
+          <p>This permanently deletes the recovered copy of {pending.title} from {new Date(pending.modified).toLocaleString()}. The original file stays unchanged.</p>
+        </Dialog>
+      )}
       <h2 className={styles.heading} id="recovered-heading">
         Recovered changes
       </h2>
@@ -182,7 +195,7 @@ function RecoveredSection({ offers }: { offers: RecoveryOffer[] }) {
               <Icon icon={FileClock} size={20} />
             </span>
             <span className={styles.names}>
-              <span className={styles.name}>{offer.title}</span>
+              <span className={styles.name}>{offer.title} · {new Date(offer.modified).toLocaleString()} · {formatBytes(offer.size)}</span>
               {offer.originalPath ? (
                 <MiddleEllipsis text={`From ${folderOf(offer.originalPath)}`} className={styles.path} />
               ) : (
@@ -191,7 +204,7 @@ function RecoveredSection({ offers }: { offers: RecoveryOffer[] }) {
             </span>
             <span className={styles.recoveredActions} onClick={(event) => event.stopPropagation()}>
               <Button onClick={() => open(offer)}>Open</Button>
-              <Button variant="subtle" onClick={() => void discard(offer)}>
+              <Button variant="subtle" onClick={() => setPending(offer)}>
                 Discard
               </Button>
             </span>

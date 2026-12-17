@@ -336,9 +336,9 @@ impl Document {
 
     // Use the last published suffix, even during unwinding of a later edit.
     // Never serialize a half-swapped object graph or use a failed page handle.
-    pub(in crate::engine) fn recover(&self, dir: &Path) -> Result<()> {
+    pub(in crate::engine) fn recover(&self, dir: &Path) -> Result<Option<std::path::PathBuf>> {
         let Some(editor) = self.editor.as_ref().filter(|_| self.dirty()) else {
-            return Ok(());
+            return Ok(None);
         };
         std::fs::create_dir_all(dir).map_err(io_error)?;
         let name = Path::new(&self.path)
@@ -357,9 +357,9 @@ impl Document {
         editor.write_candidate(tmp.as_file_mut())?;
         self.verify_candidate(tmp.path())?;
         let destination = tmp.path().with_extension("pdf");
-        tmp.persist_noclobber(destination)
+        tmp.persist_noclobber(&destination)
             .map_err(|e| failed(e.error))?;
-        Ok(())
+        Ok(Some(destination))
     }
 
     fn save(&mut self, path: String, incremental: bool) -> Result<SaveResult> {

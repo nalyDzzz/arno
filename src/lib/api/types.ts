@@ -393,3 +393,11 @@ export interface JobResult {
   paths: string[];
   edit?: EditResult;
 }
+
+export interface RecoveryFile {
+  path: string;
+  originalPath?: string;
+  fileName: string;
+  modified: string;
+  size: number;
+}

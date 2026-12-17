@@ -301,7 +301,9 @@ closeDocument(docId, force?: boolean): void
 event "close-requested": { docIds: DocId[], requestId: string }
 onCloseRequested(handler): Promise<UnlistenFn>
 confirmWindowClose(requestId: string): Promise<void>
-listRecoveryFiles(): Promise<string[]>
+interface RecoveryFile { path: string; originalPath?: string; fileName: string; modified: string; size: number }
+listRecoveryFiles(): Promise<RecoveryFile[]>
+deleteRecoveryFile(path: string): Promise<void>
 saveDocument(docId): SaveResult
 saveDocumentAs(docId, path: string, options?: { incremental: boolean }): SaveResult
 interface SaveResult extends EditResult { path: string; fileName: string; fileSize: number }
@@ -366,7 +368,7 @@ publishing it. No PDFium handles leave the engine thread. No PDF objects or file
 - Annotations have a normal Form XObject with local resources. Keep strokes and arrowheads inside the supplied rect. Text notes explicitly use NoRotate and NoZoom with a top-left anchor. PNG stamps use an RGB image and an optional grayscale soft mask. Inputs are limited to 8 MiB and 4,194,304 pixels.
 - FreeText wraps words at Helvetica advances, preserves explicit line breaks and clips to its bounds. FreeText and text/choice widget appearances use Helvetica with WinAnsi encoding. Unsupported glyphs return unsupportedCharacters with the offending code points. Form appearances use Helvetica advances, inherited DA and Q, rotation, auto size, wrapping and comb spacing. Refresh all affected widgets before clearing NeedAppearances. Flatten refuses clipped or unrepresentable values and skips signature fields. Comment strings can carry Unicode. Radio and checkbox widgets select existing named appearances or receive a fallback. Multi-select lists, pushbuttons and certificate fields are read-only. Form JavaScript is not run. Flattening paints normal appearances into page resources and removes the affected fields from the form hierarchy. Missing appearances that cannot be regenerated fail the operation.
 - Use closeDocument for tabs. Main-window close is intercepted on the engine queue. Clean windows close directly. For dirty documents the shell receives close-requested, can cancel by ignoring it, save and close, or explicitly discard via confirmWindowClose. A requestId is valid only for that prompt and the dirty revisions shown. Stale requests return unsavedChanges. Browser accelerators are disabled on release WebView2 windows.
-- On main-webview reload or a caught document panic, sync and verify the last published incremental revision under the app data recovery directory before discarding any dirty document. Failed copies stay in memory for retry via listRecoveryFiles. Open any returned absolute path with openDocument and restore with Save As. Encrypted copies require the original password. Recovery does not cover native crashes or power loss.
+- On main-webview reload or a caught document panic, sync and verify the last published incremental revision under the app data recovery directory before discarding any dirty document. Failed copies stay in memory for retry via listRecoveryFiles. Recovery metadata includes ISO 8601 UTC time and byte size. The original path is available within the recovering session. Discard confirms before deleting a regular recovery PDF inside the canonical recovery directory. Open any returned absolute path with openDocument and restore with Save As. Encrypted copies require the original password. Recovery does not cover native crashes or power loss.
 
 ## IPC contract (phase 3: organize)
 

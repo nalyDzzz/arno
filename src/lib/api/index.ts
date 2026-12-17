@@ -22,6 +22,7 @@ import type {
   SaveOptions,
   DocId,
   CloseRequest,
+  RecoveryFile,
   OpenedDocument,
   OcrEvent,
   OcrJobId,
@@ -97,7 +98,11 @@ export function confirmWindowClose(requestId: string) {
 
 /** Open a selected recovery copy via openDocument, then Save As. */
 export function listRecoveryFiles() {
-  return invoke<string[]>("listRecoveryFiles", {});
+  return invoke<RecoveryFile[]>("listRecoveryFiles", {});
+}
+
+export function deleteRecoveryFile(path: string) {
+  return invoke<void>("deleteRecoveryFile", { path });
 }
 
 export function closeDocument(docId: DocId, force = false) {

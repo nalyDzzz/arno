@@ -35,6 +35,7 @@ fn main() {
             commands::close_document,
             commands::edit::confirm_window_close,
             commands::edit::list_recovery_files,
+            commands::edit::delete_recovery_file,
             commands::edit::list_form_fields,
             commands::edit::set_form_value,
             commands::edit::reset_form,

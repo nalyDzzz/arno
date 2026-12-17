@@ -7,7 +7,7 @@ pub use edit::{
     PageRevision, SaveOptions, SaveResult, SplitMode, StampRole,
 };
 mod lifecycle;
-pub use lifecycle::CloseRequest;
+pub use lifecycle::{CloseRequest, RecoveryFile};
 mod geometry;
 mod navigation;
 #[cfg(windows)]
@@ -323,6 +323,7 @@ type Prompt = (String, Vec<(DocId, u64)>);
 struct Worker<'a> {
     prompt: Option<Prompt>,
     recovery: PathBuf,
+    originals: HashMap<PathBuf, String>,
     pending: std::collections::BTreeSet<DocId>,
     pdfium: &'static Pdfium,
     documents: HashMap<DocId, document::Document>,
@@ -339,6 +340,7 @@ fn run(
 ) {
     let mut worker = Worker {
         prompt: None,
+        originals: HashMap::new(),
         recovery,
         pending: Default::default(),
         pdfium,
@@ -724,8 +726,8 @@ mod tests {
             assert_eq!(error.code, ErrorCode::Internal);
             let files = engine.list_recovery_files().await.unwrap();
             assert_eq!(files.len(), 1);
-            common::check(&files[0], "", false);
-            let recovered = engine.open(files[0].clone(), None).await.unwrap();
+            common::check(&files[0].path, "", false);
+            let recovered = engine.open(files[0].path.clone(), None).await.unwrap();
             assert_eq!(
                 engine
                     .list_annotations(recovered.doc_id.clone(), 0)
@@ -735,6 +737,32 @@ mod tests {
                 2
             );
             engine.close(recovered.doc_id).await.unwrap();
+            assert!(files[0].size > 0 && files[0].modified.ends_with('Z'));
+            assert!(
+                files[0]
+                    .original_path
+                    .as_ref()
+                    .unwrap()
+                    .ends_with("text.pdf")
+            );
+            let outside = temp.join("Recto-recovery-outside.pdf");
+            std::fs::write(&outside, b"keep").unwrap();
+            for bad in [&outside, &dir] {
+                assert_eq!(
+                    engine
+                        .delete_recovery_file(bad.to_string_lossy().into_owned())
+                        .await
+                        .unwrap_err()
+                        .code,
+                    ErrorCode::InvalidEdit
+                );
+            }
+            assert!(outside.exists());
+            engine
+                .delete_recovery_file(files[0].path.clone())
+                .await
+                .unwrap();
+            assert!(engine.list_recovery_files().await.unwrap().is_empty());
             // A failed disk write must leave the editor available for retry.
             let moved = temp.join("saved");
             std::fs::rename(&dir, &moved).unwrap();
@@ -747,8 +775,8 @@ mod tests {
             std::fs::remove_file(&dir).unwrap();
             let files = engine.list_recovery_files().await.unwrap();
             assert_eq!(files.len(), 1);
-            common::check(&files[0], "", false);
-            let recovered = engine.open(files[0].clone(), None).await.unwrap();
+            common::check(&files[0].path, "", false);
+            let recovered = engine.open(files[0].path.clone(), None).await.unwrap();
             assert_eq!(
                 engine
                     .list_annotations(recovered.doc_id.clone(), 0)

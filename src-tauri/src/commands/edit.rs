@@ -160,6 +160,11 @@ pub async fn confirm_window_close(
 }
 
 #[tauri::command(rename = "listRecoveryFiles")]
-pub async fn list_recovery_files(engine: State<'_, Engine>) -> Result<Vec<String>, AppError> {
+pub async fn list_recovery_files(engine: State<'_, Engine>) -> Result<Vec<RecoveryFile>, AppError> {
     engine.list_recovery_files().await
+}
+
+#[tauri::command(rename = "deleteRecoveryFile")]
+pub async fn delete_recovery_file(engine: State<'_, Engine>, path: String) -> Result<(), AppError> {
+    engine.delete_recovery_file(path).await
 }
