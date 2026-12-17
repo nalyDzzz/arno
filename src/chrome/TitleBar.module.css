@@ -1,0 +1,228 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Title bar with tabs (DESIGN.md 2.1, 2.2). Empty areas drag the window:
+   WebView2 non-client regions (app-region) give native drag, double-click,
+   snap and the system menu. */
+
+.titlebar {
+  position: relative;
+  z-index: var(--z-toolbar);
+  display: flex;
+  align-items: flex-end;
+  min-width: 0;
+  height: var(--size-titlebar);
+  padding-left: var(--space-2);
+  /* Transparent: Mica shows through. The window's own fallback covers the
+     inactive state, so no solid fill is needed here. */
+  background: transparent;
+  app-region: drag;
+  user-select: none;
+}
+
+.tabs {
+  display: flex;
+  align-items: flex-end;
+  flex: 0 1 auto;
+  min-width: 0;
+  height: 100%;
+  /* Room for the active tab's flared corners. */
+  padding: 0 var(--radius-md);
+  margin: 0 calc(-1 * var(--radius-md));
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  app-region: no-drag;
+}
+
+.tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 0 1 var(--size-tab-max-width);
+  min-width: var(--size-tab-min-width);
+  height: var(--size-tab-height);
+  padding: 0 var(--space-1) 0 var(--space-3);
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+  color: var(--color-text-secondary);
+  outline-offset: -2px;
+  transition: background-color var(--duration-fast) linear;
+}
+
+.tab:hover {
+  background: var(--color-fill-hover);
+}
+
+.tab:active {
+  background: var(--color-fill-pressed);
+}
+
+.tab[aria-selected="true"] {
+  background: var(--color-chrome);
+  color: var(--color-text);
+}
+
+.tab[aria-selected="true"] .label {
+  font-weight: var(--font-weight-semibold);
+}
+
+.tab:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+  box-shadow: none;
+}
+
+/* Flared bottom corners join the active tab into the toolbar. */
+.tab[aria-selected="true"]::before,
+.tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  width: var(--radius-md);
+  height: var(--radius-md);
+  pointer-events: none;
+}
+
+.tab[aria-selected="true"]::before {
+  left: calc(-1 * var(--radius-md));
+  background: radial-gradient(
+    circle at 0 0,
+    transparent calc(var(--radius-md) - 0.5px),
+    var(--color-chrome) var(--radius-md)
+  );
+}
+
+.tab[aria-selected="true"]::after {
+  right: calc(-1 * var(--radius-md));
+  background: radial-gradient(
+    circle at 100% 0,
+    transparent calc(var(--radius-md) - 0.5px),
+    var(--color-chrome) var(--radius-md)
+  );
+}
+
+.separator {
+  position: absolute;
+  left: 0;
+  top: 8px;
+  width: 1px;
+  height: 16px;
+  background: var(--color-border);
+}
+
+.tab:first-child .separator,
+.tab[aria-selected="true"] .separator,
+.tab:hover .separator,
+.tab[aria-selected="true"] + .tab .separator,
+.tab:hover + .tab .separator {
+  display: none;
+}
+
+.label {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.head {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tail {
+  flex: none;
+}
+
+.alert {
+  display: grid;
+  color: var(--color-danger);
+}
+
+.close {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--size-control-small);
+  height: var(--size-control-small);
+  border-radius: var(--radius-sm);
+  color: var(--color-icon-secondary);
+  visibility: hidden;
+}
+
+.close:hover {
+  background: var(--color-fill-hover);
+  color: var(--color-icon);
+}
+
+.close:active {
+  background: var(--color-fill-pressed);
+}
+
+.tab[aria-selected="true"] .close,
+.tab:hover .close {
+  visibility: visible;
+}
+
+.newTab {
+  margin: 0 0 var(--space-1) var(--space-2);
+  app-region: no-drag;
+}
+
+.drag {
+  flex: 1;
+  align-self: stretch;
+  min-width: var(--space-8);
+}
+
+.caption {
+  display: flex;
+  align-self: stretch;
+  app-region: no-drag;
+}
+
+.caption button {
+  width: var(--size-caption-button-width);
+  height: var(--size-titlebar);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text);
+  font-family: "Segoe Fluent Icons", "Segoe MDL2 Assets", sans-serif;
+  font-size: 10px;
+  transition: background-color var(--duration-fast) linear;
+}
+
+.caption button:hover,
+.caption button[data-state="hover"] {
+  background: var(--color-fill-hover);
+}
+
+.caption button:active,
+.caption button[data-state="pressed"] {
+  background: var(--color-fill-pressed);
+}
+
+.caption .closeWindow:hover {
+  background: var(--color-danger-fill);
+  color: #fff;
+}
+
+.caption .closeWindow:active {
+  background: var(--color-danger-fill-hover);
+  color: #fff;
+}
+
+/* Inactive window: tab text and caption glyphs turn secondary. */
+.inactive .tab,
+.inactive .tab[aria-selected="true"],
+.caption.inactive button {
+  color: var(--color-text-secondary);
+}
+
+@media (forced-colors: active) {
+  .tab[aria-selected="true"] {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+}
