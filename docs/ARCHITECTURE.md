@@ -1,0 +1,136 @@
+# Architecture
+
+This document records the decisions that every part of Recto follows. Change it in the same commit as any code that departs from it.
+
+## Goals that drive the design
+
+- **Light:** installer well under 30 MB, idle memory comparable to one browser tab, cold start under a second on a normal laptop.
+- **Fast on big files:** a 2,000-page document scrolls smoothly; nothing scales with page count except a list of page sizes.
+- **Faithful:** render what Chrome renders. Saved files open correctly in every other reader.
+- **Local-first:** no network unless the user configures an AI provider.
+
+## Process layout
+
+```
+┌──────────────── WebView2 (UI) ────────────────┐        ┌──────────── Rust core ────────────┐
+│ React app                                     │  IPC   │ Tauri commands (thin)             │
+│  viewer, sidebar, tools, stores               │◀──────▶│   │                               │
+│  src/lib/api/  ← only IPC boundary            │        │   ▼  request + oneshot reply      │
+│                                               │ recto: │ Engine thread (owns PDFium)       │
+│  <canvas> page tiles ◀────────────────────────┼────────┤  documents, render, text, edits   │
+└───────────────────────────────────────────────┘ scheme └───────────────────────────────────┘
+```
+
+### The engine thread
+
+PDFium is not thread-safe, and `pdfium-render`'s `PdfDocument<'a>` borrows the `Pdfium` instance. So:
+
+- One dedicated OS thread owns the `Pdfium` instance (leaked to `'static`) and every open `PdfDocument`, keyed by `DocId`.
+- Everything else talks to it with messages: a request enum plus a `oneshot` reply channel. Tauri commands are `async` and await the reply.
+- The engine runs a small scheduler: **interactive** work (render of visible pages, open, text for a visible page) always goes before **background** work (thumbnails, search, prefetch). Long jobs such as search run one page per slice, then yield, so scrolling never waits on a search.
+- Render requests carry a generation number per document view. When the UI scrolls past, stale renders are dropped instead of drawn. The engine should treat the render queue as "latest wins" (LIFO within interactive), since the newest request is the one on screen.
+- PDFium is loaded dynamically from the app's bundled resources (`pdfium.dll` on Windows), falling back to the system library in dev only.
+
+If one engine thread is ever too slow, the planned extension is N engine threads, each with its own `Pdfium` binding and its own copy of the document opened read-only for rendering. Not before measurements say so.
+
+### Rendering transport
+
+Page pixels do not go through JSON IPC. A custom URI scheme handler (`recto://`, which WebView2 sees as `http://recto.localhost/`) answers render requests asynchronously:
+
+```
+recto://localhost/render/{docId}/{pageIndex}?scale={s}&gen={g}[&x=&y=&w=&h=]
+```
+
+- `scale` is device pixels per PDF point (so DPR is already included by the UI).
+- The optional `x,y,w,h` is a tile in device pixels of the page at that scale. The UI renders whole pages at normal zoom and switches to tiles above a size cap, so 400% zoom stays sharp without allocating a 100 MB bitmap.
+- Pixel format (raw RGBA into `ImageData`/`createImageBitmap`, or an encoded image) is chosen by the engine spike from measurements and recorded here.
+- Thumbnails are ordinary renders at a small scale, scheduled as background work.
+
+### Coordinates
+
+All geometry that crosses IPC is in **PDF points with a top-left origin, in the page's displayed orientation** (rotation already applied). The Rust side converts from PDF user space (bottom-left origin, unrotated). The UI multiplies by zoom and DPR and never thinks about PDF user space.
+
+### Text layer
+
+For each visible page the UI asks for its text runs (text, bounding box, font size, angle), drawn as transparent, absolutely positioned spans over the page canvas, scaled to match the glyph run width. This gives native selection, Ctrl+C, find highlighting, and screen-reader text. Character-level boxes are fetched on demand when a tool needs exact quads (highlight annotations, redaction).
+
+## IPC contract (phase 1)
+
+Commands are `async`, return `Result<T, AppError>`, and are wrapped one-to-one in `src/lib/api/`. Field names below are as the UI sees them (camelCase).
+
+```ts
+type DocId = string;
+
+interface AppError { code: ErrorCode; message: string }
+type ErrorCode =
+  | "passwordRequired" | "invalidPassword" | "fileNotFound" | "invalidPdf"
+  | "unsupported" | "io" | "docNotFound" | "pageOutOfRange" | "cancelled" | "internal";
+
+interface PageInfo { width: number; height: number; rotation: 0 | 90 | 180 | 270; label?: string }
+
+interface DocumentInfo {
+  docId: DocId;
+  path: string;
+  fileName: string;
+  fileSize: number;
+  pdfVersion?: string;
+  pageCount: number;
+  pages: PageInfo[];               // sizes in points, rotation applied
+  metadata: { title?: string; author?: string; subject?: string; keywords?: string;
+              creator?: string; producer?: string; creationDate?: string; modDate?: string };
+  isEncrypted: boolean;
+  hasForm: boolean;
+  hasOutline: boolean;
+}
+
+openDocument(path: string, password?: string): Promise<DocumentInfo>
+closeDocument(docId: DocId): Promise<void>
+getOutline(docId: DocId): Promise<OutlineItem[]>
+  interface OutlineItem { title: string; dest?: Destination; uri?: string; children: OutlineItem[] }
+  interface Destination { pageIndex: number; x?: number; y?: number; zoom?: number }
+getPageText(docId: DocId, pageIndex: number): Promise<{ runs: TextRun[] }>
+  interface TextRun { text: string; x: number; y: number; width: number; height: number;
+                      fontSize: number; angle: number }
+getPageLinks(docId: DocId, pageIndex: number): Promise<PageLink[]>
+  interface PageLink { rect: Rect; dest?: Destination; uri?: string }
+  interface Rect { x: number; y: number; width: number; height: number }
+searchDocument(docId: DocId, query: string, opts: { matchCase: boolean; wholeWord: boolean },
+               onEvent: Channel<SearchEvent>): Promise<SearchId>
+  type SearchEvent =
+    | { kind: "hits"; pageIndex: number; hits: { rects: Rect[]; snippet: string }[] }
+    | { kind: "progress"; pagesSearched: number; pageCount: number }
+    | { kind: "done"; totalHits: number }
+cancelSearch(searchId: SearchId): Promise<void>
+```
+
+Streaming results use `tauri::ipc::Channel`. Later phases extend this contract here first, then in code.
+
+## Editing and saving (phases 2 to 4)
+
+- The engine's in-memory document is the source of truth. Each edit is a command that mutates it, bumps a per-page revision (the UI adds it to render URLs to bust caches), and returns what changed.
+- Undo/redo: each edit command records its inverse (add annotation ↔ delete annotation, rotate +90 ↔ rotate −90, move page ↔ move back). The undo stack lives in Rust, per document.
+- Save writes to a temporary file in the same folder, then atomically replaces the original. Incremental save (append-only) is the default, so existing digital signatures over earlier revisions stay intact; a full rewrite is used only for "Save As optimized" and page reorganization that requires it.
+- Annotations are standard PDF annotation objects (Highlight, Underline, StrikeOut, Text, Ink, Square, Circle, Line, FreeText, Stamp), so other readers show them.
+- Encryption, repair and structural optimization use qpdf, added in phase 3.
+
+## UI
+
+- React + TypeScript + Vite. State in small Zustand stores per concern (documents/tabs, viewer per tab, tools, settings).
+- Styling: plain CSS with design tokens as CSS custom properties (light and dark), CSS Modules per component. No component kit. Icons from `lucide-react`.
+- The viewer is a virtualized continuous scroll: page offsets computed from `pages[]` sizes and zoom; only pages in or near the viewport mount. Zoom keeps the point under the cursor fixed.
+- System font stack (`"Segoe UI Variable", "Segoe UI", system-ui, sans-serif` on Windows). No web font downloads.
+
+## Packaging
+
+- `pnpm tauri build` produces an NSIS installer (and MSI). PDFium is shipped as a Tauri resource next to the binary.
+- `scripts/fetch-pdfium.ps1` downloads a pinned release from bblanchon/pdfium-binaries, verifies its SHA-256, and extracts it to `src-tauri/vendor/pdfium/`. The pinned version must match the `pdfium-render` feature flag for that PDFium API version.
+- File association for `.pdf`, single-instance (a second launch opens the file as a new tab in the running window).
+
+## Decisions log
+
+| Date | Decision | Why |
+|---|---|---|
+| 2026-12-17 | Tauri 2 over Electron | Uses the OS web view; installer tens of MB instead of 100+. |
+| 2026-12-17 | PDFium as the single engine | Chrome's renderer: fast, robust on broken files, BSD license, also edits and saves. PDF.js would need a second engine for writing; MuPDF is AGPL. |
+| 2026-12-17 | GPL-3.0-or-later | Forks that are distributed stay open, which matches the project's purpose. |
+| 2026-12-17 | One engine thread with priority scheduling | PDFium is single-threaded; avoids lifetime and locking problems; keeps scrolling responsive. |
