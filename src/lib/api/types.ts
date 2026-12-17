@@ -305,6 +305,7 @@ export interface FormOption {
   label: string;
 }
 export interface FormField {
+  tabOrder: number;
   id: string;
   name: string;
   rect: Rect;

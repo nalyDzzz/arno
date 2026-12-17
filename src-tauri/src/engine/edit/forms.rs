@@ -24,6 +24,7 @@ pub struct FormOption {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FormField {
+    pub tab_order: u64,
     pub id: String,
     pub name: String,
     pub rect: Rect,
@@ -237,6 +238,7 @@ impl Editor {
                 height: 0.,
             });
         let field = FormField {
+            tab_order: 0,
             id: self.public_id(page, key),
             name,
             rect,
@@ -606,10 +608,96 @@ impl Document {
     }
 }
 
+// Keep the annotation array intact for painting and IDs. Only rank the
+// widgets. Sparse page prefixes avoid opening preceding pages on every Tab.
+fn tab_order(editor: Option<&Editor>, page: u32, fields: &mut [FormField]) {
+    let mut order: Vec<_> = (0..fields.len()).collect();
+    let tabs = editor.and_then(|e| {
+        e.get(e.dict(e.pages[page as usize]).ok()?, b"Tabs")?
+            .as_name()
+            .ok()
+    });
+    match tabs {
+        Some(b"R" | b"C") => {
+            let rows = tabs == Some(b"R");
+            let coords = |i: usize| {
+                let r = fields[i].rect;
+                if rows {
+                    (r.y, r.x, r.height)
+                } else {
+                    (r.x, r.y, r.width)
+                }
+            };
+            order.sort_by(|&a, &b| coords(a).0.total_cmp(&coords(b).0));
+            let mut rest = order.as_mut_slice();
+            while let Some(&first) = rest.first() {
+                let (start, _, extent) = coords(first);
+                let end = rest
+                    .partition_point(|&i| coords(i).0 < start + extent * 0.5)
+                    .max(1);
+                rest[..end].sort_by(|&a, &b| coords(a).1.total_cmp(&coords(b).1));
+                rest = &mut rest[end..];
+            }
+        }
+        Some(b"S") => {
+            if let Some(e) = editor {
+                let ranks = e.structure_order(page);
+                order.sort_by_key(|&i| ranks.get(&fields[i].id).copied().unwrap_or(usize::MAX));
+            }
+        }
+        _ => {}
+    }
+    for (rank, i) in order.into_iter().enumerate() {
+        fields[i].tab_order = (u64::from(page) << 32) + rank as u64;
+    }
+}
+
+impl Editor {
+    // /StructParent is a lookup key, not an ordinal. Walk /K in document
+    // order, following OBJR references and ignoring cycles and marked text.
+    fn structure_order(&self, page: u32) -> BTreeMap<String, usize> {
+        let mut ranks = BTreeMap::new();
+        let mut seen = BTreeSet::new();
+        let root = self
+            .catalog_id()
+            .and_then(|id| self.dict(id))
+            .ok()
+            .and_then(|d| d.get(b"StructTreeRoot").ok());
+        let mut stack: Vec<_> = root.into_iter().collect();
+        while let Some(obj) = stack.pop() {
+            if let Object::Reference(id) = obj
+                && !seen.insert(*id)
+            {
+                continue;
+            }
+            match self.resolve(obj) {
+                Some(Object::Array(arr)) => stack.extend(arr.iter().rev()),
+                Some(Object::Dictionary(d)) => {
+                    if let Some(key) = reference(d, b"Obj") {
+                        let n = ranks.len();
+                        ranks.entry(self.public_id(page, key)).or_insert(n);
+                    }
+                    if let Ok(k) = d.get(b"K") {
+                        stack.push(k);
+                    }
+                }
+                _ => {}
+            }
+        }
+        ranks
+    }
+}
+
 impl Engine {
     pub async fn list_form_fields(&self, id: DocId, page: u32) -> Result<Vec<FormField>> {
-        self.document(id, move |doc| doc.list(page, true).map(|v| v.1))
-            .await
+        self.document(id, move |doc| {
+            let mut fields = doc.list(page, true)?.1;
+            if !fields.is_empty() {
+                tab_order(doc.editor().ok(), page, &mut fields);
+            }
+            Ok(fields)
+        })
+        .await
     }
     pub async fn set_form_value(
         &self,

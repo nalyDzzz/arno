@@ -17,6 +17,7 @@ function field(id: string, x: number, y: number, extra: Partial<FormField> = {})
   return {
     id,
     name: id,
+    tabOrder: 0,
     rect: { x, y, width: 100, height: 20 },
     kind: "text",
     value: "",
@@ -29,14 +30,9 @@ function field(id: string, x: number, y: number, extra: Partial<FormField> = {})
 }
 
 describe("form tab order", () => {
-  it("visits a page in rows, top to bottom and left to right", () => {
-    const fields = [
-      field("city", 300, 102),
-      field("name", 40, 60),
-      field("street", 40, 100),
-      field("zip", 450, 98),
-    ];
-    expect(pageTabStops(fields).map((f) => f.id)).toEqual(["name", "street", "city", "zip"]);
+  it("uses the document order even when geometry and array order disagree", () => {
+    const fields = [field("a", 0, 0, { tabOrder: 4 }), field("b", 100, 0, { tabOrder: 3 })];
+    expect(pageTabStops(fields).map((f) => f.id)).toEqual(["b", "a"]);
   });
 
   it("skips read-only fields, buttons and signature fields", () => {

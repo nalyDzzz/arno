@@ -110,6 +110,7 @@ impl Handle<'_> {
                 value
             };
             FormField {
+                tab_order: 0,
                 id,
                 rect: self.rect(d, 0),
                 kind,

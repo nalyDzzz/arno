@@ -549,6 +549,34 @@ fn group_form(xfa: bool) -> (tempfile::TempDir, String) {
     (dir, path.to_string_lossy().into_owned())
 }
 #[test]
+fn tab_order_uses_page_tabs_and_structure_references() {
+    block_on(async {
+        use lopdf::dictionary;
+        for (mode, reverse) in [("A", false), ("R", true), ("C", false), ("S", true)] {
+            let (_dir, path) = group_form(false);
+            let mut pdf = lopdf::Document::load(&path).unwrap();
+            let page = pdf.get_pages()[&1];
+            let d = pdf.get_dictionary_mut(page).unwrap();
+            d.set("Tabs", mode);
+            let refs = d.get(b"Annots").unwrap().as_array().unwrap().clone();
+            let kids = refs
+                .into_iter()
+                .rev()
+                .map(|r| lopdf::Object::Dictionary(dictionary! {"Type"=>"OBJR","Obj"=>r}))
+                .collect::<Vec<_>>();
+            pdf.catalog_mut()
+                .unwrap()
+                .set("StructTreeRoot", dictionary! {"K"=>kids});
+            pdf.save(&path).unwrap();
+            let id = open(&path).await;
+            let a = fields(&id, 0).await;
+            assert_eq!(a[0].tab_order > a[1].tab_order, reverse, "{mode}");
+            assert!(fields(&id, 1).await[0].tab_order > a[0].tab_order);
+            engine().close(id).await.unwrap();
+        }
+    })
+}
+#[test]
 fn list_box_scrolls_and_paints_visible_rows() {
     block_on(async {
         let (_dir, path) = group_form(false);
