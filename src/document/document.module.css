@@ -1,0 +1,19 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Close prompts and document notices. */
+
+.promptText {
+  margin: 0;
+}
+
+.promptList {
+  margin: var(--space-3) 0 0;
+  padding-left: var(--space-5);
+}
+
+.promptList li + li {
+  margin-top: var(--space-1);
+}
+
+.promptNote {
+  color: var(--color-text-secondary);
+}

@@ -26,6 +26,7 @@ import { suppressSystemContextMenu } from "../components/ContextMenu";
 import { forgetOutline } from "../sidebar/Outline";
 import { isCancelled } from "../viewer/renderQueue";
 import { runCommand } from "./commands";
+import { listenForWindowClose } from "../document/closing";
 import { reportEngineDown } from "./documentErrors";
 import { describeFocus, dispatchKey } from "./keyboard";
 import { useUi } from "./ui";
@@ -141,18 +142,30 @@ function theme(): Cleanup {
   });
 }
 
+/** The window title: the active document, with a dot while it has unsaved changes. */
+export function windowTitleFor(tab: ReturnType<typeof activeTab>, dirty: boolean) {
+  if (tab?.kind !== "doc") return "Recto";
+  return `${dirty || tab.recovered ? "● " : ""}${tab.title} – Recto`;
+}
+
 function windowTitle(): Cleanup {
   let last = "";
   const update = () => {
     const tab = activeTab(useTabs.getState());
-    const title = tab?.kind === "doc" ? `${tab.title} – Recto` : "Recto";
+    const docId = tab?.kind === "doc" ? tab.doc?.docId : undefined;
+    const title = windowTitleFor(tab, Boolean(docId && useEdits.getState().docs[docId]?.dirty));
     if (title === last) return;
     last = title;
     document.title = title;
     void setWindowTitle(title).catch(() => {});
   };
   update();
-  return useTabs.subscribe(update);
+  const stopTabs = useTabs.subscribe(update);
+  const stopEdits = useEdits.subscribe(update);
+  return () => {
+    stopTabs();
+    stopEdits();
+  };
 }
 
 function launchPaths(): Cleanup {
@@ -338,6 +351,7 @@ export function startServices(): Cleanup {
     windowTitle(),
     documents(),
     fileDrops(),
+    listenForWindowClose(),
   ];
   let stopPersistence: Cleanup | undefined;
   let stopped = false;

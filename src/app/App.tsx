@@ -6,6 +6,7 @@ import { Toasts } from "../components/Toasts";
 import { TitleBar } from "../chrome/TitleBar";
 import { Toolbar } from "../chrome/Toolbar";
 import { AppDialogs } from "../dialogs/AppDialogs";
+import { ClosePromptDialog } from "../document/ClosePrompt";
 import { OpenError } from "../dialogs/OpenError";
 import { PasswordDialog } from "../dialogs/PasswordDialog";
 import { Sidebar } from "../sidebar/Sidebar";
@@ -77,6 +78,7 @@ export function App() {
         <Toasts />
       </div>
       <AppDialogs />
+      <ClosePromptDialog />
       <ContextMenuHost />
       {dropCount > 0 && <DropOverlay count={dropCount} />}
     </div>

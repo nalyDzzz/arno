@@ -61,3 +61,7 @@
     display: none;
   }
 }
+
+.save {
+  margin-right: var(--space-1);
+}

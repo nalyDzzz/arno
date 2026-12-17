@@ -64,6 +64,7 @@ export function pageMenu(tabId: string, pageIndex: number, view: Pick<ViewState,
       onSelect: () => controllerFor(tabId)?.setFit("page"),
     },
     { type: "separator", id: "s2" },
+    { id: "print", label: "Print…", shortcut: "Ctrl+P", onSelect: () => runCommand("print") },
     {
       id: "properties",
       label: "Document properties",

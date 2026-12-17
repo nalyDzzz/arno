@@ -75,13 +75,16 @@ export function dispatchKey(event: KeyEventLike, focus: FocusInfo, run: Runner):
   if (!command) return null;
 
   // Window-modal dialogs own the keyboard; only keep WebView2's own
-  // shortcuts (print, reload, find) from firing behind them.
+  // shortcuts (print, save page, reload, find) from firing behind them.
   if (focus.dialog === "window") {
-    if (command === "reserved") event.preventDefault();
+    if (command === "reserved" || event.ctrlKey || event.metaKey) event.preventDefault();
     return null;
   }
   // A tab-modal dialog (password) blocks its own tab, not the other tabs.
-  if (focus.dialog === "tab" && !TAB_LEVEL.has(command)) return null;
+  if (focus.dialog === "tab" && !TAB_LEVEL.has(command)) {
+    if (event.ctrlKey || event.metaKey) event.preventDefault();
+    return null;
+  }
 
   const handled = run(command, { repeat: event.repeat });
   // Ctrl chords never fall through to WebView2 (zoom, print, reload, ...).

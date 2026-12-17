@@ -12,6 +12,10 @@ import { useViews } from "../stores/views";
 import { controllerFor } from "../viewer/controllers";
 import { selectPageText } from "../viewer/pageText";
 import { requestPageInputFocus } from "./events";
+import { requestCloseTab } from "../document/closing";
+import { redoEdit, undoEdit } from "../document/edit";
+import { saveTab } from "../document/save";
+import { printDocumentFlow } from "../print/print";
 import { focusRegion } from "./regions";
 import { useUi } from "./ui";
 
@@ -72,7 +76,7 @@ export function runCommand(command: AppCommand, event: CommandEvent = {}): boole
       if (!current) return true;
       // Closing the only Start tab closes the window, like closing a browser's last tab.
       if (current.kind === "start" && tabs.tabs.length === 1) void closeWindow();
-      else tabs.closeTab(current.id);
+      else requestCloseTab(current.id);
       return true;
     }
     case "reopenClosedTab":
@@ -167,7 +171,21 @@ export function runCommand(command: AppCommand, event: CommandEvent = {}): boole
     case "goToPage":
       requestPageInputFocus();
       return true;
-
+    case "undo":
+      if (tab.doc) void undoEdit(tab.doc.docId);
+      return true;
+    case "redo":
+      if (tab.doc) void redoEdit(tab.doc.docId);
+      return true;
+    case "save":
+      void saveTab(tab.id);
+      return true;
+    case "saveAs":
+      void saveTab(tab.id, { as: true });
+      return true;
+    case "print":
+      if (tab.doc) void printDocumentFlow(tab.doc.docId, tab.title, view.page);
+      return true;
 
     default:
       break;

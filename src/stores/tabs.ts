@@ -13,6 +13,14 @@ export interface StartTab {
   kind: "start";
 }
 
+/** A copy Recto kept of unsaved changes (ARCHITECTURE: recovery). */
+export interface RecoveredInfo {
+  /** The recovery file in app data, which this tab has open. */
+  recoveryPath: string;
+  /** Where the document came from, when Recto knows it. */
+  originalPath?: string;
+}
+
 export interface DocTab {
   id: string;
   kind: "doc";
@@ -25,6 +33,8 @@ export interface DocTab {
   passwordError?: boolean;
   /** A password is being checked. */
   unlocking?: boolean;
+  /** Opened from a recovery copy: "Recovered — save to keep". */
+  recovered?: RecoveredInfo;
 }
 
 export type Tab = StartTab | DocTab;
@@ -35,8 +45,17 @@ export interface TabsState {
   /** Paths of closed documents, most recent last, for Ctrl+Shift+T. */
   closed: string[];
   openPaths(paths: string[]): void;
+  /** Opens a recovery copy in a new tab, titled after its original. */
+  openRecovered(info: RecoveredInfo, title: string): void;
   load(id: string, password?: string): Promise<void>;
-  closeTab(id: string): void;
+  /**
+   * Closes a tab at once. The engine refuses to close a document with
+   * unsaved changes unless forced; user actions go through the close prompt
+   * (document/closing.ts) instead. Resolves once the engine let go of the file.
+   */
+  closeTab(id: string, force?: boolean): Promise<void>;
+  /** The open file moved (Save as): new path, name and size. */
+  updateDoc(id: string, patch: Pick<DocumentInfo, "path" | "fileName" | "fileSize">): void;
   newStartTab(): void;
   activate(id: string): void;
   activateIndex(index: number): void;
@@ -149,6 +168,48 @@ export const useTabs = create<TabsState>()((set, get) => {
       for (const id of created) void get().load(id);
     },
 
+    openRecovered(info, title) {
+      const existing = get().tabs.find(
+        (tab) => tab.kind === "doc" && pathKey(tab.path) === pathKey(info.recoveryPath),
+      );
+      if (existing) {
+        set({ activeId: existing.id });
+        return;
+      }
+      const tab: DocTab = {
+        id: nextId(),
+        kind: "doc",
+        path: info.recoveryPath,
+        title,
+        status: "opening",
+        recovered: info,
+      };
+      set((state) => {
+        const tabs = [...state.tabs];
+        const activeIndex = tabs.findIndex((t) => t.id === state.activeId);
+        if (tabs[activeIndex]?.kind === "start") tabs[activeIndex] = tab;
+        else tabs.push(tab);
+        return { tabs, activeId: tab.id };
+      });
+      void get().load(tab.id);
+    },
+
+    updateDoc(id, patch) {
+      set((state) => ({
+        tabs: state.tabs.map((tab) =>
+          tab.id === id && tab.kind === "doc"
+            ? {
+                ...tab,
+                path: patch.path,
+                title: documentTitle(patch.path),
+                recovered: undefined,
+                doc: tab.doc && { ...tab.doc, ...patch },
+              }
+            : tab,
+        ),
+      }));
+    },
+
     async load(id, password) {
       const tab = find(id);
       if (!tab || tab.kind !== "doc") return;
@@ -186,14 +247,15 @@ export const useTabs = create<TabsState>()((set, get) => {
       }
     },
 
-    closeTab(id) {
+    closeTab(id, force = false) {
       const state = get();
       const index = state.tabs.findIndex((tab) => tab.id === id);
-      if (index < 0) return;
+      if (index < 0) return Promise.resolve();
       const tab = state.tabs[index]!;
-      if (tab.kind === "doc" && tab.doc) {
-        void closeDocument(tab.doc.docId).catch(() => {});
-      }
+      const closing =
+        tab.kind === "doc" && tab.doc
+          ? closeDocument(tab.doc.docId, force).catch(() => {})
+          : Promise.resolve();
       let tabs = state.tabs.filter((t) => t.id !== id);
       let activeId = state.activeId;
       if (tabs.length === 0) {
@@ -206,9 +268,11 @@ export const useTabs = create<TabsState>()((set, get) => {
       set({
         tabs,
         activeId,
-        closed: tab.kind === "doc" ? [...state.closed, tab.path].slice(-20) : state.closed,
+        closed:
+          tab.kind === "doc" && !tab.recovered ? [...state.closed, tab.path].slice(-20) : state.closed,
       });
       closedListeners.forEach((listener) => listener(tab));
+      return closing;
     },
 
     newStartTab() {

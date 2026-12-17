@@ -164,6 +164,39 @@
   visibility: visible;
 }
 
+/* Unsaved changes (DESIGN.md 2.2): an 8px dot in the close button's slot on
+   every tab, which turns into the close button on hover. */
+.close[data-unsaved] {
+  visibility: visible;
+}
+
+.dirtyDot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-full);
+  background: var(--color-icon);
+}
+
+.close[data-unsaved] > svg {
+  display: none;
+}
+
+.tab:hover .close[data-unsaved] > svg,
+.close[data-unsaved]:focus-visible > svg {
+  display: block;
+}
+
+.tab:hover .close[data-unsaved] > .dirtyDot,
+.close[data-unsaved]:focus-visible > .dirtyDot {
+  display: none;
+}
+
+@media (forced-colors: active) {
+  .dirtyDot {
+    background: CanvasText;
+  }
+}
+
 .newTab {
   margin: 0 0 var(--space-1) var(--space-2);
   app-region: no-drag;

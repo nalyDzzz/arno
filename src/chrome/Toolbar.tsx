@@ -16,7 +16,8 @@ import {
   TextCursor,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { Divider, IconButton, Segmented, cx } from "../components/controls";
+import { Button, Divider, IconButton, Segmented, cx } from "../components/controls";
+import { undoText, useEdits } from "../stores/edits";
 import { Menu, useMenu, type MenuEntry } from "../components/Menu";
 import type { DocumentInfo } from "../lib/api/types";
 import { useSettings, type Theme } from "../stores/settings";
@@ -224,10 +225,11 @@ function ZoomControl({ tabId, view }: { tabId: string; view: ViewState }) {
   );
 }
 
-function MoreMenu({ hasDocument }: { hasDocument: boolean }) {
+function MoreMenu({ hasDocument, docId }: { hasDocument: boolean; docId?: string }) {
   const menu = useMenu();
   const theme = useSettings((state) => state.theme);
   const darkPages = useSettings((state) => state.darkPages);
+  const edit = useEdits((state) => (docId ? state.docs[docId] : undefined));
   const themes: [Theme, string][] = [
     ["system", "System theme"],
     ["light", "Light theme"],
@@ -235,6 +237,43 @@ function MoreMenu({ hasDocument }: { hasDocument: boolean }) {
   ];
   const items: MenuEntry[] = [
     { id: "open", label: "Open…", shortcut: "Ctrl+O", onSelect: () => runCommand("openFile") },
+    {
+      id: "save",
+      label: "Save",
+      shortcut: "Ctrl+S",
+      disabled: !hasDocument || !edit?.dirty,
+      onSelect: () => runCommand("save"),
+    },
+    {
+      id: "save-as",
+      label: "Save as…",
+      shortcut: "Ctrl+Shift+S",
+      disabled: !hasDocument,
+      onSelect: () => runCommand("saveAs"),
+    },
+    {
+      id: "print",
+      label: "Print…",
+      shortcut: "Ctrl+P",
+      disabled: !hasDocument,
+      onSelect: () => runCommand("print"),
+    },
+    { type: "separator", id: "s0" },
+    {
+      id: "undo",
+      label: undoText(edit, "undo"),
+      shortcut: "Ctrl+Z",
+      disabled: !edit?.canUndo,
+      onSelect: () => runCommand("undo"),
+    },
+    {
+      id: "redo",
+      label: undoText(edit, "redo"),
+      shortcut: "Ctrl+Y",
+      disabled: !edit?.canRedo,
+      onSelect: () => runCommand("redo"),
+    },
+    { type: "separator", id: "s0b" },
     {
       id: "folder",
       label: "Show in folder",
@@ -348,6 +387,7 @@ export function Toolbar({ tabId, doc, view }: { tabId: string; doc?: DocumentInf
         />
       </div>
       <div className={styles.spacer} />
+      {doc && <SaveButton docId={doc.docId} />}
       {doc && view && (
         <div className={styles.group}>
           <PageIndicator tabId={tabId} doc={doc} page={view.page} />
@@ -365,11 +405,29 @@ export function Toolbar({ tabId, doc, view }: { tabId: string; doc?: DocumentInf
         inert={!enabled}
         onClick={() => (findOpen ? dismissFind(tabId) : openFind(tabId))}
       />
-      <MoreMenu hasDocument={enabled} />
+      <MoreMenu hasDocument={enabled} docId={doc?.docId} />
       <span className="visually-hidden" aria-live="polite">
         {announce}
       </span>
     </div>
+  );
+}
+
+/** DESIGN.md 2.3: a quiet Save button only while there is something to save. */
+function SaveButton({ docId }: { docId: string }) {
+  const dirty = useEdits((state) => Boolean(state.docs[docId]?.dirty));
+  const saving = useEdits((state) => Boolean(state.docs[docId]?.saving));
+  if (!dirty) return null;
+  return (
+    <Button
+      variant="subtle"
+      className={styles.save}
+      data-tip={"Save  Ctrl+S"}
+      aria-disabled={saving || undefined}
+      onClick={() => !saving && runCommand("save")}
+    >
+      {saving ? "Saving…" : "Save"}
+    </Button>
   );
 }
 

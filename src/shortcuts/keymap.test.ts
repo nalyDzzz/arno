@@ -86,7 +86,8 @@ describe("app shortcuts", () => {
 
   test("modes use Alt+digit and browser shortcuts are swallowed", () => {
     expect(keymap.resolve(key("1", "Digit1", { altKey: true }), idle)).toBe("modeRead");
-    expect(keymap.resolve(key("p", "KeyP", { ctrlKey: true }), typing)).toBe("reserved");
+    expect(keymap.resolve(key("p", "KeyP", { ctrlKey: true }), typing)).toBe("print");
+    expect(keymap.resolve(key("r", "KeyR", { ctrlKey: true }), typing)).toBe("reserved");
     expect(keymap.resolve(key("F5", "F5"), idle)).toBe("reserved");
     expect(keymap.resolve(key("F4", "F4"), idle)).toBe("toggleSidebar");
   });
@@ -99,6 +100,21 @@ describe("app shortcuts", () => {
 
   test("unbound keys resolve to nothing", () => {
     expect(keymap.resolve(key("q", "KeyQ", { ctrlKey: true }), idle)).toBeNull();
-    expect(keymap.resolve(key("a", "KeyA"), idle)).toBeNull();
+    expect(keymap.resolve(key("j", "KeyJ"), idle)).toBeNull();
+  });
+
+  test("undo and redo leave text fields to their own undo; save works everywhere", () => {
+    expect(keymap.resolve(key("z", "KeyZ", { ctrlKey: true }), idle)).toBe("undo");
+    expect(keymap.resolve(key("z", "KeyZ", { ctrlKey: true }), typing)).toBeNull();
+    expect(keymap.resolve(key("y", "KeyY", { ctrlKey: true }), idle)).toBe("redo");
+    expect(keymap.resolve(key("Z", "KeyZ", { ctrlKey: true, shiftKey: true }), idle)).toBe("redo");
+    expect(keymap.resolve(key("s", "KeyS", { ctrlKey: true }), typing)).toBe("save");
+    expect(keymap.resolve(key("S", "KeyS", { ctrlKey: true, shiftKey: true }), typing)).toBe("saveAs");
+  });
+
+  test("tool letters never fire while typing", () => {
+    expect(keymap.resolve(key("u", "KeyU"), idle)).toBe("toolUnderline");
+    expect(keymap.resolve(key("u", "KeyU"), typing)).toBeNull();
+    expect(keymap.resolve(key("h", "KeyH"), idle)).toBe("toolHand");
   });
 });
