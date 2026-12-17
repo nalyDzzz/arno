@@ -516,7 +516,7 @@ impl Turn {
             .await?;
         let mut pauses = 0;
         let mut rounds = 0;
-        let mut seen = HashSet::new();
+        let mut emitted = HashSet::new();
         loop {
             let answer = self
                 .run
@@ -537,54 +537,66 @@ impl Turn {
             (self.emit)(Event::Usage {
                 usage: answer.usage,
             });
+            if answer.reason == "refusal" {
+                self.messages.truncate(before);
+                self.revision = revision;
+                (self.emit)(Event::Refused {
+                    category: answer.category,
+                });
+                return Ok(answer.reason);
+            }
+            let mut seen = HashSet::new();
+            if answer
+                .calls
+                .iter()
+                .any(|c| c.id.is_empty() || !seen.insert(&c.id))
+            {
+                return Err(invalid());
+            }
+            let content = &answer.message["content"];
+            if !answer.calls.is_empty()
+                || content.as_array().is_some_and(|blocks| !blocks.is_empty())
+                || content.as_str().is_some_and(|s| !s.is_empty())
+            {
+                self.messages.push(answer.message);
+            }
+            let execute = answer.reason == "tool_use" && rounds < 25 && !answer.calls.is_empty();
+            let mut outputs = vec![];
+            for mut call in answer.calls {
+                if execute {
+                    let doc = self.run.interruptible(self.document()).await?;
+                    // Wire IDs can repeat across rounds. Approval handles cannot.
+                    let wire_id = call.id.clone();
+                    while !emitted.insert(call.id.clone()) {
+                        call.id.push('_');
+                    }
+                    let mut output =
+                        tools::run(&self.run, call, &self.tools, doc.as_ref(), &*self.emit).await?;
+                    output.id = wire_id;
+                    outputs.push(output);
+                } else {
+                    outputs.push(wire::Output {
+                        id: call.id,
+                        error: true,
+                        png: None,
+                        content: match answer.reason.as_str() {
+                            "tool_use" => "not run: tool round limit reached",
+                            "max_tokens" => "not run: the reply was cut off",
+                            _ => "not run: generation stopped",
+                        }
+                        .into(),
+                    });
+                }
+            }
+            if !outputs.is_empty() {
+                self.messages
+                    .extend(wire::adapter(self.protocol).results(outputs));
+            }
             match answer.reason.as_str() {
-                "refusal" => {
-                    self.messages.truncate(before);
-                    self.revision = revision;
-                    (self.emit)(Event::Refused {
-                        category: answer.category,
-                    });
-                    return Ok(answer.reason);
-                }
-                "pause_turn" if pauses < 3 => {
-                    pauses += 1;
-                    self.messages.push(answer.message)
-                }
-                "tool_use" if rounds < 25 && !answer.calls.is_empty() => {
-                    rounds += 1;
-                    if answer
-                        .calls
-                        .iter()
-                        .any(|c| c.id.is_empty() || !seen.insert(c.id.clone()))
-                    {
-                        return Err(invalid());
-                    }
-                    self.messages.push(answer.message);
-                    let mut outputs = vec![];
-                    for call in answer.calls {
-                        let doc = self.run.interruptible(self.document()).await?;
-                        outputs.push(
-                            tools::run(&self.run, call, &self.tools, doc.as_ref(), &*self.emit)
-                                .await?,
-                        );
-                    }
-                    self.messages
-                        .extend(wire::adapter(self.protocol).results(outputs));
-                }
-                "end_turn" => {
-                    self.messages.push(answer.message);
-                    return Ok(answer.reason);
-                }
-                _ => {
-                    // Never replay a dangling tool call or a truncated assistant prefill.
-                    self.messages.truncate(before);
-                    self.revision = revision;
-                    return Ok(if answer.reason == "tool_use" {
-                        "toolLimit".into()
-                    } else {
-                        answer.reason
-                    });
-                }
+                "pause_turn" if pauses < 3 => pauses += 1,
+                "tool_use" if execute => rounds += 1,
+                "tool_use" => return Ok("toolLimit".into()),
+                _ => return Ok(answer.reason),
             }
         }
     }

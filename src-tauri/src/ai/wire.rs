@@ -34,7 +34,7 @@ pub trait Adapter: Send + Sync {
     fn user(&self, context: Option<String>, text: String) -> Value;
     fn results(&self, outputs: Vec<Output>) -> Vec<Value>;
     fn event(&mut self, data: &str, emit: &Sink) -> Result<bool>;
-    fn finish(self: Box<Self>) -> Result<Answer>;
+    fn finish(self: Box<Self>, _round: usize) -> Result<Answer>;
 }
 pub fn adapter(protocol: Protocol) -> Box<dyn Adapter> {
     match protocol {
@@ -63,7 +63,7 @@ pub async fn complete(
     loop {
         for data in events {
             if wire.event(&data, emit)? {
-                return wire.finish();
+                return wire.finish(r.messages.len());
             }
         }
         let Some(chunk) = stream.chunk().await.map_err(|_| http::network())? else {
@@ -178,7 +178,13 @@ impl Adapter for Claude {
         if beta {
             b["fallbacks"] = json!("default")
         }
-        (b, beta)
+        let replay = r.messages.iter().any(|m| {
+            m["role"] == "assistant"
+                && m["content"]
+                    .as_array()
+                    .is_some_and(|blocks| blocks.iter().any(|b| b["type"] == "fallback"))
+        });
+        (b, beta || replay)
     }
     fn user(&self, context: Option<String>, text: String) -> Value {
         let mut blocks = vec![];
@@ -285,7 +291,7 @@ impl Adapter for Claude {
         }
         Ok(false)
     }
-    fn finish(self: Box<Self>) -> Result<Answer> {
+    fn finish(self: Box<Self>, _round: usize) -> Result<Answer> {
         let last = self
             .blocks
             .iter()
@@ -297,11 +303,15 @@ impl Adapter for Claude {
         for (index, block) in self.blocks {
             let mut b = block.value;
             let kind = b["type"].as_str().unwrap_or_default();
-            if index < last && matches!(kind, "thinking" | "redacted_thinking" | "tool_use") {
+            if index < last && kind != "text" {
                 continue;
             }
-            if kind == "tool_use" && self.reason == "tool_use" {
-                let raw = block.partial.unwrap_or_else(|| b["input"].to_string());
+            if kind == "tool_use" && self.reason != "refusal" {
+                let raw = match block.partial {
+                    Some(buf) if buf.is_empty() => "{}".into(),
+                    Some(buf) => buf,
+                    None => b["input"].to_string(),
+                };
                 b["input"] = serde_json::from_str(&raw).unwrap_or_else(|_| json!({}));
                 calls.push(Call {
                     id: string(&b["id"])?.into(),
@@ -442,7 +452,7 @@ impl Adapter for Chat {
         }
         Ok(false)
     }
-    fn finish(mut self: Box<Self>) -> Result<Answer> {
+    fn finish(mut self: Box<Self>, round: usize) -> Result<Answer> {
         self.message["role"] = json!("assistant");
         let mut calls = vec![];
         if self.message["refusal"]
@@ -453,14 +463,24 @@ impl Adapter for Chat {
         } else if self.reason == "end_turn" && !self.tools.is_empty() {
             self.reason = "tool_use".into();
         }
-        if self.reason == "tool_use" {
-            let tools: Vec<_> = self.tools.into_values().collect();
-            for t in &tools {
+        if self.reason == "tool_use" && self.tools.is_empty() {
+            self.reason = "end_turn".into();
+        }
+        if self.reason != "refusal" && !self.tools.is_empty() {
+            let mut tools = vec![];
+            for (index, mut t) in self.tools {
+                if t["id"].is_null() || t["id"] == "" {
+                    t["id"] = json!(format!("call_{round}_{index}"));
+                }
+                if t["function"]["arguments"].is_null() || t["function"]["arguments"] == "" {
+                    t["function"]["arguments"] = json!("{}");
+                }
                 calls.push(Call {
                     id: string(&t["id"])?.into(),
                     name: string(&t["function"]["name"])?.into(),
                     raw: string(&t["function"]["arguments"])?.into(),
                 });
+                tools.push(t);
             }
             self.message["tool_calls"] = json!(tools);
         }

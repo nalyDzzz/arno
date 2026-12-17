@@ -30,6 +30,8 @@ struct Received {
     body: Value,
     beta: bool,
     version: bool,
+    json_content: bool,
+    credentials: bool,
 }
 struct Mock {
     url: String,
@@ -48,6 +50,8 @@ impl Mock {
                 let mut request = String::new();
                 reader.read_line(&mut request).unwrap();
                 let mut len = 0;
+                let mut json_content = false;
+                let mut credentials = false;
                 let mut version = false;
                 let mut beta = false;
                 for line in reader.by_ref().lines() {
@@ -58,6 +62,9 @@ impl Mock {
                     if let Some(s) = line.strip_prefix("content-length: ") {
                         len = s.parse().unwrap()
                     }
+                    json_content |= line == "content-type: application/json";
+                    credentials |=
+                        line.starts_with("x-api-key:") || line.starts_with("authorization:");
                     version |= line == "anthropic-version: 2026-10-21";
                     beta |= line == "anthropic-beta: server-side-fallback-2026-07-01";
                 }
@@ -73,6 +80,8 @@ impl Mock {
                     body,
                     beta,
                     version,
+                    json_content,
+                    credentials,
                 })
                 .unwrap();
                 socket.write_all(response.as_bytes()).unwrap();
@@ -83,6 +92,8 @@ impl Mock {
                         body: Value::Null,
                         beta: false,
                         version: false,
+                        json_content: false,
+                        credentials: false,
                     })
                     .unwrap()
                 }
@@ -206,6 +217,10 @@ fn native_replay_count_cache_and_refusal() {
                 block(2, unknown.clone()),
                 block(3, json!({"type":"text","text":""})),
                 delta(3, json!({"type":"text_delta","text":"OK"})),
+                json!({"type":"ping"}),
+                delta(3, json!({"type":"citations_delta","citation":{"page":1}})),
+                delta(3, json!({"type":"future_delta"})),
+                stop(3),
             ],
             "end_turn",
         );
@@ -225,7 +240,7 @@ fn native_replay_count_cache_and_refusal() {
         let count = server.take();
         let a = server.take();
         assert!(count.request.contains("/v1/messages/count_tokens"));
-        assert!(a.beta && a.version);
+        assert!(a.beta && a.version && a.json_content && a.credentials);
         assert_eq!(count.body["messages"], a.body["messages"]);
         assert_eq!(a.body["system"], wire::SYSTEM);
         assert_eq!(a.body["fallbacks"], "default");
@@ -272,6 +287,9 @@ fn native_replay_count_cache_and_refusal() {
             a.body["messages"][0].to_string()
         );
         let echo = &b["messages"][1]["content"];
+        assert_eq!(echo[3]["citations"][0]["page"], 1);
+        assert!(b.to_string().matches("cache_control").count() <= 4);
+        assert_eq!(b["messages"][2]["role"], "user");
         for (i, expected) in [thinking, hidden, unknown].iter().enumerate() {
             assert_eq!(echo[i].to_string(), expected.to_string())
         }
@@ -300,25 +318,27 @@ fn parallel_results_invalid_json_fallback_and_cutoff() {
             vec![
                 block(0, json!({"type":"thinking","signature":"omit"})),
                 block(1, call.clone()),
+                block(8, json!({"type":"server_tool_use"})),
+                block(9, json!({"type":"future"})),
                 block(2, json!({"type":"text","text":"keep"})),
-                block(3, fallback.clone()),
-                block(4, tool("a", "read_pages", json!({}))),
+                block(10, fallback.clone()),
+                block(14, tool("a", "read_pages", json!({}))),
                 delta(
-                    4,
+                    14,
                     json!({"type":"input_json_delta","partial_json":"{\"from\":"}),
                 ),
                 delta(
-                    4,
+                    14,
                     json!({"type":"input_json_delta","partial_json":"1,\"to\":1}"}),
                 ),
-                block(5, tool("b", "search_document", json!({"query":"morning"}))),
-                block(6, tool("c", "add_comment", json!({}))),
+                block(15, tool("b", "search_document", json!({"query":"morning"}))),
+                block(16, tool("c", "add_comment", json!({}))),
                 delta(
-                    6,
+                    16,
                     json!({"type":"input_json_delta","partial_json":"{\"page\":"}),
                 ),
                 block(
-                    7,
+                    17,
                     tool("d", "add_comment", json!({"page":1,"text":"no","extra":2})),
                 ),
             ],
@@ -579,7 +599,7 @@ fn chat_tool_deltas_and_usage() {
     chat.event(r#"{"choices":[],"usage":{"completion_tokens":8}}"#, &|_| {})
         .unwrap();
     assert!(chat.event("[DONE]", &|_| {}).unwrap());
-    let answer = chat.finish().unwrap();
+    let answer = chat.finish(1).unwrap();
     assert_eq!(answer.calls[0].raw, r#"{"page":1}"#);
     assert_eq!(answer.calls[1].raw, "{}");
     assert_eq!(answer.usage.output_tokens, 8);
@@ -752,5 +772,299 @@ fn page_image_is_bounded_and_conditional() {
                 .contains("view_page")
         );
         engine.close(doc).await.unwrap();
+    })
+}
+fn stop(index: usize) -> Value {
+    json!({"type":"content_block_stop","index":index})
+}
+
+#[test]
+fn empty_partial_json() {
+    with_engine(async |engine, dir| {
+        let server = Mock::new(vec![
+            count(),
+            reply(
+                vec![
+                    block(0, tool("o", "get_outline", json!({}))),
+                    delta(0, json!({"type":"input_json_delta","partial_json":""})),
+                    stop(0),
+                    block(1, tool("f", "list_form_fields", json!({}))),
+                    delta(1, json!({"type":"input_json_delta","partial_json":""})),
+                    stop(1),
+                ],
+                "tool_use",
+            ),
+            done(),
+        ]);
+        let ai = server.service(engine, dir);
+        let (doc, id) = open(&ai).await;
+        until(&send(&ai, &id, "outline").1, "done");
+        server.take();
+        server.take();
+        let body = server.take().body;
+        let r = &body["messages"][2]["content"];
+        assert_eq!(r[0]["is_error"], false);
+        assert_eq!(body["messages"][1]["content"][0]["input"], json!({}));
+        assert_eq!(r[1]["is_error"], false);
+        engine.close(doc).await.unwrap();
+    })
+}
+
+#[test]
+fn empty_end_turn() {
+    with_engine(async |engine, dir| {
+        let server = Mock::new(vec![reply(vec![], "end_turn"), done()]);
+        let ai = server.service(engine, dir);
+        let id = ai.start(None, "anthropic".into(), "".into()).await.unwrap();
+        until(&send(&ai, &id, "one").1, "done");
+        until(&send(&ai, &id, "two").1, "done");
+        server.take();
+        let b = server.take().body;
+        assert_eq!(b["messages"][1]["role"], "user");
+    })
+}
+
+#[test]
+fn fallback_retains_beta() {
+    with_engine(async |engine, dir| {
+        let fb = json!({"type":"fallback","from":{"model":"claude-opus-5-5"},"to":{"model":"claude-opus-5"}});
+        let server = Mock::new(vec![
+            reply(
+                vec![
+                    block(0, fb.clone()),
+                    block(1, json!({"type":"text","text":"hi"})),
+                ],
+                "end_turn",
+            ),
+            done(),
+            done(),
+        ]);
+        let ai = server.service(engine, dir);
+        let id = ai.start(None, "anthropic".into(), "".into()).await.unwrap();
+        until(&send(&ai, &id, "one").1, "done");
+        let mut s = ai.settings().unwrap();
+        s.refusal_fallback = false;
+        ai.configure(s).unwrap();
+        until(&send(&ai, &id, "two").1, "done");
+        let mut s = ai.settings().unwrap();
+        s.refusal_fallback = true;
+        s.providers[0].model = "claude-haiku-4-5".into();
+        ai.configure(s).unwrap();
+        until(&send(&ai, &id, "three").1, "done");
+        assert!(server.take().beta);
+        let b = server.take();
+        assert!(b.beta && b.body.get("fallbacks").is_none());
+        assert_eq!(b.body["messages"][1]["content"][0], fb);
+        let c = server.take();
+        assert!(c.beta && c.body.get("fallbacks").is_none());
+        assert_eq!(c.body["messages"][1]["content"][0], fb);
+    })
+}
+
+#[test]
+fn max_tokens_after_edit() {
+    with_engine(async |engine, dir| {
+        let server = Mock::new(vec![
+            count(),
+            reply(
+                vec![block(
+                    0,
+                    tool("c", "add_comment", json!({"page":1,"text":"Check"})),
+                )],
+                "tool_use",
+            ),
+            reply(
+                vec![block(0, json!({"type":"text","text":"Long answer cut"}))],
+                "max_tokens",
+            ),
+            done(),
+        ]);
+        let ai = server.service(engine, dir);
+        let (doc, id) = open(&ai).await;
+        let (run, rx) = send(&ai, &id, "add a comment then explain");
+        until(&rx, "toolCall");
+        ai.resolve(&run, "c", true).unwrap();
+        let events = until(&rx, "done");
+        assert!(events.iter().any(|e| e["kind"] == "edit"));
+        assert_eq!(events.last().unwrap()["stopReason"], "max_tokens");
+        until(&send(&ai, &id, "continue").1, "done");
+        for _ in 0..3 {
+            server.take();
+        }
+        let b = server.take().body;
+        assert_eq!(b["messages"][2]["content"][0]["is_error"], false);
+        assert_eq!(b["messages"][3]["content"][0]["text"], "Long answer cut");
+        assert!(engine.get_edit_state(doc.clone()).await.unwrap().can_undo);
+        engine.close_document(doc, true).await.unwrap();
+    })
+}
+
+#[test]
+fn round_limit() {
+    with_engine(async |engine, dir| {
+        let mut responses = vec![count()];
+        for i in 0..26 {
+            responses.push(reply(
+                vec![block(
+                    0,
+                    tool(&format!("r{i}"), "read_pages", json!({"from":1,"to":1})),
+                )],
+                "tool_use",
+            ));
+        }
+        responses.push(done());
+        let server = Mock::new(responses);
+        let ai = server.service(engine, dir);
+        let (doc, id) = open(&ai).await;
+        let events = until(&send(&ai, &id, "loop").1, "done");
+        let results = events.iter().filter(|e| e["kind"] == "toolResult").count();
+        assert_eq!(results, 25);
+        until(&send(&ai, &id, "continue").1, "done");
+        for _ in 0..27 {
+            server.take();
+        }
+        let b = server.take().body;
+        assert_eq!(b["messages"][52]["content"][0]["is_error"], true);
+        assert_eq!(b["messages"][52]["content"][0]["tool_use_id"], "r25");
+        assert_eq!(events.last().unwrap()["stopReason"], "toolLimit");
+        engine.close(doc).await.unwrap();
+    })
+}
+
+#[test]
+fn pause_cap_and_cutoff_replay() {
+    with_engine(async |engine, dir| {
+        let mut responses = vec![
+            reply(
+                vec![block(0, json!({"type":"text","text":"wait"}))],
+                "pause_turn"
+            );
+            4
+        ];
+        responses.push(reply(
+            vec![block(0, tool("a", "get_outline", json!({})))],
+            "max_tokens",
+        ));
+        responses.push(done());
+        let server = Mock::new(responses);
+        let ai = server.service(engine, dir);
+        let id = ai.start(None, "anthropic".into(), "".into()).await.unwrap();
+        for reason in ["pause_turn", "max_tokens", "end_turn"] {
+            assert_eq!(
+                until(&send(&ai, &id, "next").1, "done").last().unwrap()["stopReason"],
+                reason
+            );
+        }
+        for _ in 0..5 {
+            server.take();
+        }
+        let b = server.take().body;
+        assert_eq!(b["messages"][4]["content"][0]["text"], "wait");
+        let r = &b["messages"][7]["content"][0];
+        assert_eq!(r["is_error"], true);
+        assert_eq!(r["content"], "not run: the reply was cut off");
+    })
+}
+
+fn chat_reply(delta: Value, finish: &str) -> String {
+    ok(format!(
+        "{}data: [DONE]\n\n",
+        events(vec![
+            json!({"choices":[{"delta":delta,"finish_reason":finish}]})
+        ])
+    ))
+}
+#[test]
+fn compatible_ids_images_and_refusals() {
+    with_engine(async |engine, dir| {
+        let round = chat_reply(
+            json!({"tool_calls":[{"index":0,"id":"call_0","function":{"name":"get_outline","arguments":"{}"}}]}),
+            "tool_calls",
+        );
+        let server = Mock::new(vec![
+            round.clone(),
+            round,
+            chat_reply(
+                json!({"tool_calls":[{"index":0,"function":{"name":"view_page","arguments":"{\"page\":1}"}},{"index":1,"function":{"name":"get_outline","arguments":"{}"}}]}),
+                "tool_calls",
+            ),
+            chat_reply(json!({"content":"x"}), "tool_calls"),
+            chat_reply(json!({}), "content_filter"),
+            chat_reply(json!({"refusal":"no"}), "stop"),
+        ]);
+        let ai = server.service(engine, dir);
+        let mut settings = ai.settings().unwrap();
+        let p = settings.providers.last_mut().unwrap();
+        p.base_url = format!("{}/v1", server.url);
+        p.chat_only = false;
+        p.images = true;
+        ai.configure(settings).unwrap();
+        let doc = engine.open(fixture(), None).await.unwrap().doc_id;
+        let id = ai
+            .start(Some(doc.clone()), "custom".into(), "local".into())
+            .await
+            .unwrap();
+        for reason in ["end_turn", "refusal", "refusal"] {
+            assert_eq!(
+                until(&send(&ai, &id, "go").1, "done").last().unwrap()["stopReason"],
+                reason
+            );
+        }
+        for _ in 0..3 {
+            server.take();
+        }
+        let body = server.take().body;
+        let m = &body["messages"];
+        for index in [3, 5] {
+            assert_eq!(m[index]["tool_call_id"], "call_0");
+        }
+        for index in 0..2 {
+            let id = &m[6]["tool_calls"][index]["id"];
+            assert!(id.as_str().unwrap().starts_with("call_"));
+            assert_eq!(m[7 + index]["tool_call_id"], *id);
+        }
+        assert_eq!(m[9]["role"], "user");
+        assert_eq!(m[9]["content"][0]["type"], "image_url");
+        engine.close(doc).await.unwrap();
+    })
+}
+
+#[test]
+fn fallback_models_and_refusal_category() {
+    with_engine(async |engine, dir| {
+        let response =
+            reply(vec![], "refusal").replace("\"category\":null", "\"category\":\"policy\"");
+        let server = Mock::new(vec![response; 6]);
+        let ai = server.service(engine, dir);
+        for (model, enabled, beta) in [
+            ("claude-opus-5", true, true),
+            ("claude-sonnet-5-5", true, true),
+            ("claude-fable-5-2", true, true),
+            ("claude-fable-5-1", true, true),
+            ("other", true, false),
+            ("claude-opus-5-5", false, false),
+        ] {
+            let mut s = ai.settings().unwrap();
+            s.refusal_fallback = enabled;
+            ai.configure(s).unwrap();
+            let id = ai
+                .start(None, "anthropic".into(), model.into())
+                .await
+                .unwrap();
+            let events = until(&send(&ai, &id, "hi").1, "done");
+            assert!(
+                events
+                    .iter()
+                    .any(|e| e["kind"] == "refused" && e["category"] == "policy")
+            );
+            let req = server.take();
+            assert_eq!(req.beta, beta);
+            assert_eq!(req.body.get("fallbacks").is_some(), beta);
+            assert_ne!(req.body["thinking"]["type"], "disabled");
+            assert_eq!(
+                req.body["messages"].as_array().unwrap().last().unwrap()["role"],
+                "user"
+            );
+        }
     })
 }
