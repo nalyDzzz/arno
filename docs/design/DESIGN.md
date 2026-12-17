@@ -12,7 +12,8 @@ This is the visual and interaction direction for the Recto UI. The frontend foll
 3. **Native on Windows 11.** Segoe UI Variable, Mica behind the tab strip, 4px control radius and 8px overlay radius, Fluent motion curves, real Windows caption buttons with Snap Layouts. It should feel like Explorer, Terminal and Notepad do today, not like a web page in a frame.
 4. **Stable geometry.** View controls (page, zoom, find) stay in the same place in every mode, and only the mode's own tools change. Switching modes never moves the page.
 5. **Keyboard parity.** Everything you can click is reachable and operable from the keyboard. Shortcuts match what people already know from browsers and other PDF readers.
-6. **Honest states.** Searching shows progress, failures say what happened and what to do next, unsaved work is visible on its tab, and a destructive action comes with undo.
+6. **One signature mark.** Selection is always shown by a short accent pill: under the active mode, under a toggled tool, at the edge of the current outline entry. Apart from the tab joining the toolbar, it's the only decorative device in the chrome, so people learn it once.
+7. **Honest states.** Searching shows progress, failures say what happened and what to do next, unsaved work is visible on its tab, and a destructive action comes with undo.
 
 ## 2. Main window
 
@@ -88,7 +89,7 @@ The toolbar is 44px high, `--color-chrome`, with a 1px `--color-border-subtle` b
  └ sidebar toggle   └ mode switch                                          └ stable across modes
 ```
 
-**Modes** are views of the same document, not separate windows. They're switched with a segmented control of text labels (Alt+1, Alt+2, Alt+3; Alt+4 for Edit later). The mode belongs to the tab, so each tab remembers its own. Switching modes keeps the scroll position, zoom and selection. The page doesn't move: only the tool zone changes, with a 167ms cross-fade. Organize replaces the canvas with the page grid and scrolls it to the current page.
+**Modes** are views of the same document, not separate windows. They're switched with a segmented control of text labels (Alt+1, Alt+2, Alt+3; Alt+4 for Edit later). The mode belongs to the tab, so each tab remembers its own. Switching modes keeps the scroll position, zoom and selection. The page doesn't move: only the tool zone changes, with a 167ms cross-fade. Organize replaces the canvas with the page grid and scrolls it to the current page. The sidebar hides in Organize, because the grid already shows every page; the sidebar toggle is disabled there, and the sidebar comes back when you leave Organize.
 
 Mode tools start right after the mode switch and are left-aligned, so their position doesn't depend on the window width. When space runs out, tools move into a `⋯` overflow from the right end first; below 1000px window width, the mode labels shrink to icons with tooltips.
 
@@ -249,7 +250,7 @@ These match browsers and common PDF readers. Single-letter tool keys work only i
 | Settings | Ctrl+, | common |
 | Keyboard shortcuts | Ctrl+/ | common |
 
-Conflict notes: Ctrl+1…9 belong to tabs, as in browsers, so Acrobat's Ctrl+1 / Ctrl+2 (actual size / fit width) aren't bound; Actual size is in the zoom dropdown. Don't use Ctrl+Alt combinations for anything: on AltGr layouts they type characters.
+Conflict notes: Ctrl+1…9 belong to tabs, as in browsers, so Acrobat's Ctrl+1 / Ctrl+2 (actual size / fit width) aren't bound; Actual size is in the zoom dropdown. Browsers use Ctrl+G for "find next"; Recto follows the PDF-reader meaning (go to page), and F3 and Enter cover find next. Don't use Ctrl+Alt combinations for anything: on AltGr layouts they type characters.
 
 ## 4. Accessibility
 
@@ -289,12 +290,12 @@ Common to all controls: `--radius-sm`, height `--size-control` (32px) unless not
 
 | Component | Rest | Hover | Active (pressed) | Focus | Disabled | Selected / on |
 |---|---|---|---|---|---|---|
-| **Icon button** (toolbar, 32×32; small 24×24 in inputs, tabs, find bar) | transparent, `--color-icon` | `--color-fill-hover` | `--color-fill-pressed` | ring | disabled colors | toggles (`aria-pressed`): `--color-fill-selected` + `--color-accent` icon, plus a 2px × 12px accent bar centered under the icon in the toolbar |
+| **Icon button** (toolbar, 32×32; small 24×24 in inputs, tabs, find bar) | transparent, `--color-icon` | `--color-fill-hover` | `--color-fill-pressed` | ring | disabled colors | toggles (`aria-pressed`): `--color-fill-selected` + `--color-accent` icon, plus a 3px × 12px accent pill centered under the icon in the toolbar |
 | **Text button**, secondary | `--color-control`, 1px `--color-border`, `--color-text` | `--color-control-hover` | `--color-fill-pressed` over control, text secondary | ring | `--color-control-disabled`, disabled text | — |
 | **Text button**, primary | `--color-accent`, `--color-text-on-accent`, semibold | `--color-accent-hover` | `--color-accent-pressed` | ring | `--color-control-disabled`, disabled text | — |
 | **Text button**, subtle (toolbar "Save", toast actions) | transparent, `--color-accent-text` | `--color-fill-hover` | `--color-fill-pressed` | ring | disabled text | — |
 | **Split button** | two hit areas in one 4px-radius group: action (32px) and chevron (16px wide), with a 1px divider that appears on hover | each half hovers on its own | per half | ring per half (both are tab stops inside the toolbar's roving group) | both halves | the action half follows icon-button "on"; a 4px-tall color bar under the icon shows the tool's current color |
-| **Segmented control** (mode switch, sidebar views, Select/Hand) | 1px `--color-border` track, `--color-control`; items transparent, secondary text | item `--color-fill-hover` | item `--color-fill-pressed` | ring on the item | item disabled | the item gets `--color-chrome` fill (or `--color-overlay` in dark), `--color-text` semibold, and a 3px × 16px accent indicator under the label; the indicator slides between items in 167ms |
+| **Segmented control** (mode switch, sidebar views, Select/Hand). Windows 11 SelectorBar style: no track, items sit directly on the chrome | items transparent; text labels `--color-text-secondary`, icon items `--color-icon` | item `--color-fill-hover`, text `--color-text` | item `--color-fill-pressed` | ring on the item | item disabled colors | text items: `--color-text`, semibold (width reserved so labels never shift) and a 3px × 16px accent pill 2px above the bottom edge; icon items: `--color-fill-selected` + accent icon + a 3px × 12px pill. Only one item is selected, and the group is a radiogroup with arrow-key navigation; the pill slides between items in 167ms |
 | **Tab** | see 2.2 | `--color-fill-hover` | `--color-fill-pressed` | ring inset 2px | — | joined to the toolbar, semibold |
 | **Tooltip** | `--color-overlay`, 1px `--color-border-overlay`, `--radius-sm`, caption text, padding 4×8px, `--shadow-tooltip`; label plus shortcut in secondary ("Find  Ctrl+F"); 8px from the anchor, below in the toolbar and above at the bottom edge | — | — | shows on keyboard focus too | shows on disabled items, explaining why | — |
 | **Menu item** (32px, padding 0 12px, inside a 4px-padded menu) | transparent | `--color-fill-hover` | `--color-fill-pressed` | the keyboard-highlighted item uses the hover fill (no ring inside menus) | disabled colors | checkable items show `check` at the left; radio items a 6px dot |
