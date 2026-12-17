@@ -1,0 +1,356 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// App-wide wiring that is not a component: keyboard dispatch, persistence,
+// theme, window title, launch paths, file drops and the recent-files list.
+import { renderPage } from "../lib/api";
+import type { DocumentInfo } from "../lib/api/types";
+import { onOpenPaths, takeLaunchPaths } from "../lib/api/launch";
+import { readValue, writeValue } from "../lib/api/persist";
+import { onFileDrop, setWindowTheme, setWindowTitle } from "../lib/api/window";
+import { isPdfPath } from "../lib/paths";
+import { findRecent, useRecents } from "../stores/recents";
+import { settingsSnapshot, useSettings, type Theme } from "../stores/settings";
+import {
+  activeTab,
+  onDocumentLost,
+  onDocumentOpened,
+  onTabClosed,
+  useTabs,
+  type DocTab,
+} from "../stores/tabs";
+import { useViews } from "../stores/views";
+import { forgetDocument, generationFor } from "../viewer/engine";
+import { forgetHistory } from "../viewer/history";
+import { forgetFind } from "../find/findSession";
+import { suppressSystemContextMenu } from "../components/ContextMenu";
+import { forgetOutline } from "../sidebar/Outline";
+import { isCancelled } from "../viewer/renderQueue";
+import { runCommand } from "./commands";
+import { reportEngineDown } from "./documentErrors";
+import { describeFocus, dispatchKey } from "./keyboard";
+import { useUi } from "./ui";
+
+type Cleanup = () => void;
+
+function debounce(fn: () => void, ms: number) {
+  let timer: number | undefined;
+  const run = () => {
+    window.clearTimeout(timer);
+    timer = window.setTimeout(fn, ms);
+  };
+  run.flush = () => {
+    window.clearTimeout(timer);
+    fn();
+  };
+  return run;
+}
+
+/**
+ * The mouse's back and forward buttons walk the active tab's jump history;
+ * the right button opens Recto's menus only.
+ */
+function mouseButtons(): Cleanup {
+  const onMouseUp = (event: MouseEvent) => {
+    if (event.button !== 3 && event.button !== 4) return;
+    event.preventDefault();
+    runCommand(event.button === 3 ? "historyBack" : "historyForward");
+  };
+  // Keep WebView2 from treating them as page navigation.
+  const swallow = (event: MouseEvent) => {
+    if (event.button === 3 || event.button === 4) event.preventDefault();
+  };
+  window.addEventListener("mouseup", onMouseUp);
+  window.addEventListener("mousedown", swallow);
+  window.addEventListener("auxclick", swallow);
+  // Recto's own context menus replace WebView2's (DESIGN.md 2.11).
+  window.addEventListener("contextmenu", suppressSystemContextMenu);
+  return () => {
+    window.removeEventListener("mouseup", onMouseUp);
+    window.removeEventListener("mousedown", swallow);
+    window.removeEventListener("auxclick", swallow);
+    window.removeEventListener("contextmenu", suppressSystemContextMenu);
+  };
+}
+
+function keyboard(): Cleanup {
+  const onKeyDown = (event: KeyboardEvent) => {
+    // A lone Alt would reach the frameless window as SC_KEYMENU and put it in
+    // Windows' keyboard menu mode, which stalls the web view until the next
+    // key. Recto has no menu bar for Alt to open.
+    if (event.key === "Alt") {
+      event.preventDefault();
+      return;
+    }
+    dispatchKey(event, describeFocus(document.activeElement), runCommand);
+  };
+  const onKeyUp = (event: KeyboardEvent) => {
+    if (event.key === "Alt") event.preventDefault();
+  };
+  window.addEventListener("keydown", onKeyDown);
+  window.addEventListener("keyup", onKeyUp);
+  return () => {
+    window.removeEventListener("keydown", onKeyDown);
+    window.removeEventListener("keyup", onKeyUp);
+  };
+}
+
+async function persistence(): Promise<Cleanup> {
+  const [settings, recents] = await Promise.all([
+    readValue<unknown>("settings").catch(() => undefined),
+    readValue<unknown>("recents").catch(() => undefined),
+  ]);
+  if (settings !== undefined) useSettings.getState().hydrate(settings);
+  if (recents !== undefined) useRecents.getState().hydrate(recents);
+
+  // Subscribe only after hydrating, so defaults never overwrite saved values.
+  const saveSettings = debounce(
+    () => void writeValue("settings", settingsSnapshot(useSettings.getState())).catch(() => {}),
+    300,
+  );
+  const saveRecents = debounce(
+    () => void writeValue("recents", useRecents.getState().files).catch(() => {}),
+    500,
+  );
+  const stopSettings = useSettings.subscribe(saveSettings);
+  const stopRecents = useRecents.subscribe((state, previous) => {
+    if (state.files !== previous.files) saveRecents();
+  });
+  const flush = () => {
+    saveSettings.flush();
+    saveRecents.flush();
+  };
+  window.addEventListener("beforeunload", flush);
+  return () => {
+    stopSettings();
+    stopRecents();
+    window.removeEventListener("beforeunload", flush);
+  };
+}
+
+function applyTheme(theme: Theme) {
+  const root = document.documentElement;
+  if (theme === "system") delete root.dataset.theme;
+  else root.dataset.theme = theme;
+  void setWindowTheme(theme === "system" ? null : theme).catch(() => {});
+}
+
+function theme(): Cleanup {
+  applyTheme(useSettings.getState().theme);
+  return useSettings.subscribe((state, previous) => {
+    if (state.theme !== previous.theme) applyTheme(state.theme);
+  });
+}
+
+function windowTitle(): Cleanup {
+  let last = "";
+  const update = () => {
+    const tab = activeTab(useTabs.getState());
+    const title = tab?.kind === "doc" ? `${tab.title} – Recto` : "Recto";
+    if (title === last) return;
+    last = title;
+    document.title = title;
+    void setWindowTitle(title).catch(() => {});
+  };
+  update();
+  return useTabs.subscribe(update);
+}
+
+function launchPaths(): Cleanup {
+  let stopped = false;
+  const open = (paths: string[]) => {
+    const pdfs = paths.filter(Boolean);
+    if (pdfs.length && !stopped) useTabs.getState().openPaths(pdfs);
+  };
+  // ARCHITECTURE: listen for forwarded launches first. Rust queues second
+  // launches with the startup paths until the first takeLaunchPaths call,
+  // and emits them as events after it, so taking first could miss one.
+  const unlisten = onOpenPaths(open).catch((error: unknown) => {
+    console.warn("Could not listen for forwarded launches", error);
+    return undefined;
+  });
+  void unlisten
+    .then(() => (stopped ? [] : takeLaunchPaths()))
+    .then(open)
+    .catch((error: unknown) => console.warn("Could not read launch paths", error));
+  return () => {
+    stopped = true;
+    void unlisten.then((stop) => stop?.());
+  };
+}
+
+const SESSION_KEY = "recto.session";
+
+/**
+ * The engine closes every document when the web view loads, so a reload
+ * (development, or WebView2 recovering from a crashed renderer) would leave
+ * nothing open. Session storage survives reloads but not restarts: reopen
+ * what was open, each at its last page from the recent list.
+ */
+function session(): Cleanup {
+  let saved: { paths: string[]; active?: string } | undefined;
+  try {
+    const text = window.sessionStorage.getItem(SESSION_KEY);
+    saved = text ? (JSON.parse(text) as typeof saved) : undefined;
+  } catch {
+    saved = undefined;
+  }
+  if (saved && Array.isArray(saved.paths) && saved.paths.length) {
+    const paths = saved.paths.filter((path) => typeof path === "string");
+    useTabs.getState().openPaths(paths);
+    const active = useTabs
+      .getState()
+      .tabs.find((tab) => tab.kind === "doc" && tab.path === saved.active);
+    if (active) useTabs.getState().activate(active.id);
+  }
+  const write = () => {
+    const state = useTabs.getState();
+    const docs = state.tabs.filter((tab): tab is DocTab => tab.kind === "doc");
+    const active = activeTab(state);
+    try {
+      window.sessionStorage.setItem(
+        SESSION_KEY,
+        JSON.stringify({
+          paths: docs.map((tab) => tab.path),
+          active: active?.kind === "doc" ? active.path : undefined,
+        }),
+      );
+    } catch {
+      // Storage is a convenience; nothing depends on it.
+    }
+  };
+  write();
+  return useTabs.subscribe((state, previous) => {
+    if (state.tabs !== previous.tabs || state.activeId !== previous.activeId) write();
+  });
+}
+
+function fileDrops(): Cleanup {
+  const unlisten = onFileDrop((event) => {
+    const ui = useUi.getState();
+    if (event.type === "leave") {
+      ui.setDropCount(0);
+      return;
+    }
+    const pdfs = event.paths.filter(isPdfPath);
+    if (event.type === "enter") {
+      ui.setDropCount(pdfs.length);
+    } else {
+      ui.setDropCount(0);
+      if (pdfs.length) useTabs.getState().openPaths(pdfs);
+    }
+  }).catch(() => undefined);
+  return () => void unlisten.then((stop) => stop?.());
+}
+
+const THUMB_WIDTH = 64;
+
+/** Small first-page image for the recent list, rendered once per open. */
+async function captureThumbnail(doc: DocumentInfo) {
+  const page = doc.pages[0];
+  if (!page) return;
+  const scale = THUMB_WIDTH / page.width;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const bitmap = await renderPage({
+        docId: doc.docId,
+        pageIndex: 0,
+        scale,
+        generation: generationFor(doc.docId, "thumbs").current,
+        view: "thumbs",
+      });
+      const canvas = document.createElement("canvas");
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const context = canvas.getContext("2d", { alpha: false });
+      if (!context) return;
+      context.fillStyle = "#fff";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(bitmap, 0, 0);
+      bitmap.close();
+      useRecents.getState().setThumb(doc.path, canvas.toDataURL("image/jpeg", 0.8));
+      return;
+    } catch (error) {
+      if (!isCancelled(error)) return;
+      // The main view moved on; try again once it has settled.
+      await new Promise((resolve) => window.setTimeout(resolve, 1000));
+      const still = useTabs.getState().tabs.some(
+        (tab) => tab.kind === "doc" && tab.doc?.docId === doc.docId,
+      );
+      if (!still) return;
+    }
+  }
+}
+
+function documents(): Cleanup {
+  const stopOpened = onDocumentOpened((tab, doc) => {
+    const recents = useRecents.getState();
+    // A tab that reopened its lost document keeps its view as it was.
+    if (!useViews.getState().views[tab.id]) {
+      const saved = findRecent(recents.files, doc.path);
+      useViews.getState().init(tab.id, {
+        page: Math.min(Math.max(0, saved?.lastPage ?? 0), Math.max(0, doc.pageCount - 1)),
+        ...(saved?.zoom !== undefined ? { zoom: saved.zoom } : {}),
+        ...(saved?.fit !== undefined ? { fit: saved.fit } : {}),
+        ...(saved?.rotation !== undefined ? { rotation: saved.rotation } : {}),
+      });
+      window.setTimeout(() => void captureThumbnail(doc), 1500);
+    }
+    recents.recordOpen(doc.path, doc.pageCount);
+  });
+  const stopLost = onDocumentLost((_tab, docId) => forgetDocument(docId));
+  const stopClosed = onTabClosed((tab) => {
+    useViews.getState().remove(tab.id);
+    forgetHistory(tab.id);
+    forgetFind(tab.id);
+    forgetOutline(tab.id);
+    if (tab.kind === "doc" && tab.doc) forgetDocument(tab.doc.docId);
+  });
+  // A file that could not be found is marked missing in the recent list.
+  const stopMissing = useTabs.subscribe((state, previous) => {
+    if (state.tabs === previous.tabs) return;
+    for (const tab of state.tabs) {
+      if (tab.kind !== "doc" || tab.status !== "error") continue;
+      if (tab.error?.code === "fileNotFound") useRecents.getState().setMissing(tab.path, true);
+      if (tab.error?.code === "engineUnavailable") reportEngineDown();
+    }
+  });
+  return () => {
+    stopOpened();
+    stopClosed();
+    stopLost();
+    stopMissing();
+  };
+}
+
+/** Starts everything once; returns a function that stops it (tests, HMR). */
+export function startServices(): Cleanup {
+  const cleanups: Cleanup[] = [
+    keyboard(),
+    mouseButtons(),
+    theme(),
+    windowTitle(),
+    documents(),
+    fileDrops(),
+  ];
+  let stopPersistence: Cleanup | undefined;
+  let stopped = false;
+  // Hydrate settings and recents before opening launch paths, so reopened
+  // files get their last page and zoom.
+  void persistence()
+    .catch((error: unknown) => {
+      console.warn("Could not load saved settings", error);
+      return undefined;
+    })
+    .then((stop) => {
+      if (stopped) {
+        stop?.();
+        return;
+      }
+      stopPersistence = stop;
+      cleanups.push(session(), launchPaths());
+    });
+  return () => {
+    stopped = true;
+    stopPersistence?.();
+    cleanups.forEach((cleanup) => cleanup());
+  };
+}

@@ -11,6 +11,17 @@ fn main() {
             commands::launch::second_instance,
         ))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_store::Builder::new().build())
+        // Native hit-test window over the HTML maximize button, for Snap Layouts.
+        // Sizes match --size-titlebar and --size-caption-button-width.
+        .plugin(
+            tauri_plugin_frame::FramePluginBuilder::new()
+                .titlebar_height(40)
+                .button_width(46)
+                .build(),
+        )
         .plugin(startup::main_webview())
         .setup(|app| {
             startup::initialize(app).unwrap_or_else(|message| startup::fatal(&message));

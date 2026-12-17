@@ -9,17 +9,17 @@ Milestones are merged to `main` in order. Each one leaves the app usable.
 - [x] Design direction, tokens and reader mockup
 
 ## Phase 1: Reader
-- [ ] Tabs, open via dialog, drag and drop, command line and file association (single instance)
-- [ ] Virtualized continuous scroll, zoom (fit width, fit page, presets, Ctrl+wheel, pinch), rotate view
-- [ ] Tiled rendering at high zoom, render cache, stale-request dropping
-- [ ] Text layer: selection, copy
-- [ ] Links: internal jumps and external URLs (confirm before opening)
-- [ ] Sidebar: thumbnails, outline/bookmarks
-- [ ] Find in document with hit navigation
+- [x] Tabs, open via dialog, drag and drop, command line and file association (single instance)
+- [x] Virtualized continuous scroll, zoom (fit width, fit page, presets, Ctrl+wheel, pinch), rotate view
+- [x] Tiled rendering at high zoom, render cache, stale-request dropping
+- [x] Text layer: selection, copy
+- [x] Links: internal jumps and external URLs (confirm before opening)
+- [x] Sidebar: thumbnails, outline/bookmarks
+- [x] Find in document with hit navigation
 - [x] Password-protected files
-- [ ] Recent files, remember last page per file, light/dark/system theme
+- [x] Recent files, remember last page per file, light/dark/system theme
 - [ ] Print
-- [ ] Keyboard shortcuts that match common readers
+- [x] Keyboard shortcuts that match common readers
 
 ## Phase 2: Annotate, forms, sign
 - [ ] Highlight, underline, strikeout from text selection
