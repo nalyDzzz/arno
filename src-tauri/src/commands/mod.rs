@@ -22,6 +22,7 @@ pub async fn close_document(engine: State<'_, Engine>, doc_id: DocId) -> Result<
     engine.close(doc_id).await
 }
 
+pub mod launch;
 pub mod render;
 
 #[cfg(feature = "transport-bench")]

@@ -27,6 +27,15 @@
     "targets": [
       "nsis"
     ],
+    "fileAssociations": [
+      {
+        "ext": ["pdf"],
+        "name": "Recto.PDF",
+        "description": "PDF document",
+        "mimeType": "application/pdf",
+        "role": "Viewer"
+      }
+    ],
     "icon": [
       "icons/icon.ico"
     ],
