@@ -412,8 +412,12 @@ fn normalized_merge_and_encrypted_subsets() {
         engine().save_document(doc.doc_id.clone()).await.unwrap();
         check(&doc.path, "", false);
         engine().close(doc.doc_id).await.unwrap();
-        for name in ["password", "rc4", "aes128", "owner"] {
-            let pw = if name == "owner" { "" } else { "recto" };
+        for name in ["password", "rc4", "aes128", "owner", "aes256_owner_only"] {
+            let pw = if matches!(name, "owner" | "aes256_owner_only") {
+                ""
+            } else {
+                "recto"
+            };
             let source = engine()
                 .open(fixture(&format!("{name}.pdf")), Some(pw.into()))
                 .await
@@ -424,6 +428,17 @@ fn normalized_merge_and_encrypted_subsets() {
             ] {
                 for path in job(op).await.unwrap().paths {
                     check(&path, pw, false);
+                    let original = lopdf::Document::load_with_password(&source.path, pw).unwrap();
+                    let output = lopdf::Document::load_with_password(&path, pw).unwrap();
+                    assert_eq!(
+                        original.trailer.get(b"ID").unwrap(),
+                        output.trailer.get(b"ID").unwrap()
+                    );
+                    assert_eq!(
+                        original.encryption_state.unwrap().encode().unwrap(),
+                        output.encryption_state.unwrap().encode().unwrap()
+                    );
+                    lopdf::Document::load_with_password(&path, "owner").unwrap();
                     let opened = engine().open(path, Some(pw.into())).await.unwrap();
                     assert!(opened.is_encrypted);
                     assert_eq!(source.permissions.assemble, opened.permissions.assemble);

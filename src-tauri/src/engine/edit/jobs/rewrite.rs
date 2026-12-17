@@ -520,59 +520,80 @@ impl Candidate {
 
 // A split reuses one immutable encryption source across all output parts.
 pub(super) struct Encryption {
-    source: NamedTempFile,
-    password: String,
-    qpdf: Qpdf,
-    progress: Progress,
+    state: lopdf::EncryptionState,
+    id: Object,
+    pub(super) password: String,
+}
+
+pub(super) fn incompatible() -> AppError {
+    unsupported("Cannot preserve the source PDF encryption exactly")
 }
 
 impl Encryption {
-    pub(super) async fn for_subset(
+    pub(super) fn for_subset(
         editor: &Editor,
         password: String,
         keep: bool,
-        qpdf: &Qpdf,
-        progress: &Progress,
     ) -> Result<Option<Arc<Self>>> {
-        if !keep || !editor.file.get_prev_documents().was_encrypted() {
+        let pdf = editor.file.get_prev_documents();
+        let Some(state) = pdf.encryption_state.as_ref().filter(|_| keep) else {
             return Ok(None);
+        };
+        // Unknown filter names fall back to RC4 in lopdf. Identity filters
+        // would leave strings or streams in cleartext.
+        if state.version() >= 4
+            && [state.default_stream_filter(), state.default_string_filter()]
+                .iter()
+                .any(|&name| {
+                    !state
+                        .crypt_filters()
+                        .get(name)
+                        .is_some_and(|f| matches!(f.method(), b"AESV2" | b"AESV3" | b"V2"))
+                })
+        {
+            return Err(incompatible());
         }
-        let mut file = editor
-            .lock
-            .as_ref()
-            .ok_or_else(|| invalid("Missing source file"))?
-            .try_clone()?;
-
-        let source = background(move || {
-            file.rewind()?;
-            let mut temp = NamedTempFile::new()?;
-            std::io::copy(&mut file, &mut temp)?;
-            Ok(temp)
-        })
-        .await?;
+        let id = pdf.trailer.get(b"ID").map_err(|_| incompatible())?;
+        if !matches!(id, Object::Array(items) if items.len()==2 && items.iter().all(|o|o.as_str().is_ok()))
+        {
+            return Err(incompatible());
+        }
         Ok(Some(Arc::new(Self {
-            source,
+            state: state.clone(),
+            id: id.clone(),
             password,
-            qpdf: qpdf.clone(),
-            progress: progress.clone(),
         })))
     }
 
-    pub(super) fn apply(&self, path: &Path, out: &File) -> Result<String> {
-        let args = [
-            format!("--copy-encryption={}", file_arg(self.source.path())?),
-            format!("--encryption-file-password={}", self.password),
-            file_arg(path)?,
-            "-".into(),
-        ];
-        self.qpdf.run(
-            &args,
-            out,
-            &self.progress,
-            false,
-            std::fs::metadata(path)?.len(),
-        )?;
-        Ok(self.password.clone())
+    pub(super) fn apply(&self, pdf: &mut lopdf::Document) -> Result<()> {
+        if pdf
+            .objects
+            .values()
+            .filter_map(|o| o.as_stream().ok())
+            .any(|s| {
+                s.dict.has_type(b"XRef")
+                    || s.filters().is_ok_and(|f| f.contains(&b"Crypt".as_slice()))
+            })
+        {
+            return Err(incompatible());
+        }
+        pdf.trailer.set("ID", self.id.clone());
+        pdf.encrypt(&self.state).map_err(|_| incompatible())
+    }
+
+    pub(super) fn verify(&self, pdf: &lopdf::Document) -> Result<()> {
+        let state = pdf.encryption_state.as_ref().ok_or_else(incompatible)?;
+        // encode includes V, R, Length, P, EncryptMetadata, both password
+        // entries, crypt filters and the AES-256 encrypted permissions.
+        if state.encode().map_err(|_| incompatible())?
+            != self.state.encode().map_err(|_| incompatible())?
+            || state.file_encryption_key() != self.state.file_encryption_key()
+            || state.encrypt_metadata() != self.state.encrypt_metadata()
+            || pdf.trailer.get(b"ID").ok() != Some(&self.id)
+        {
+            return Err(incompatible());
+        }
+        Ok(())
     }
 }
 

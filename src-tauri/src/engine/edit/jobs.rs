@@ -463,14 +463,7 @@ impl Engine {
                 let indexes = organize::selection(source.count, Some(pages))?;
                 let password = source.password.clone().unwrap_or_default();
                 let editor = source.load(self, &progress).await.map_err(source_error)?;
-                let enc = Encryption::for_subset(
-                    &editor,
-                    password,
-                    keep_encryption,
-                    &self.qpdf,
-                    &progress,
-                )
-                .await?;
+                let enc = Encryption::for_subset(&editor, password, keep_encryption)?;
                 let len = indexes.len();
                 let progress = progress.clone();
                 let pdf = background(move || {
@@ -501,14 +494,7 @@ impl Engine {
                 progress.report(0, total)?;
                 let password = source.password.clone().unwrap_or_default();
                 let editor = Arc::new(source.load(self, &progress).await?);
-                let enc = Encryption::for_subset(
-                    &editor,
-                    password,
-                    keep_encryption,
-                    &self.qpdf,
-                    &progress,
-                )
-                .await?;
+                let enc = Encryption::for_subset(&editor, password, keep_encryption)?;
                 for (i, (indexes, path)) in parts.into_iter().zip(paths).enumerate() {
                     progress.check()?;
                     let len = indexes.len();
@@ -532,38 +518,33 @@ impl Engine {
         encryption: Option<Arc<Encryption>>,
     ) -> Result<Staged> {
         let (staged, password) = background(move || {
-            // Never put an unencrypted intermediate in the destination directory.
-            let mut temp = if encryption.is_some() {
-                tempfile::NamedTempFile::new()?
-            } else {
-                temporary(&path)?
-            };
             let expected: Vec<_> = pdf.get_pages().into_values().collect();
+            let password = encryption.as_ref().map(|e| e.password.clone());
+            if let Some(enc) = &encryption {
+                enc.apply(&mut pdf)?;
+            }
+            // The first file opened for writing receives ciphertext directly.
+            let mut temp = temporary(&path)?;
             pdf.save_to(temp.as_file_mut())?;
             temp.as_file().sync_all()?;
             drop(pdf);
             let bytes = read_source(&mut temp.reopen()?)?;
-            let (_, pages) = Editor::parse(bytes, None, count)?;
+            let (file, pages) =
+                Editor::parse(bytes, password.as_deref(), count).map_err(|err| {
+                    if encryption.is_some() {
+                        rewrite::incompatible()
+                    } else {
+                        err
+                    }
+                })?;
+            if let Some(enc) = encryption {
+                enc.verify(file.get_prev_documents())?;
+            }
             if pages != expected {
                 return Err(AppError::new(
                     ErrorCode::SaveFailed,
                     "Output page tree changed during serialization",
                 ));
-            }
-            let mut password = None;
-            if let Some(enc) = encryption {
-                let output = temporary(&path)?;
-                password = Some(enc.apply(temp.path(), output.as_file())?);
-                output.as_file().sync_all()?;
-                let (file, _) = Editor::parse(
-                    read_source(&mut output.reopen()?)?,
-                    password.as_deref(),
-                    count,
-                )?;
-                if !file.get_prev_documents().was_encrypted() {
-                    return Err(save::failed("Output encryption was lost"));
-                }
-                temp = output;
             }
             Ok((
                 Staged {
@@ -692,4 +673,64 @@ fn publish(files: Vec<Staged>, progress: &Progress) -> Result<JobResult> {
         paths,
         ..Default::default()
     })
+}
+
+#[cfg(test)]
+#[test]
+fn encrypted_staging_needs_no_plaintext_temp_file() {
+    // Isolate TEMP in a child test process so even a short-lived system
+    // temporary would fail, without changing other tests' environment.
+    const DIR: &str = "RECTO_ENCRYPTED_STAGE_TEST";
+    let Some(dir) = std::env::var_os(DIR) else {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing");
+        assert!(
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .arg("encrypted_staging_needs_no_plaintext_temp_file")
+                .env(DIR, dir.path())
+                .env("TEMP", &missing)
+                .env("TMP", &missing)
+                .env("TMPDIR", &missing)
+                .status()
+                .unwrap()
+                .success()
+        );
+        return;
+    };
+    assert!(tempfile::NamedTempFile::new().is_err());
+    let dir = PathBuf::from(dir);
+    let engine = Engine::start_with_recovery(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("vendor"),
+        dir.clone(),
+    )
+    .unwrap();
+    let bytes = include_bytes!("../../../../fixtures/password.pdf").to_vec();
+    let count =
+        lopdf::Document::load_mem_with_options(&bytes, lopdf::LoadOptions::with_password("recto"))
+            .unwrap()
+            .get_pages()
+            .len();
+    let (file, pages) = Editor::parse(bytes, Some("recto"), count).unwrap();
+    let editor = Editor::from_source(file, pages, None);
+    let encryption = Encryption::for_subset(&editor, "recto".into(), true).unwrap();
+    let mut pdf = subset(&editor, &[0], |_| Ok(())).unwrap();
+    pdf.catalog_mut()
+        .unwrap()
+        .set("Marker", Object::string_literal("SECRET-CONTENT"));
+    let staged =
+        tauri::async_runtime::block_on(engine.stage_pdf(pdf, dir.join("part.pdf"), 1, encryption))
+            .unwrap();
+    let data = std::fs::read(&staged.temp).unwrap();
+    assert!(!data.windows(14).any(|w| w == b"SECRET-CONTENT"));
+    let check = lopdf::Document::load_with_password(&staged.temp, "recto").unwrap();
+    assert_eq!(
+        check
+            .catalog()
+            .unwrap()
+            .get(b"Marker")
+            .unwrap()
+            .as_str()
+            .unwrap(),
+        b"SECRET-CONTENT"
+    );
 }
