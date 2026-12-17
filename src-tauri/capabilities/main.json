@@ -1,6 +1,6 @@
 {
   "identifier": "main",
-  "description": "What the main window's UI may do: events, its own window chrome, choosing and checking local PDFs, choosing where to save, settings storage, and opening confirmed web links.",
+  "description": "What the main window's UI may do: events, its own window chrome, choosing and checking local PDFs, choosing where to save, settings storage, opening confirmed web links, and removing the temporary PDF made when inserting images.",
   "windows": [
     "main"
   ],
@@ -20,6 +20,7 @@
     "core:window:allow-set-title",
     "dialog:allow-open",
     "dialog:allow-save",
+    "core:path:allow-resolve-directory",
     "store:allow-get-store",
     "store:allow-get",
     "store:allow-set",
@@ -47,6 +48,14 @@
         },
         {
           "path": "**/*.PDF"
+        }
+      ]
+    },
+    {
+      "identifier": "fs:allow-remove",
+      "allow": [
+        {
+          "path": "$TEMP/recto-insert-*.pdf"
         }
       ]
     }
