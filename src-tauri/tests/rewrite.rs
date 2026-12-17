@@ -1,0 +1,356 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+mod common;
+use common::check;
+use recto::{
+    engine::*,
+    error::{AppError, ErrorCode},
+};
+use serde_json::{Value, json};
+use std::{fs, path::Path, sync::OnceLock};
+use tauri::async_runtime::block_on;
+fn engine() -> &'static Engine {
+    static ENGINE: OnceLock<Engine> = OnceLock::new();
+    ENGINE.get_or_init(|| {
+        Engine::start(Path::new(env!("CARGO_MANIFEST_DIR")).join("vendor")).unwrap()
+    })
+}
+fn fixture(name: &str) -> String {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../fixtures")
+        .join(name)
+        .to_string_lossy()
+        .into()
+}
+async fn open(name: &str) -> (tempfile::TempDir, DocumentInfo) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(name);
+    fs::copy(fixture(name), &path).unwrap();
+    let info = engine()
+        .open(path.to_string_lossy().into(), None)
+        .await
+        .unwrap();
+    (dir, info)
+}
+async fn edit(id: &str, v: Value) -> Result<EditResult, AppError> {
+    engine()
+        .organize(id.into(), serde_json::from_value(v).unwrap())
+        .await
+}
+async fn job(v: Value) -> Result<JobResult, AppError> {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+    engine()
+        .run_organize_job(
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                .to_string(),
+            serde_json::from_value(v).unwrap(),
+            |_| true,
+        )
+        .await
+}
+
+async fn rewrite(id: &str, options: Value) -> Result<JobResult, AppError> {
+    job(json!({"kind":"rewrite","docId":id,"options":options})).await
+}
+async fn raster(id: &str, count: usize) -> Vec<Vec<u8>> {
+    let mut result = vec![];
+    for i in 0..count {
+        result.push(
+            engine()
+                .render(RenderRequest {
+                    doc_id: id.into(),
+                    page_index: i as u32,
+                    scale: 0.5,
+                    view: View::Main,
+                    generation: 1,
+                    hide_annotations: false,
+                    tile: None,
+                })
+                .await
+                .unwrap()
+                .rgba,
+        );
+    }
+    result
+}
+
+#[test]
+fn clean_matrix_preserves_contents_and_security() {
+    block_on(async {
+        for name in [
+            "classic",
+            "objstm",
+            "hybrid",
+            "linearized",
+            "prior_update",
+            "password",
+            "aes128",
+            "rc4",
+            "owner",
+            "mixed",
+            "ocg",
+            "tree",
+            "dests",
+            "form",
+            "annotation",
+            "outline",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("rewritten.pdf");
+            let password =
+                matches!(name, "password" | "aes128" | "rc4").then(|| "recto".to_owned());
+            let doc = engine()
+                .open(fixture(&format!("{name}.pdf")), password.clone())
+                .await
+                .unwrap();
+            let id = &doc.doc_id;
+            let before = raster(id, doc.page_count).await;
+            let result = rewrite(
+                id,
+                json!({"action":"clean","path":path,"linearize":name=="linearized"}),
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+            let info = result.rewrite.unwrap().document.unwrap();
+            assert_eq!(info.doc_id, *id);
+            assert_eq!(info.is_encrypted, doc.is_encrypted);
+            assert_eq!(info.has_outline, doc.has_outline);
+            assert_eq!(info.has_form, doc.has_form);
+            assert!(
+                raster(id, doc.page_count).await == before,
+                "render changed: {name}"
+            );
+            check(&info.path, password.as_deref().unwrap_or_default(), false);
+            if name == "linearized" {
+                assert!(
+                    fs::read(path)
+                        .unwrap()
+                        .windows(11)
+                        .any(|s| s == b"/Linearized")
+                );
+            }
+            engine().close(id.clone()).await.unwrap();
+        }
+    });
+}
+
+#[test]
+fn clean_replaces_pending_revision_and_discards_history() {
+    block_on(async {
+        let (_dir, doc) = open("classic.pdf").await;
+        let id = &doc.doc_id;
+        let before = raster(id, doc.page_count).await;
+        let state = edit(id, json!({"kind":"delete","pages":[1]}))
+            .await
+            .unwrap();
+        assert!(state.removed_content_recoverable);
+        let result = rewrite(id, json!({"action":"clean"})).await.unwrap();
+        let info = result.rewrite.unwrap().document.unwrap();
+        assert_eq!(info.pages[1].id, "p2");
+        let state = result.edit.unwrap();
+        assert!(
+            !state.dirty
+                && !state.can_undo
+                && !state.can_redo
+                && !state.removed_content_recoverable
+        );
+        let bytes = fs::read(&doc.path).unwrap();
+        assert_eq!(bytes.windows(5).filter(|s| *s == b"%%EOF").count(), 1);
+        assert!(raster(id, 2).await == [before[0].clone(), before[2].clone()]);
+        assert_eq!(
+            lopdf::Document::load_mem(&bytes)
+                .unwrap()
+                .objects
+                .values()
+                .filter(|o| o.as_dict().is_ok_and(|d| d.has_type(b"Page")))
+                .count(),
+            2
+        );
+        check(&doc.path, "", false);
+        let again = edit(id, json!({"kind":"rotate","pages":[0],"degrees":90}))
+            .await
+            .unwrap();
+        assert_eq!(again.pages.unwrap()[1].id, "p2");
+        engine().save_document(id.clone()).await.unwrap();
+        check(&doc.path, "", false);
+        engine().close(id.clone()).await.unwrap();
+    });
+}
+
+#[test]
+fn signature_override_and_cancel_before_publication() {
+    block_on(async {
+        let (dir, doc) = open("signed.pdf").await;
+        let id = &doc.doc_id;
+        let before = fs::read(&doc.path).unwrap();
+        assert_eq!(
+            rewrite(id, json!({"action":"clean"}))
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::SignedDocument
+        );
+        let options = json!({"action":"clean","allowInvalidatingSignatures":true});
+        let op = json!({"kind":"rewrite","docId":id,"options":options});
+        let err = engine()
+            .run_organize_job(
+                "cancel-rewrite".into(),
+                serde_json::from_value(op).unwrap(),
+                |p| p.completed < 4,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::Cancelled);
+        assert_eq!(fs::read(&doc.path).unwrap(), before);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        rewrite(id, options).await.unwrap();
+        assert_ne!(fs::read(&doc.path).unwrap(), before);
+        engine().close(id.clone()).await.unwrap();
+    });
+}
+
+#[test]
+fn repair_remains_dirty_until_explicit_save() {
+    block_on(async {
+        for name in ["prefixed.pdf", "broken_xref.pdf", "shifted.pdf"] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join(name).to_string_lossy().into_owned();
+            let mut bytes = fs::read(fixture(if name == "shifted.pdf" {
+                "classic.pdf"
+            } else {
+                name
+            }))
+            .unwrap();
+            if name == "shifted.pdf" {
+                bytes.splice(9..9, b"%offset\n".iter().copied());
+            }
+            fs::write(&path, &bytes).unwrap();
+            let doc = engine().open(path.clone(), None).await.unwrap();
+            assert!(doc.needs_repair, "{name}");
+            let id = &doc.doc_id;
+            let result = rewrite(id, json!({"action":"repair"})).await.unwrap();
+            let info = result.rewrite.unwrap().document.unwrap();
+            assert!(info.dirty && !info.needs_repair);
+            assert_eq!(info.path, path);
+            assert_eq!(fs::read(&path).unwrap(), bytes);
+            edit(id, json!({"kind":"rotate","pages":[0],"degrees":90}))
+                .await
+                .unwrap();
+            engine().undo(id.clone()).await.unwrap();
+            assert!(engine().get_edit_state(id.clone()).await.unwrap().dirty);
+            engine().redo(id.clone()).await.unwrap();
+            assert_eq!(fs::read(&path).unwrap(), bytes);
+            engine().save_document(id.clone()).await.unwrap();
+            check(&path, "", false);
+            engine().close(id.clone()).await.unwrap();
+        }
+    });
+}
+
+#[test]
+fn security_requires_owner_and_honors_permissions() {
+    block_on(async {
+        let (_dir, doc) = open("mixed.pdf").await;
+        let id = &doc.doc_id;
+        let before = raster(id, doc.page_count).await;
+        let mut options = json!({"action":"encrypt","userPassword":"read","ownerPassword":"manage","permissions":{"print":"low","copy":true,"assemble":false,"modify":false,"fillForms":true,"annotate":false}});
+        let result = rewrite(id, options.clone()).await.unwrap();
+        assert!(result.rewrite.unwrap().document.unwrap().is_encrypted);
+        assert!(raster(id, doc.page_count).await == before);
+        check(&doc.path, "read", false);
+        engine().close(id.clone()).await.unwrap();
+        let doc = engine().open(doc.path, Some("read".into())).await.unwrap();
+        let id = &doc.doc_id;
+        assert!(
+            !doc.permissions.modify
+                && !doc.permissions.assemble
+                && !doc.permissions.annotate
+                && doc.permissions.copy
+                && doc.permissions.fill_forms
+        );
+        assert_eq!(
+            rewrite(id, json!({"action":"decrypt"}))
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::Restricted
+        );
+        assert_eq!(
+            rewrite(
+                id,
+                json!({"action":"decrypt","currentOwnerPassword":"wrong"})
+            )
+            .await
+            .unwrap_err()
+            .code,
+            ErrorCode::InvalidPassword
+        );
+        options["userPassword"] = json!("next");
+        options["ownerPassword"] = json!("next-owner");
+        options["permissions"]["copy"] = json!(false);
+        assert_eq!(
+            rewrite(id, options.clone()).await.unwrap_err().code,
+            ErrorCode::Restricted
+        );
+        options["currentOwnerPassword"] = json!("manage");
+        rewrite(id, options).await.unwrap();
+        check(&doc.path, "next", false);
+        engine().close(id.clone()).await.unwrap();
+        assert_eq!(
+            engine()
+                .open(doc.path.clone(), Some("read".into()))
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::InvalidPassword
+        );
+        let next = engine()
+            .open(doc.path.clone(), Some("next".into()))
+            .await
+            .unwrap();
+        assert!(!next.permissions.copy);
+        engine().close(next.doc_id).await.unwrap();
+        let owner = engine()
+            .open(doc.path.clone(), Some("next-owner".into()))
+            .await
+            .unwrap();
+        let result = rewrite(&owner.doc_id, json!({"action":"decrypt"}))
+            .await
+            .unwrap();
+        assert!(!result.rewrite.unwrap().document.unwrap().is_encrypted);
+        assert!(raster(&owner.doc_id, doc.page_count).await == before);
+        check(&doc.path, "", false);
+        engine().close(owner.doc_id).await.unwrap();
+    });
+}
+
+#[test]
+fn normalized_merge_and_encrypted_subsets() {
+    block_on(async {
+        let (dir, doc) = open("classic.pdf").await;
+        let result=job(json!({"kind":"insertFile","docId":doc.doc_id,"path":fixture("broken_xref.pdf"),"target":0})).await.unwrap();
+        assert_eq!(result.edit.unwrap().pages.unwrap().len(), 6);
+        engine().save_document(doc.doc_id.clone()).await.unwrap();
+        check(&doc.path, "", false);
+        engine().close(doc.doc_id).await.unwrap();
+        for name in ["password", "rc4", "aes128", "owner"] {
+            let pw = if name == "owner" { "" } else { "recto" };
+            let source = engine()
+                .open(fixture(&format!("{name}.pdf")), Some(pw.into()))
+                .await
+                .unwrap();
+            for op in [
+                json!({"kind":"extract","docId":source.doc_id,"pages":[0],"path":dir.path().join(format!("part-{name}.pdf")),"keepEncryption":true}),
+                json!({"kind":"split","docId":source.doc_id,"split":{"mode":"every","count":2},"directory":dir.path(),"pattern":format!("{name}-{{n}}"),"keepEncryption":true}),
+            ] {
+                for path in job(op).await.unwrap().paths {
+                    check(&path, pw, false);
+                    let opened = engine().open(path, Some(pw.into())).await.unwrap();
+                    assert!(opened.is_encrypted);
+                    assert_eq!(source.permissions.assemble, opened.permissions.assemble);
+                    engine().close(opened.doc_id).await.unwrap();
+                }
+            }
+            engine().close(source.doc_id).await.unwrap();
+        }
+    });
+}
