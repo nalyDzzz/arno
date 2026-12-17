@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "format": "prettier --write src vite.config.ts eslint.config.js index.html tsconfig.json package.json",
+    "check-pdf": "python -I scripts/check-pdf.py",
     "test": "vitest run",
     "fetch-pdfium": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fetch-pdfium.ps1",
     "tauri": "tauri"

@@ -3,6 +3,43 @@ use recto::{engine::*, error::ErrorCode};
 use std::{fs, path::Path, sync::OnceLock};
 use tauri::async_runtime::block_on;
 
+fn check(path: &str, password: &str, signed: bool) {
+    let file = lopdf::Document::load_with_password(path, password).unwrap();
+    assert_eq!(file.xref_recovery, None, "{path}");
+    let mut command = std::process::Command::new("python");
+    command
+        .arg("-I")
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/check-pdf.py"))
+        .args([path, "--password", password]);
+    if signed {
+        command.arg("--signed");
+    }
+    let output = match command.output() {
+        Ok(output) if output.status.code() != Some(77) => output,
+        Ok(_) => {
+            eprintln!("Skipping independent check: install scripts/requirements.txt");
+            return;
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!("Skipping independent check: python not installed");
+            return;
+        }
+        Err(err) => panic!("Cannot launch checker: {err}"),
+    };
+    assert!(
+        output.status.success(),
+        "{path}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    eprintln!("{path}: {}", String::from_utf8_lossy(&output.stdout));
+}
+
+async fn save(engine: &Engine, id: &str, password: &str) -> SaveResult {
+    let saved = engine.save_document(id.into()).await.unwrap();
+    check(&saved.path, password, false);
+    saved
+}
+
 fn engine() -> &'static Engine {
     static ENGINE: OnceLock<Engine> = OnceLock::new();
     ENGINE.get_or_init(|| {
@@ -175,7 +212,7 @@ fn every_subtype_crud_history_appearance_and_persistence() {
             let shown = pixels(&id, page, false).await;
             let hidden = pixels(&id, page, true).await;
             assert!(shown != hidden, "{kind} missing in render");
-            let saved = e.save_document(id.clone()).await.unwrap();
+            let saved = save(e, &id, "").await;
             assert!(!saved.edit.dirty && saved.edit.can_undo);
             let bytes = fs::read(&path).unwrap();
             assert!(bytes.len() > original.len() && bytes.starts_with(&original));
@@ -265,6 +302,7 @@ fn read_only_error_save_as_and_signature_flatten() {
             .unwrap();
         assert!(!saved.edit.can_undo && !saved.edit.dirty);
         assert_eq!(saved.path, target);
+        check(&target, "", false);
         e.close(id).await.unwrap();
         fs::set_permissions(&path, writable).unwrap();
         let id = open(&target).await;
@@ -296,7 +334,7 @@ fn foreign_annotations_replies_and_repeated_incremental_save() {
             .unwrap()
             .annotation_id
             .unwrap();
-        e.save_document(id.clone()).await.unwrap();
+        save(e, &id, "").await;
         let first = fs::read(&path).unwrap();
         e.update_annotation(
             id.clone(),
@@ -309,7 +347,7 @@ fn foreign_annotations_replies_and_repeated_incremental_save() {
         )
         .await
         .unwrap();
-        e.save_document(id.clone()).await.unwrap();
+        save(e, &id, "").await;
         assert!(fs::read(&path).unwrap().starts_with(&first));
         e.close(id).await.unwrap();
         let id = open(&path).await;
@@ -371,7 +409,7 @@ fn filled_values_and_visuals_survive_save_reset_and_flatten() {
         let filled = pixels(&id, 0, false).await;
         assert!(filled != text);
         assert_visual(&filled, &pixels(&id, 0, true).await, "hide annotations");
-        e.save_document(id.clone()).await.unwrap();
+        save(e, &id, "").await;
         e.close(id).await.unwrap();
         let id = open(&path).await;
         assert_visual(&filled, &pixels(&id, 0, false).await, "reopened fields");
@@ -390,6 +428,7 @@ fn filled_values_and_visuals_survive_save_reset_and_flatten() {
             .await
             .unwrap();
         e.close(id).await.unwrap();
+        check(&target, "", false);
         let doc = e.open(target, None).await.unwrap();
         assert!(!doc.has_form);
         assert_visual(
@@ -425,7 +464,7 @@ fn group_form(xfa: bool) -> (tempfile::TempDir, String) {
             "Opt"=>vec![O::Array(vec![text_string("DEN"),text_string("Denver")]),text_string("Dallas")],
             "Rect"=>vec![50.into(),30.into(),130.into(),60.into()]});
         fields.push(O::Reference(choice));
-        let key=pdf.add_object(dictionary!{"Type"=>"Page","Parent"=>pages,"MediaBox"=>vec![0.into(),0.into(),200.into(),200.into()],"Annots"=>vec![radio.into(),choice.into()]});
+        let key=pdf.add_object(dictionary!{"Type"=>"Page","Resources"=>dictionary!{},"Parent"=>pages,"MediaBox"=>vec![0.into(),0.into(),200.into(),200.into()],"Annots"=>vec![radio.into(),choice.into()]});
         page_ids.push(O::Reference(key));
     }
     pdf.set_object(group,dictionary!{"FT"=>"Btn","Ff"=>32768,"T"=>text_string("schedule"),"Kids"=>kids,"V"=>"First","DV"=>"First"});
@@ -474,7 +513,7 @@ fn cross_page_radio_choice_values_page_flatten_and_xfa() {
                 .unwrap();
             assert_eq!(edit.changed_pages.len(), 1);
         }
-        e.save_document(id.clone()).await.unwrap();
+        save(e, &id, "").await;
         e.close(id).await.unwrap();
         let id = open(&path).await;
         assert_eq!(fields(&id, 1).await[0].value, "Second");
@@ -520,7 +559,7 @@ fn encrypted_incremental_keeps_password_and_prior_bytes() {
             e.create_annotation(id.clone(), 0, annotation("Square"))
                 .await
                 .unwrap();
-            e.save_document(id.clone()).await.unwrap();
+            save(e, &id, password.as_deref().unwrap_or_default()).await;
             e.close(id).await.unwrap();
             let saved = fs::read(&path).unwrap();
             assert!(saved.starts_with(&original));
@@ -590,8 +629,8 @@ fn failed_edits_and_save_keep_the_live_document_and_history() {
         assert_eq!(fs::read(&path).unwrap(), base);
         assert!(e.get_edit_state(id.clone()).await.unwrap().dirty);
         assert_eq!(annotations(&id, 2).await.len(), 1);
-        e.save_document(id.clone()).await.unwrap();
-        e.save_document(id.clone()).await.unwrap();
+        save(e, &id, "").await;
+        save(e, &id, "").await;
         e.undo(id.clone()).await.unwrap();
         assert!(annotations(&id, 2).await.is_empty());
         let state = e
@@ -599,7 +638,7 @@ fn failed_edits_and_save_keep_the_live_document_and_history() {
             .await
             .unwrap();
         assert!(!state.can_redo && state.dirty);
-        e.save_document(id.clone()).await.unwrap();
+        save(e, &id, "").await;
         e.close(id).await.unwrap();
         let id = open(&path).await;
         assert!(annotations(&id, 2).await.is_empty());
@@ -678,7 +717,7 @@ fn selection_quads_round_trip_through_camel_case_ipc_on_rotated_text() {
         );
         assert_eq!(wire["undoLabel"], "Add highlight");
         assert_eq!(wire["canUndo"], true);
-        let saved = serde_json::to_value(e.save_document(id.clone()).await.unwrap()).unwrap();
+        let saved = serde_json::to_value(save(e, &id, "").await).unwrap();
         assert_eq!(saved["dirty"], false);
         assert_eq!(saved["fileName"], "mixed.pdf");
         e.close(id).await.unwrap();
@@ -705,7 +744,7 @@ fn updating_an_imported_stamp_keeps_its_image() {
             .unwrap()
             .annotation_id
             .unwrap();
-        e.save_document(id.clone()).await.unwrap();
+        save(e, &id, "").await;
         e.close(id).await.unwrap();
         let mut file = lopdf::Document::load(&path).unwrap();
         let obj = file
