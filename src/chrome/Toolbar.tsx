@@ -53,10 +53,19 @@ export function hasPageLabels(doc: Pick<DocumentInfo, "pages">) {
   return doc.pages.some((info, index) => Boolean(info.label) && info.label !== String(index + 1));
 }
 
+/** Characters the page box must show: the longest label, or the page count. */
+export function pageInputChars(doc: Pick<DocumentInfo, "pages" | "pageCount">, labels: boolean) {
+  let longest = String(doc.pageCount).length;
+  if (labels) for (const page of doc.pages) longest = Math.max(longest, page.label?.length ?? 0);
+  return Math.min(longest, 18);
+}
+
 function PageIndicator({ tabId, doc, page }: { tabId: string; doc: DocumentInfo; page: number }) {
   const input = useRef<HTMLInputElement>(null);
   const hasLabels = useMemo(() => hasPageLabels(doc), [doc]);
   const display = (hasLabels ? doc.pages[page]?.label : undefined) ?? String(page + 1);
+  // Wide enough for "Station 1" or "xxiv", not just digits (phase 1 review).
+  const chars = useMemo(() => pageInputChars(doc, hasLabels), [doc, hasLabels]);
   // Typed text while editing; otherwise the input shows the current page.
   const [draft, setDraft] = useState<string | null>(null);
   const text = draft ?? display;
@@ -111,6 +120,7 @@ function PageIndicator({ tabId, doc, page }: { tabId: string; doc: DocumentInfo;
       </span>
       <label
         className={cx(controls.field, styles.pageInput)}
+        style={{ width: `max(48px, calc(${chars + 1}ch + 2 * var(--space-2) + 2px))` }}
         data-tip={"Go to page  Ctrl+G"}
       >
         <input
