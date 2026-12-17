@@ -89,7 +89,7 @@ function RecentRow({ file, missing, now }: { file: RecentFile; missing: boolean;
         <span className={styles.name}>{title}</span>
         {missing ? (
           <span className={cx(styles.path, styles.notFound)}>
-            <MiddleEllipsis text={`File not found: ${file.path}`} />
+            <MiddleEllipsis text={`File not found: ${folder}`} />
           </span>
         ) : (
           <MiddleEllipsis text={folder} className={styles.path} />
