@@ -16,6 +16,15 @@ pub async fn set_settings(
     assistant.configure(settings)
 }
 
+#[tauri::command(rename = "aiRequestConsent")]
+pub async fn request_consent(
+    assistant: State<'_, Assistant>,
+    app: tauri::AppHandle,
+    provider_id: String,
+) -> Result<bool, AppError> {
+    assistant.request_consent(&provider_id, &app).await
+}
+
 #[tauri::command(rename = "aiSetProviderKey")]
 pub async fn set_provider_key(
     assistant: State<'_, Assistant>,

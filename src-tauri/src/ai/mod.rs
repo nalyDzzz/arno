@@ -177,6 +177,13 @@ impl Registry {
             run.cancel.send_replace(true);
         }
     }
+    fn close_all(&mut self) {
+        for (_, chat) in self.chats.drain() {
+            if let Some(run) = chat.active {
+                run.cancel.send_replace(true);
+            }
+        }
+    }
     fn run(&self, id: &str) -> Option<&Run> {
         self.chats
             .values()
@@ -204,11 +211,46 @@ impl Assistant {
         self.state.lock().map_err(AppError::internal)
     }
     pub fn settings(&self) -> Result<Settings> {
-        Settings::load(&self.path)
+        Settings::load(&self.path, &mut *self.lock()?)
     }
-    pub fn configure(&self, settings: Settings) -> Result<()> {
+    pub fn reload(&self) -> Result<()> {
+        self.lock()?.close_all();
+        Ok(())
+    }
+    pub fn configure(&self, mut settings: Settings) -> Result<()> {
         let mut state = self.lock()?;
-        let previous = self.settings()?;
+        let previous = Settings::load(&self.path, &mut state)?;
+        settings.validate()?;
+        for p in &mut settings.providers {
+            if !previous.find(&p.id).is_ok_and(|old| {
+                old.protocol == p.protocol
+                    && old.base_url == p.base_url
+                    && old.consent_for.as_ref() == Some(&p.base_url)
+            }) || p.consent_for.as_ref() != Some(&p.base_url)
+            {
+                p.consent_for = None;
+            }
+        }
+        for old in &previous.providers {
+            if let Ok(target) = old.target()
+                && settings
+                    .find(&old.id)
+                    .and_then(Provider::target)
+                    .ok()
+                    .as_ref()
+                    != Some(&target)
+            {
+                self.vault.set(&target, None)?;
+            }
+        }
+        self.apply_settings(&mut state, &previous, settings)
+    }
+    fn apply_settings(
+        &self,
+        state: &mut Registry,
+        previous: &Settings,
+        settings: Settings,
+    ) -> Result<()> {
         settings.save(&self.path)?;
         let mut close = vec![];
         for (id, chat) in &mut state.chats {
@@ -238,15 +280,54 @@ impl Assistant {
     fn provider(&self, id: &str) -> Result<Provider> {
         self.settings()?.find(id).cloned()
     }
+    pub async fn request_consent(&self, id: &str, app: &tauri::AppHandle) -> Result<bool> {
+        use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+        let provider = self.provider(id)?;
+        let url = provider.endpoint()?;
+        if settings::local(&url) {
+            return Ok(true);
+        }
+        let (tx, rx) = oneshot::channel();
+        app.dialog()
+            .message(consent_notice(&url))
+            .title("Recto — Allow document sharing?")
+            .buttons(MessageDialogButtons::YesNo)
+            .show(move |yes| {
+                let _ = tx.send(yes);
+            });
+        if !rx.await.map_err(|_| cancelled())? {
+            return Ok(false);
+        }
+        self.confirm_consent(&provider)?;
+        Ok(true)
+    }
+    fn confirm_consent(&self, provider: &Provider) -> Result<()> {
+        let mut state = self.lock()?;
+        let previous = Settings::load(&self.path, &mut state)?;
+        let mut settings = previous.clone();
+        let p = settings
+            .providers
+            .iter_mut()
+            .find(|p| {
+                p.id == provider.id
+                    && p.base_url == provider.base_url
+                    && p.protocol == provider.protocol
+            })
+            .ok_or_else(invalid)?;
+        p.consent_for = Some(p.base_url.clone());
+        self.apply_settings(&mut state, &previous, settings)
+    }
     pub fn set_key(&self, id: &str, key: Option<String>) -> Result<()> {
+        let key = key.map(Secret::new);
         if key
             .as_ref()
-            .is_some_and(|k| k.trim().is_empty() || !k.bytes().all(|b| b.is_ascii_graphic()))
+            .is_some_and(|k| k.0.trim().is_empty() || !k.0.bytes().all(|b| b.is_ascii_graphic()))
         {
             return Err(invalid());
         }
-        let target = self.provider(id)?.target()?;
-        self.vault.set(&target, key.map(Secret))
+        let mut state = self.lock()?;
+        let target = Settings::load(&self.path, &mut state)?.find(id)?.target()?;
+        self.vault.set(&target, key)
     }
     pub fn has_key(&self, id: &str) -> Result<bool> {
         Ok(self.vault.get(&self.provider(id)?.target()?)?.is_some())
@@ -272,7 +353,9 @@ impl Assistant {
             None
         };
         let mut state = self.lock()?;
-        let provider = self.provider(&provider_id)?;
+        let provider = Settings::load(&self.path, &mut state)?
+            .find(&provider_id)?
+            .clone();
         let target = provider.target()?;
         let model = if !model.is_empty() {
             model
@@ -351,7 +434,7 @@ impl Assistant {
             return Err(invalid());
         }
         let mut state = self.lock()?;
-        let settings = self.settings()?;
+        let settings = Settings::load(&self.path, &mut state)?;
         let run_id = state.id();
         let chat = state.chats.get(&id).ok_or_else(invalid)?;
         if chat.active.is_some() {
@@ -385,6 +468,11 @@ impl Assistant {
             client,
             model,
             protocol: p.protocol,
+            budget: if p.protocol == Protocol::Anthropic {
+                settings.inline_tokens
+            } else {
+                p.inline_tokens.unwrap_or(8000)
+            },
             settings,
             tools: chat.tools.clone(),
             doc: chat.doc.clone(),
@@ -422,12 +510,29 @@ struct Turn {
     client: http::Http,
     model: Model,
     protocol: Protocol,
+    budget: u32,
     settings: Settings,
     tools: Value,
     doc: Option<String>,
     messages: Vec<Value>,
     revision: Option<u64>,
     emit: Arc<Sink>,
+}
+fn consent_notice(url: &reqwest::Url) -> String {
+    format!(
+        "Allow Recto to send data to {}?\n\nEndpoint: {url}\n\nThis includes your messages, file title or name, page text within the inline budget, page images when viewed, outline, annotations, comments, form names and values (including personal data), selection and current page. Restricted PDFs send no document content.\n\nThe provider’s retention terms apply. Changing this URL resets consent. Revoke it in assistant settings. Loopback servers are exempt but can forward data elsewhere.",
+        url.host_str().unwrap_or_default()
+    )
+}
+fn selection_text(text: &str, budget: u64) -> String {
+    const MARK: &str = "[truncated]";
+    let limit = 20_000.min((budget * 7 / 2) as usize).max(MARK.len());
+    if text.chars().nth(limit).is_none() {
+        return text.into();
+    }
+    let mut out: String = text.chars().take(limit - MARK.len()).collect();
+    out.push_str(MARK);
+    out
 }
 impl Turn {
     fn request(&self) -> wire::Request<'_> {
@@ -452,8 +557,7 @@ impl Turn {
         let mut prefix = None;
         let mut inline = false;
         let mut revision = None;
-        let budget = u64::from(self.settings.inline_tokens)
-            .min(self.model.max_input_tokens.unwrap_or(u64::MAX));
+        let budget = u64::from(self.budget).min(self.model.max_input_tokens.unwrap_or(u64::MAX));
         if let Some(doc) = self.document().await? {
             revision = Some(doc.info.revision);
             if doc.info.extract {
@@ -473,7 +577,7 @@ impl Turn {
                     prompt += &format!(
                         "Selected data on page {}: {}\n",
                         s.page_index + 1,
-                        json!(s.text)
+                        json!(selection_text(&s.text, budget))
                     )
                 }
             } else {

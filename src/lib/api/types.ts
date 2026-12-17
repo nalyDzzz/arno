@@ -466,7 +466,9 @@ export interface AiProvider {
   model: string;
   images: boolean;
   chatOnly: boolean;
-  /** Exact baseUrl acknowledged for document sharing, or null. */
+  /** Compatible providers default to 8000. Anthropic uses the global setting. */
+  inlineTokens?: number | null;
+  /** Only aiRequestConsent grants this. Set null to revoke. */
   consentFor: string | null;
 }
 export interface AiSettings {

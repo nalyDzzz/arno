@@ -38,6 +38,7 @@ fn main() {
             commands::launch::take_launch_paths,
             commands::ai::get_settings,
             commands::ai::set_settings,
+            commands::ai::request_consent,
             commands::ai::set_provider_key,
             commands::ai::delete_provider_key,
             commands::ai::has_provider_key,

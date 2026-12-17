@@ -11,7 +11,7 @@ use std::{
 
 const TIMEOUT: Duration = Duration::from_secs(15);
 #[derive(Default)]
-struct Fake(Mutex<HashMap<String, String>>);
+struct Fake(Mutex<HashMap<String, zeroize::Zeroizing<String>>>);
 impl Vault for Fake {
     fn get(&self, id: &str) -> Result<Option<Secret>> {
         Ok(self.0.lock().unwrap().get(id).cloned().map(Secret))
@@ -575,7 +575,7 @@ fn origins_keys_and_consent() {
                 .unwrap()
                 .contains("mock-only")
         );
-        assert!(!format!("{:?}", Secret("mock-only".into())).contains("mock-only"));
+        assert!(!format!("{:?}", Secret::new("mock-only".into())).contains("mock-only"));
     })
 }
 #[test]
@@ -1173,5 +1173,204 @@ fn partial_stream_usage_and_errors() {
         let u = ai.usage(&id).unwrap();
         assert_eq!(u.len(), 1);
         assert_eq!((u[0].input_tokens, u[0].output_tokens), (99, 5));
+    })
+}
+
+#[test]
+fn settings_recovery_and_strict_ipc() {
+    with_engine(async |engine, dir| {
+        let server = Mock::new(vec![]);
+        let ai = server.service(engine, dir);
+        let mut value = json!(ai.settings().unwrap());
+        value["future"] = json!(1);
+        value["providers"][0]["future"] = json!(true);
+        value.as_object_mut().unwrap().remove("effort");
+        value["providers"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("images");
+        assert!(serde_json::from_value::<Settings>(value.clone()).is_err());
+        std::fs::write(&ai.path, value.to_string()).unwrap();
+        assert_eq!(ai.settings().unwrap().providers[0].base_url, server.url);
+        let chat = ai.start(None, "anthropic".into(), "".into()).await.unwrap();
+        std::fs::write(&ai.path, b"broken").unwrap();
+        ai.configure(Settings::default()).unwrap();
+        assert!(ai.usage(&chat).is_err());
+        let backup = std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .find(|e| e.file_name().to_string_lossy().starts_with("ai.json.bad-"))
+            .unwrap();
+        assert_eq!(std::fs::read(backup.path()).unwrap(), b"broken");
+        assert_eq!(
+            ai.settings().unwrap().providers[0].base_url,
+            "https://api.anthropic.com"
+        );
+    })
+}
+#[test]
+fn consent_cannot_be_forged_or_transferred() {
+    with_engine(async |engine, dir| {
+        let server = Mock::new(vec![]);
+        let ai = server.service(engine, dir);
+        let mut s = ai.settings().unwrap();
+        let old = s.providers[0].clone();
+        s.providers[0].base_url = "https://example.invalid/v1".into();
+        s.providers[0].consent_for = Some(s.providers[0].base_url.clone());
+        ai.configure(s).unwrap();
+        assert!(ai.vault.get(&old.target().unwrap()).unwrap().is_none());
+        let p = ai.provider("anthropic").unwrap();
+        assert!(p.consent().is_err());
+        assert!(consent_notice(&p.endpoint().unwrap()).contains("https://example.invalid/v1"));
+        ai.confirm_consent(&p).unwrap();
+        let mut s = ai.settings().unwrap();
+        s.providers[0].consent().unwrap();
+        s.providers[0].consent_for = None;
+        ai.configure(s.clone()).unwrap();
+        assert!(ai.provider("anthropic").unwrap().consent().is_err());
+        s.providers[0].base_url = "https://other.invalid".into();
+        ai.configure(s.clone()).unwrap();
+        assert!(ai.confirm_consent(&p).is_err());
+        ai.set_key("anthropic", Some("fake".into())).unwrap();
+        let target = s.providers.remove(0).target().unwrap();
+        s.provider_id = "openai".into();
+        ai.configure(s).unwrap();
+        assert!(ai.vault.get(&target).unwrap().is_none());
+    })
+}
+
+#[test]
+fn empty_vault_ignores_environment() {
+    // Isolate the fake environment from parallel tests and the parent process.
+    if std::env::var_os("RECTO_MOCK_CHILD").is_none() {
+        assert!(
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "ai::tests::empty_vault_ignores_environment"])
+                .env("RECTO_MOCK_CHILD", "1")
+                .env("ANTHROPIC_API_KEY", "fake")
+                .status()
+                .unwrap()
+                .success()
+        );
+        return;
+    }
+    with_engine(async |engine, dir| {
+        let server = Mock::new(vec![done()]);
+        let ai = server.service(engine, dir);
+        ai.set_key("anthropic", None).unwrap();
+        assert!(!ai.has_key("anthropic").unwrap());
+        let id = ai.start(None, "anthropic".into(), "".into()).await.unwrap();
+        assert_eq!(
+            ai.send(id, "go".into(), Context::default(), Arc::new(|_| {}))
+                .unwrap_err()
+                .code,
+            ErrorCode::AiNotConfigured
+        );
+        assert!(server.requests.try_recv().is_err());
+        ai.set_key("anthropic", Some("fake".into())).unwrap();
+        assert!(server.requests.try_recv().is_err());
+        let id = ai.start(None, "anthropic".into(), "".into()).await.unwrap();
+        until(&send(&ai, &id, "go").1, "done");
+        assert!(server.take().credentials);
+    })
+}
+
+#[test]
+fn endpoint_change_and_post_redirect_do_not_forward_credentials() {
+    with_engine(async |engine, dir| {
+        let trap = TcpListener::bind("127.0.0.1:0").unwrap();
+        let first = Mock::new(vec![format!(
+            "HTTP/1.1 307 Redirect\r\nLocation: http://{}/\r\nContent-Length: 0\r\n\r\n",
+            trap.local_addr().unwrap()
+        )]);
+        let second = Mock::new(vec![chat_reply(json!({"content":"ok"}), "stop")]);
+        let ai = first.service(engine, dir);
+        let id = ai.start(None, "anthropic".into(), "".into()).await.unwrap();
+        until(&send(&ai, &id, "redirect").1, "error");
+        let post = first.take();
+        assert!(post.request.starts_with("POST /v1/messages ") && post.credentials);
+        trap.set_nonblocking(true).unwrap();
+        assert!(trap.accept().is_err());
+        let mut s = ai.settings().unwrap();
+        s.providers[0].protocol = Protocol::OpenAi;
+        ai.configure(s.clone()).unwrap();
+        ai.set_key("anthropic", Some("mock".into())).unwrap();
+        s.providers[0].base_url = second.url.clone();
+        ai.configure(s).unwrap();
+        let id = ai
+            .start(None, "anthropic".into(), "local".into())
+            .await
+            .unwrap();
+        assert!(second.requests.try_recv().is_err());
+        until(&send(&ai, &id, "new").1, "done");
+        assert!(!second.take().credentials);
+    })
+}
+
+#[test]
+fn close_and_reload_cancel_active_runs() {
+    with_engine(async |engine, dir| {
+        let waiting = format!(
+            "HTTP/1.1 200 OK\r\nX-Wait: true\r\n\r\n{}",
+            events(vec![block(0, json!({"type":"text","text":"wait"}))])
+        );
+        let server = Mock::new(vec![waiting; 2]);
+        let ai = server.service(engine, dir);
+        for reload in [false, true] {
+            let id = ai.start(None, "anthropic".into(), "".into()).await.unwrap();
+            let (run, rx) = send(&ai, &id, "hi");
+            until(&rx, "textDelta");
+            if reload {
+                ai.reload().unwrap()
+            } else {
+                ai.close(&id).unwrap()
+            }
+            assert!(ai.usage(&id).is_err());
+            assert!(ai.resolve(&run, "stale", true).is_err());
+            assert_eq!(
+                until(&rx, "done").last().unwrap()["stopReason"],
+                "cancelled"
+            );
+            server.take();
+            assert_eq!(server.take().request, "closed");
+        }
+    })
+}
+
+#[test]
+fn selection_and_inline_budget() {
+    assert_eq!(
+        selection_text(&"é".repeat(21000), 8000).chars().count(),
+        20000
+    );
+    assert!(selection_text(&"é".repeat(21000), 8000).ends_with("[truncated]"));
+    with_engine(async |engine, dir| {
+        let server = Mock::new(vec![
+            "HTTP/1.1 400 Bad\r\nContent-Length: 0\r\n\r\n".into(),
+            done(),
+            done(),
+            chat_reply(json!({"content":"ok"}), "stop"),
+        ]);
+        let ai = server.service(engine, dir);
+        let (doc, id) = open(&ai).await;
+        until(&send(&ai, &id, "hi").1, "done");
+        assert!(server.take().request.contains("count_tokens"));
+        assert!(server.take().body.to_string().contains("Station 2"));
+        let mut s = ai.settings().unwrap();
+        s.inline_tokens = 1;
+        s.providers.last_mut().unwrap().base_url = server.url.clone();
+        s.providers.last_mut().unwrap().inline_tokens = Some(1);
+        ai.configure(s).unwrap();
+        for provider in ["anthropic", "custom"] {
+            let id = ai
+                .start(Some(doc.clone()), provider.into(), "local".into())
+                .await
+                .unwrap();
+            until(&send(&ai, &id, "hi").1, "done");
+            let req = server.take();
+            assert!(!req.request.contains("count_tokens"));
+            assert!(req.body.to_string().contains("<outline>"));
+        }
+        engine.close(doc).await.unwrap();
     })
 }

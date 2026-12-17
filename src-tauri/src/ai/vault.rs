@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use super::*;
 
-pub(super) struct Secret(pub String);
+pub(super) struct Secret(pub zeroize::Zeroizing<String>);
+impl Secret {
+    pub fn new(value: String) -> Self {
+        Self(zeroize::Zeroizing::new(value))
+    }
+}
 impl std::fmt::Debug for Secret {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("[REDACTED]")
@@ -50,7 +55,7 @@ mod credentials {
                 };
                 CredFree(ptr.cast());
                 String::from_utf8(bytes)
-                    .map(|s| Some(Secret(s)))
+                    .map(|s| Some(Secret::new(s)))
                     .map_err(|_| error())
             }
         }

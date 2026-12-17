@@ -43,6 +43,9 @@ export function aiGetSettings() {
 export function aiSetSettings(settings: AiSettings) {
   return command<void>("aiSetSettings", { settings });
 }
+export function aiRequestConsent(providerId: string) {
+  return command<boolean>("aiRequestConsent", { providerId });
+}
 export function aiSetProviderKey(providerId: string, key: string) {
   return command<void>("aiSetProviderKey", { providerId, key });
 }

@@ -24,7 +24,10 @@ impl Http {
             let (name, value) = if anthropic {
                 ("x-api-key", token)
             } else {
-                ("authorization", format!("Bearer {token}"))
+                (
+                    "authorization",
+                    zeroize::Zeroizing::new(format!("Bearer {}", token.as_str())),
+                )
             };
             let mut header = HeaderValue::from_str(&value).map_err(|_| settings::missing())?;
             header.set_sensitive(true);
@@ -329,7 +332,7 @@ mod tests {
     fn credential_headers_are_sensitive() {
         tauri::async_runtime::block_on(async {
             for p in Settings::default().providers.into_iter().take(2) {
-                let http = Http::new(&p, Some(Secret("test-marker".into()))).unwrap();
+                let http = Http::new(&p, Some(Secret::new("test-marker".into()))).unwrap();
                 assert!(!format!("{:?}", http.client).contains("test-marker"));
             }
         });
