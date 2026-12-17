@@ -25,7 +25,20 @@ function list(items: string[]) {
   return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 }
 
-export type EditAction = "edit" | "annotate" | "fill" | "save" | "flatten" | "undo" | "print";
+export type EditAction =
+  | "edit"
+  | "annotate"
+  | "fill"
+  | "save"
+  | "flatten"
+  | "undo"
+  | "print"
+  /** Page changes in Organize. */
+  | "organize"
+  /** New files made from pages or images (extract, split, merge, export). */
+  | "output"
+  /** Pages or images added from other files. */
+  | "import";
 
 /** One or two sentences for a toast or a dialog. */
 export function editErrorText(error: AppError, action: EditAction = "edit"): string {
@@ -39,6 +52,9 @@ export function editErrorText(error: AppError, action: EditAction = "edit"): str
       if (action === "fill") return "The document's permissions don't allow filling in its form.";
       if (action === "flatten")
         return "The document's permissions don't allow changing its pages, which flattening needs.";
+      if (action === "organize") return "The document's permissions don't allow changing its pages.";
+      if (action === "output") return "The document's permissions don't allow copying its pages into another file.";
+      if (action === "import") return "That file's permissions don't allow copying its pages.";
       return "The document's permissions don't allow this change.";
     case "needsRepair":
       return "This file is damaged, so Recto opens it view-only. Repairing files comes in a later version.";
@@ -66,6 +82,21 @@ export function editErrorText(error: AppError, action: EditAction = "edit"): str
     case "pageOutOfRange":
     case "brokenPage":
       return "That page can't be changed because Recto can't load it.";
+    case "signedDocument":
+      return "This document is digitally signed. Changing its pages makes the signature report that the document was modified after signing.";
+    case "documentChanged":
+      return "The document changed while Recto was working on it. Try again.";
+    case "sourceInvalid":
+      return "Recto couldn't read the other file: it is damaged or isn't a PDF.";
+    case "pathExists":
+      return "A file with that name already exists. Recto never replaces files here: choose another name or folder.";
+    case "tooLarge":
+      return "That is more than Recto can organize at once: up to 384 MB of PDF, or 128 MB per image. Try smaller files or fewer at a time.";
+    case "passwordRequired":
+    case "invalidPassword":
+      return "That file is protected with a password.";
+    case "invalidPdf":
+      return "That file is damaged or isn't a PDF.";
     default:
       return "Recto couldn't make that change.";
   }
