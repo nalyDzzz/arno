@@ -29,7 +29,9 @@ PDFium is not thread-safe, and `pdfium-render`'s `PdfDocument<'a>` borrows the `
 - Everything else talks to it with messages: a request enum plus a `oneshot` reply channel. Tauri commands are `async` and await the reply.
 - The engine runs a small scheduler: **interactive** work (render of visible pages, open, text for a visible page) always goes before **background** work (thumbnails, search, prefetch). Long jobs such as search run one page per slice, then yield, so scrolling never waits on a search.
 - Render requests carry a generation number per document view. When the UI scrolls past, stale renders are dropped instead of drawn. The engine should treat the render queue as "latest wins" (LIFO within interactive), since the newest request is the one on screen.
-- PDFium is loaded dynamically from the app's bundled resources (`pdfium.dll` on Windows), falling back to the system library in dev only.
+- PDFium is loaded dynamically from the app's bundled resources (`pdfium.dll` on Windows), falling back only in debug builds to the pinned DLL under `src-tauri/vendor/pdfium/bin`. Never search the system DLL path.
+
+Keep the `thread_safe` feature of `pdfium-render` 0.9.7 enabled even with a single worker. Without it the Windows x64 fixture tests faulted loading the first page (0xc0000005). The wrapper also uses a process-global binding, so tests share one engine.
 
 If one engine thread is ever too slow, the planned extension is N engine threads, each with its own `Pdfium` binding and its own copy of the document opened read-only for rendering. Not before measurements say so.
 
@@ -122,7 +124,7 @@ Streaming results use `tauri::ipc::Channel`. Later phases extend this contract h
 
 ## Packaging
 
-- `pnpm tauri build` produces an NSIS installer (and MSI). PDFium is shipped as a Tauri resource next to the binary.
+- `pnpm tauri build` produces an NSIS installer. MSI is deferred. WebView2 must already be installed (Windows 11). PDFium is shipped as a Tauri resource next to the binary.
 - `scripts/fetch-pdfium.ps1` downloads a pinned release from bblanchon/pdfium-binaries, verifies its SHA-256, and extracts it to `src-tauri/vendor/pdfium/`. The pinned version must match the `pdfium-render` feature flag for that PDFium API version.
 - File association for `.pdf`, single-instance (a second launch opens the file as a new tab in the running window).
 

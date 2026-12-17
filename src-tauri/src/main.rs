@@ -1,9 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod commands;
+
+use recto::engine::Engine;
+use tauri::Manager;
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            app.manage(Engine::start(app.path().resource_dir()?)?);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::open_document,
+            commands::close_document
+        ])
         .run(tauri::generate_context!())
         .expect("could not run Recto");
 }
