@@ -189,6 +189,23 @@ export type OcrEvent =
   | { kind: "done" }
   | { kind: "cancelled" };
 
+export interface SearchableOptions {
+  language?: string;
+  skipPagesWithText?: boolean;
+}
+export type SearchableEvent =
+  | {
+      kind: "progress";
+      pageIndex: number;
+      pagesProcessed: number;
+      pageCount: number;
+      cached: boolean;
+      skipped: boolean;
+    }
+  | { kind: "done"; edit: EditResult }
+  | { kind: "error"; error: AppError }
+  | { kind: "cancelled" };
+
 export type SearchId = string;
 export interface SearchOptions {
   matchCase: boolean;

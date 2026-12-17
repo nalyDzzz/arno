@@ -67,7 +67,10 @@ impl Span {
     }
 
     fn starts_line(&self, next: &Span) -> bool {
-        self.angle != next.angle
+        // Independently fitted word matrices on the same skewed OCR line
+        // differ slightly after PDF number rounding and atan2.
+        let delta = (self.angle - next.angle).abs();
+        delta.min(360. - delta) > 0.01
             || (self.origin - next.origin).abs() > 0.5 * self.font_size.max(next.font_size)
             || next.left < self.right - self.font_size
     }
@@ -288,5 +291,10 @@ mod tests {
         assert!(line.starts_line(&span(25., 20.)));
         assert!(line.starts_line(&span(50., 35.)));
         assert!(!line.starts_line(&span(48., 21.)));
+        let mut next = span(48., 21.);
+        next.angle = 359.9999;
+        assert!(!line.starts_line(&next));
+        next.angle = 1.;
+        assert!(line.starts_line(&next));
     }
 }

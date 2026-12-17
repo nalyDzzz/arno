@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 mod cache;
 mod layout;
+mod searchable;
+pub use searchable::{SearchableEvent, SearchableOptions};
 mod view;
 mod windows_ocr;
 pub(super) use cache::Cache;
@@ -125,18 +127,22 @@ impl Document {
         let (size, source_dpi) = {
             let page = self.page(page_index)?;
             let objects = page.objects();
-            let source = if objects.len() == 1 {
-                objects
-                    .get(0)
-                    .ok()
-                    .and_then(|obj| {
-                        let image = obj.as_image_object()?;
-                        Some(image.horizontal_dpi().ok()?.max(image.vertical_dpi().ok()?))
-                    })
-                    .filter(|d| *d > 0. && d.is_finite())
-            } else {
-                None
-            };
+            // An existing invisible layer must not change the single-image
+            // DPI heuristic or smoothing when recognition is repeated.
+            let mut visible = objects.iter().filter(|obj| {
+                !obj.as_text_object()
+                    .is_some_and(|t| matches!(t.render_mode(), PdfPageTextRenderMode::Invisible))
+            });
+            let source = visible
+                .next()
+                .and_then(|obj| {
+                    let image = obj.as_image_object()?;
+                    if visible.next().is_some() {
+                        return None;
+                    }
+                    Some(image.horizontal_dpi().ok()?.max(image.vertical_dpi().ok()?))
+                })
+                .filter(|d| *d > 0. && d.is_finite());
             ([page.width().value, page.height().value], source)
         };
         // Enlarging blocky low-resolution scans too far confuses the
@@ -219,6 +225,40 @@ impl Engine {
         options: OcrOptions,
         send: impl Fn(OcrEvent) -> bool + Send + 'static,
     ) -> Result<String, AppError> {
+        let (job_id, job, pages) = self.start_ocr(doc_id, pages, options, false).await?;
+        tauri::async_runtime::spawn(async move {
+            let page_count = pages.len() as u32;
+            for (i, (page_index, revision)) in pages.into_iter().enumerate() {
+                let result = job.page(page_index, revision).await;
+                if job.cancelled.load(Ordering::Acquire) {
+                    send(OcrEvent::Cancelled);
+                    return;
+                }
+                let event = match result {
+                    Ok(page) => OcrEvent::Page { page },
+                    Err(error) => OcrEvent::Error { page_index, error },
+                };
+                if !send(event)
+                    || !send(OcrEvent::Progress {
+                        pages_processed: i as u32 + 1,
+                        page_count,
+                    })
+                {
+                    return;
+                }
+            }
+            send(OcrEvent::Done);
+        });
+        Ok(job_id)
+    }
+
+    async fn start_ocr(
+        &self,
+        doc_id: DocId,
+        pages: Pages,
+        options: OcrOptions,
+        editing: bool,
+    ) -> Result<(String, Job, Vec<(u32, u64)>), AppError> {
         let dpi = options.dpi;
         if dpi == Some(0) {
             return Err(unsupported("DPI must be positive"));
@@ -246,11 +286,22 @@ impl Engine {
                             .get_mut(&id)
                             .ok_or_else(AppError::missing_document)?;
                         let count = doc.pdf.pages().len() as u32;
-                        let indices = match pages {
+                        let mut indices = match pages {
                             Pages::Range(all) if all == "all" => (0..count).collect(),
                             Pages::Indices(indices) if !indices.is_empty() => indices,
                             _ => return Err(unsupported("Specify page indices or all")),
                         };
+                        if editing {
+                            doc.allow_ocr_edit()?;
+                            indices.sort_unstable();
+                            indices.dedup();
+                            if indices.last().is_none_or(|&i| i >= count) {
+                                return Err(AppError::new(
+                                    ErrorCode::PageOutOfRange,
+                                    "Invalid OCR page",
+                                ));
+                            }
+                        }
                         let pages = indices
                             .into_iter()
                             .map(|p| (p, doc.page_revision(p)))
@@ -272,30 +323,7 @@ impl Engine {
             dpi,
             language,
         };
-        tauri::async_runtime::spawn(async move {
-            let page_count = pages.len() as u32;
-            for (i, (page_index, revision)) in pages.into_iter().enumerate() {
-                let result = job.page(page_index, revision).await;
-                if job.cancelled.load(Ordering::Acquire) {
-                    send(OcrEvent::Cancelled);
-                    return;
-                }
-                let event = match result {
-                    Ok(page) => OcrEvent::Page { page },
-                    Err(error) => OcrEvent::Error { page_index, error },
-                };
-                if !send(event)
-                    || !send(OcrEvent::Progress {
-                        pages_processed: i as u32 + 1,
-                        page_count,
-                    })
-                {
-                    return;
-                }
-            }
-            send(OcrEvent::Done);
-        });
-        Ok(job_id)
+        Ok((job_id, job, pages))
     }
 
     pub async fn cancel_ocr(&self, id: String) -> Result<(), AppError> {
@@ -331,7 +359,7 @@ fn check(flag: &AtomicBool) -> Result<(), AppError> {
 }
 
 impl Job {
-    async fn page(&self, index: u32, revision: u64) -> Result<Arc<OcrPage>, AppError> {
+    async fn recognize(&self, index: u32, revision: u64) -> Result<OcrPage, AppError> {
         // Bound peak raster memory across tabs. Release between pages so
         // another job can make progress, without tying up a worker thread.
         static SLOT: Semaphore = Semaphore::const_new(1);
@@ -354,7 +382,11 @@ impl Job {
         check(&self.cancelled)?;
         let flag = self.cancelled.clone();
         let language = self.language.clone();
-        let page = windows_ocr::run(move || windows_ocr::recognize(frame, language, &flag)).await?;
+        windows_ocr::run(move || windows_ocr::recognize(frame, language, &flag)).await
+    }
+
+    async fn page(&self, index: u32, revision: u64) -> Result<Arc<OcrPage>, AppError> {
+        let page = self.recognize(index, revision).await?;
         let flag = self.cancelled.clone();
         self.engine
             .document(self.doc_id.clone(), move |doc| {
