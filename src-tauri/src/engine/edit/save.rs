@@ -192,6 +192,17 @@ fn io_error(e: io::Error) -> AppError {
     }
 }
 
+fn references(obj: &Object, ids: &mut Vec<ObjectId>) {
+    match obj {
+        Object::Reference(id) => ids.push(*id),
+        Object::Array(items) => items.iter().for_each(|o| references(o, ids)),
+        Object::Dictionary(d) | Object::Stream(Stream { dict: d, .. }) => {
+            d.iter().for_each(|(_, o)| references(o, ids))
+        }
+        _ => {}
+    }
+}
+
 impl Editor {
     pub(super) fn write_incremental(&mut self, out: &mut impl Write) -> Result<()> {
         let base = self.file.get_prev_documents();
@@ -205,7 +216,54 @@ impl Editor {
                 "Cannot append to a repaired cross-reference table",
             ));
         }
-        self.file.save_to(out).map_err(failed)
+        // Only new objects reachable through replacements can be part of
+        // this revision. Retain orphans in history for undo, never on disk.
+        let max = base.max_id;
+        let objects = &self.file.new_document.objects;
+        let mut todo: Vec<_> = objects.keys().copied().filter(|id| id.0 <= max).collect();
+        let mut live = BTreeSet::new();
+        while let Some(id) = todo.pop() {
+            if live.insert(id)
+                && let Some(obj) = objects.get(&id)
+            {
+                references(obj, &mut todo);
+            }
+        }
+        let skipped: Vec<_> = objects
+            .keys()
+            .filter(|k| !live.contains(k))
+            .copied()
+            .collect();
+        let mut omitted = Vec::new();
+        for id in skipped {
+            if let Some(obj) = self.file.new_document.objects.remove(&id) {
+                omitted.push((id, obj));
+            }
+        }
+        let reserved = self.file.new_document.max_id;
+        // Classic trailers end at the highest serialized id. Stream
+        // writers allocate another object, above even reserved history ids.
+        if matches!(
+            self.file
+                .get_prev_documents()
+                .reference_table
+                .cross_reference_type,
+            lopdf::xref::XrefType::CrossReferenceTable
+        ) {
+            self.file.new_document.max_id = max.max(
+                self.file
+                    .new_document
+                    .objects
+                    .keys()
+                    .map(|k| k.0)
+                    .max()
+                    .unwrap_or_default(),
+            );
+        }
+        let result = self.file.save_to(out).map_err(failed);
+        self.file.new_document.max_id = reserved;
+        self.file.new_document.objects.extend(omitted);
+        result
     }
     fn write_candidate(&self, out: &mut File) -> Result<()> {
         use std::io::Seek;

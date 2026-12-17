@@ -2,7 +2,7 @@
 use super::*;
 
 const MARKUP: [&str; 4] = ["Highlight", "Underline", "StrikeOut", "Squiggly"];
-const SUPPORTED: [&str; 11] = [
+pub(super) const SUPPORTED: [&str; 11] = [
     "Highlight",
     "Underline",
     "StrikeOut",
@@ -97,6 +97,39 @@ pub(super) fn color(data: &[f32]) -> [u8; 3] {
     rgb.map(|v| (v * 255.).round() as u8)
 }
 
+pub(super) fn default_style(da: &str) -> (Option<f32>, Option<[u8; 3]>) {
+    let mut font = None;
+    let mut rgb = None;
+    let tokens = da.split_ascii_whitespace().collect::<Vec<_>>();
+    for (i, &op) in tokens.iter().enumerate() {
+        let count = match op {
+            "Tf" | "g" => 1,
+            "rg" => 3,
+            "k" => 4,
+            _ => continue,
+        };
+        if i < count {
+            continue;
+        }
+        let Ok(data) = tokens[i - count..i]
+            .iter()
+            .map(|v| v.parse::<f32>())
+            .collect::<std::result::Result<Vec<_>, _>>()
+        else {
+            continue;
+        };
+        if !data.iter().all(|v| v.is_finite()) {
+            continue;
+        }
+        if op == "Tf" {
+            font = Some(data[0]);
+        } else {
+            rgb = Some(color(&data));
+        }
+    }
+    (font, rgb)
+}
+
 impl Editor {
     fn annotation(
         &self,
@@ -111,6 +144,11 @@ impl Editor {
             |key: &[u8], default| get(key).and_then(|o| o.as_float().ok()).unwrap_or(default);
         let coords = |key: &[u8]| points(display, get(key));
         let subtype = string(b"Subtype");
+        let (size, rgb) = if subtype == "FreeText" {
+            default_style(&string(b"DA"))
+        } else {
+            (None, None)
+        };
         let flags = get(b"F").and_then(|o| o.as_i64().ok()).unwrap_or(0);
         let rect = if flags & 16 != 0 {
             let [x, y, u, v] = numbers(get(b"Rect")).try_into().unwrap_or([0.; 4]);
@@ -132,7 +170,7 @@ impl Editor {
             read_only,
             subtype,
             rect,
-            color: color(&numbers(get(b"C"))),
+            color: rgb.unwrap_or_else(|| color(&numbers(get(b"C")))),
             opacity: number(b"CA", 1.),
             stroke_width: get(b"BS")
                 .and_then(|o| o.as_dict().ok())
@@ -141,7 +179,7 @@ impl Editor {
             contents: string(b"Contents"),
             author: string(b"T"),
             modified: string(b"M"),
-            font_size: number(b"RectoFontSize", 12.),
+            font_size: size.unwrap_or_else(|| number(b"RectoFontSize", 12.)),
             quads: coords(b"QuadPoints").as_chunks::<4>().0.to_vec(),
             ink_paths: get(b"InkList")
                 .and_then(|o| o.as_array().ok())
@@ -416,6 +454,7 @@ impl Document {
         let page_id = editor.pages[page as usize];
         let mut annots = editor.annots(page)?.to_vec();
         let mut change = editor.change("");
+        let updating = matches!(action, Action::Update(..));
         let (key, mut dict, mut patch, remove) = match action {
             Action::Create(new) => {
                 if !SUPPORTED.contains(&new.subtype.as_str()) {
@@ -438,6 +477,48 @@ impl Document {
                 let flatten = matches!(action, Action::Flatten(_));
                 change.label = if flatten { "Flatten" } else { "Delete" }.into();
                 annots.remove(i);
+                let mut removed = BTreeSet::from([key]);
+                let mut descendants: BTreeMap<ObjectId, Vec<ObjectId>> = BTreeMap::new();
+                for &id in std::iter::once(&key).chain(annots.iter().filter_map(|obj| {
+                    if let Object::Reference(id) = obj {
+                        Some(id)
+                    } else {
+                        None
+                    }
+                })) {
+                    let Ok(dict) = editor.dict(id) else { continue };
+                    if let Ok(popup) = dict.get(b"Popup").and_then(Object::as_reference)
+                        && editor.dict(popup).is_ok_and(|d| {
+                            d.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Popup")
+                        })
+                    {
+                        descendants.entry(id).or_default().push(popup);
+                    }
+                    let kind = dict
+                        .get(b"Subtype")
+                        .and_then(Object::as_name)
+                        .unwrap_or_default();
+                    if kind == b"Widget" {
+                        continue;
+                    }
+                    let link = if kind == b"Popup" {
+                        b"Parent".as_slice()
+                    } else {
+                        b"IRT"
+                    };
+                    if let Ok(parent) = dict.get(link).and_then(Object::as_reference) {
+                        descendants.entry(parent).or_default().push(id);
+                    }
+                }
+                let mut todo = vec![key];
+                while let Some(id) = todo.pop() {
+                    for child in descendants.remove(&id).unwrap_or_default() {
+                        if removed.insert(child) {
+                            todo.push(child);
+                        }
+                    }
+                }
+                annots.retain(|obj| !obj.as_reference().is_ok_and(|id| removed.contains(&id)));
                 (
                     key,
                     editor.dict(key)?.clone(),
@@ -461,6 +542,28 @@ impl Document {
                 flatten::paint(editor, &mut change, page, &dict, display.rotation)?;
             }
         } else {
+            let foreign = updating
+                && (!dict.has(b"RctStyle")
+                    || dict.has(b"RC")
+                    || dict.has(b"IC")
+                    || (a.subtype == "Stamp" && !dict.has(b"RectoImage")));
+            if foreign
+                && (patch.color.is_some()
+                    || patch.opacity.is_some()
+                    || patch.stroke_width.is_some()
+                    || patch.font_size.is_some()
+                    || patch.quads.is_some()
+                    || patch.ink_paths.is_some()
+                    || patch.line.is_some()
+                    || patch.line_endings.is_some()
+                    || patch.icon.is_some()
+                    || patch.image_png.is_some()
+                    || (patch.contents.is_some() && (a.subtype == "FreeText" || dict.has(b"RC"))))
+            {
+                return Err(unsupported_annotation());
+            }
+            let author = patch.author.is_some();
+            let contents = patch.contents.is_some();
             let png = patch.image_png.take();
             a.patch(patch)?;
             if let Some(reply) = &a.in_reply_to {
@@ -470,9 +573,31 @@ impl Document {
                 }
                 dict.set("IRT", parent);
             }
-            a.write(display, &mut dict);
-            let ap = appearance::make(editor, &mut change, &a, display, &mut dict, png)?;
-            dict.set("AP", dictionary! {"N"=>ap});
+            if foreign {
+                // A normal appearance maps to Rect. Preserve the exact stream,
+                // its resources, rich text, fills and border style.
+                let mut geometry = dict.clone();
+                a.write(display, &mut geometry);
+                for k in ["Rect", "QuadPoints", "InkList", "L", "M"] {
+                    if let Ok(value) = geometry.get(k.as_bytes()) {
+                        dict.set(k, value.clone());
+                    }
+                }
+                if author {
+                    dict.set("T", text_string(&a.author));
+                }
+                if contents {
+                    dict.set("Contents", text_string(&a.contents));
+                }
+            } else {
+                a.write(display, &mut dict);
+                // PDFium does not expose /LE or /BS and cannot read /C with an AP.
+                let style = serde_json::to_string(&(a.color, a.stroke_width, &a.line_endings))
+                    .map_err(|_| invalid("Invalid style"))?;
+                dict.set("RctStyle", text_string(&style));
+                let ap = appearance::make(editor, &mut change, &a, display, &mut dict, png)?;
+                dict.set("AP", dictionary! {"N"=>ap});
+            }
             change.set(key, dict);
         }
         let mut page_dict = change.dict(editor, page_id)?;

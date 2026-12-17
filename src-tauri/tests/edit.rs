@@ -948,3 +948,150 @@ fn replacement_preserves_streams_attributes_and_long_unicode_paths() {
         e.close(id).await.unwrap();
     })
 }
+
+#[test]
+fn imported_styles_appearances_and_thread_removal() {
+    block_on(async {
+        let e = engine();
+        let (_dir, path) = copy("foreign.pdf");
+        let before = lopdf::Document::load(&path).unwrap();
+        let id = open(&path).await;
+        let list = annotations(&id, 0).await;
+        assert_eq!(list[0].color, [255, 0, 0]);
+        assert_eq!(list[0].font_size, 24.);
+        for a in list
+            .iter()
+            .filter(|a| a.subtype == "Square" || a.subtype == "FreeText")
+        {
+            assert_eq!(
+                e.update_annotation(
+                    id.clone(),
+                    0,
+                    a.id.clone(),
+                    AnnotationPatch {
+                        color: Some([255; 3]),
+                        ..Default::default()
+                    }
+                )
+                .await
+                .unwrap_err()
+                .code,
+                ErrorCode::UnsupportedAnnotation
+            );
+            e.update_annotation(
+                id.clone(),
+                0,
+                a.id.clone(),
+                AnnotationPatch {
+                    rect: Some(Rect {
+                        x: a.rect.x + 5.,
+                        ..a.rect
+                    }),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        }
+        save(e, &id, "").await;
+        let after = lopdf::Document::load(&path).unwrap();
+        for (key, obj) in &before.objects {
+            if let Ok(d) = obj.as_dict()
+                && d.has(b"AP")
+            {
+                let new = after.get_dictionary(*key).unwrap();
+                assert_ne!(d.get(b"Rect").unwrap(), new.get(b"Rect").unwrap());
+                for k in ["AP", "IC", "BS", "C", "DA", "RC"] {
+                    assert_eq!(d.get(k.as_bytes()).ok(), new.get(k.as_bytes()).ok());
+                }
+            }
+        }
+        e.close(id).await.unwrap();
+        let (_dir, path) = copy("prior_update.pdf");
+        let id = open(&path).await;
+        let parent = annotations(&id, 0)
+            .await
+            .into_iter()
+            .find(|a| a.subtype == "Text")
+            .unwrap();
+        let mut reply = annotation("Text");
+        reply.props.in_reply_to = Some(parent.id.clone());
+        e.create_annotation(id.clone(), 0, reply).await.unwrap();
+        e.delete_annotation(id.clone(), 0, parent.id).await.unwrap();
+        assert!(annotations(&id, 0).await.is_empty());
+        e.undo(id.clone()).await.unwrap();
+        assert!(annotations(&id, 0).await.len() >= 2);
+        e.redo(id.clone()).await.unwrap();
+        save(e, &id, "").await;
+        e.close(id).await.unwrap();
+        assert!(
+            !fs::read(path)
+                .unwrap()
+                .windows(9)
+                .any(|w| w == b"/RctStyle")
+        );
+    })
+}
+
+#[test]
+fn moves_bound_history_and_appearance_growth() {
+    block_on(async {
+        let e = engine();
+        let (_dir, path) = copy("classic.pdf");
+        let id = open(&path).await;
+        let mut ink = annotation("Ink");
+        ink.props.ink_paths = Some(vec![
+            (0..500)
+                .map(|i| Point {
+                    x: 100. + (i % 50) as f32,
+                    y: 100. + (i / 50) as f32,
+                })
+                .collect(),
+        ]);
+        let key = e
+            .create_annotation(id.clone(), 0, ink)
+            .await
+            .unwrap()
+            .annotation_id
+            .unwrap();
+        for i in 0..105 {
+            e.update_annotation(
+                id.clone(),
+                0,
+                key.clone(),
+                AnnotationPatch {
+                    rect: Some(Rect {
+                        x: 100. + (i % 2) as f32,
+                        ..rect()
+                    }),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        }
+        let result = save(e, &id, "").await;
+        assert!(result.file_size < 20000);
+        let pdf = lopdf::Document::load(&path).unwrap();
+        assert_eq!(
+            pdf.objects
+                .values()
+                .filter(|o| o.as_stream().is_ok_and(|s| s
+                    .dict
+                    .get(b"Subtype")
+                    .and_then(lopdf::Object::as_name)
+                    .ok()
+                    == Some(b"Form")
+                    && s.dict.has(b"Filter")))
+                .count(),
+            1
+        );
+        let mut n = 0;
+        while e.get_edit_state(id.clone()).await.unwrap().can_undo {
+            e.undo(id.clone()).await.unwrap();
+            n += 1;
+        }
+        assert_eq!(n, 100);
+        e.close_document(id, true).await.unwrap();
+    })
+}

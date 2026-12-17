@@ -40,12 +40,15 @@ fn image(change: &mut Change, bytes: Vec<u8>) -> Result<ObjectId> {
     let mut dict = dictionary! {"Type"=>"XObject","Subtype"=>"Image","Width"=>width,"Height"=>height,"BitsPerComponent"=>8,"ColorSpace"=>"DeviceGray"};
     if alpha.iter().any(|&a| a != 255) {
         let mut mask = Stream::new(dict.clone(), alpha);
-        mask.compress().map_err(AppError::internal)?;
+        mask.compress()
+            .map_err(|e| invalid(format!("Image compression failed: {e}")))?;
         dict.set("SMask", change.add(mask));
     }
     dict.set("ColorSpace", "DeviceRGB");
     let mut stream = Stream::new(dict, colors);
-    stream.compress().map_err(AppError::internal)?;
+    stream
+        .compress()
+        .map_err(|e| invalid(format!("Image compression failed: {e}")))?;
     Ok(change.add(stream))
 }
 
@@ -149,6 +152,28 @@ fn markup(ops: &mut String, subtype: &str, [a, b, c, d]: Quad, width: f32) -> Re
         }
     }
     Ok(())
+}
+
+pub(super) fn store(
+    editor: &Editor,
+    change: &mut Change,
+    d: &Dictionary,
+    mut stream: Stream,
+) -> Result<ObjectId> {
+    stream
+        .compress()
+        .map_err(|e| invalid(format!("Appearance compression failed: {e}")))?;
+    // Reuse private streams only. Imported objects can have other owners.
+    if let Some(key) = flatten::selected(editor, d)
+        && key.0 > editor.file.get_prev_documents().max_id
+        && d.get(b"RectoSource").and_then(Object::as_reference).ok() != Some(key)
+        && editor.object(key).is_some_and(|o| o.as_stream().is_ok())
+    {
+        change.set(key, stream);
+        Ok(key)
+    } else {
+        Ok(change.add(stream))
+    }
 }
 
 pub(super) fn make(
@@ -273,5 +298,5 @@ pub(super) fn make(
     } else {
         display.rotation
     };
-    Ok(change.add(form(w, h, rotation, resources, ops)))
+    store(editor, change, dict, form(w, h, rotation, resources, ops))
 }

@@ -72,7 +72,27 @@ pub struct EditResult {
     pub annotation_id: Option<String>,
 }
 
+const HISTORY_STEPS: usize = 100;
+const HISTORY_BYTES: usize = 32 * 1024 * 1024;
+
+// Charge object storage and owned buffers, plus a conservative allowance
+// for dictionary entries. Recalculate only the action being swapped.
+fn object_bytes(o: &Object) -> usize {
+    fn dictionary_bytes(d: &Dictionary) -> usize {
+        d.iter().map(|(k, v)| 64 + k.len() + object_bytes(v)).sum()
+    }
+    size_of::<Object>()
+        + match o {
+            Object::Name(n) | Object::String(n, _) => n.len(),
+            Object::Array(a) => a.iter().map(object_bytes).sum(),
+            Object::Dictionary(d) => dictionary_bytes(d),
+            Object::Stream(s) => s.content.len() + dictionary_bytes(&s.dict),
+            _ => 0,
+        }
+}
+
 struct Change {
+    bytes: usize,
     label: String,
     pages: BTreeSet<u32>,
     objects: BTreeMap<ObjectId, Option<Object>>,
@@ -108,6 +128,13 @@ impl Change {
             };
             *obj = old.or_else(|| inc.get_prev_documents().objects.get(&id).cloned());
         }
+        self.bytes = self
+            .objects
+            .values()
+            .map(|o| 64 + o.as_ref().map_or(0, object_bytes))
+            .sum::<usize>()
+            + self.pages.len() * 32
+            + self.label.len();
         std::mem::swap(&mut editor.state, &mut self.state);
     }
 }
@@ -252,6 +279,7 @@ impl Editor {
 
     fn change(&self, label: impl Into<String>) -> Change {
         Change {
+            bytes: 0,
             label: label.into(),
             pages: BTreeSet::new(),
             objects: BTreeMap::new(),
@@ -397,6 +425,20 @@ impl Document {
             }
             Step::Undo => editor.redo.push(change),
             Step::Redo => editor.undo.push(change),
+        }
+        let mut total: usize = editor
+            .undo
+            .iter()
+            .chain(&editor.redo)
+            .map(|c| c.bytes)
+            .sum();
+        while total > HISTORY_BYTES || editor.undo.len() + editor.redo.len() > HISTORY_STEPS {
+            let oldest = if editor.undo.len() >= editor.redo.len() {
+                editor.undo.remove(0)
+            } else {
+                editor.redo.remove(0)
+            };
+            total -= oldest.bytes;
         }
         Ok(editor.status(pages))
     }
