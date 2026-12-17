@@ -44,7 +44,7 @@ fn require(allowed: bool) -> Result<()> {
     if !allowed {
         return Err(AppError::new(
             ErrorCode::Restricted,
-            "The PDF owner does not allow this change",
+            "This change is restricted by the PDF owner or certification policy",
         ));
     }
     Ok(())

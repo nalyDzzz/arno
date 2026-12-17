@@ -266,7 +266,7 @@ from cryptography.x509.oid import NameOID
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from pyhanko.sign import signers
-from pyhanko.sign.fields import SigFieldSpec, append_signature_field
+from pyhanko.sign.fields import MDPPerm, SigFieldSpec, append_signature_field
 from pyhanko.pdf_utils.incremental_writer import IncrementalPdfFileWriter
 from pyhanko_certvalidator.registry import SimpleCertificateStore
 from asn1crypto import keys as asn1keys, x509 as asn1x509
@@ -281,12 +281,16 @@ cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_ke
 signing_key = asn1keys.PrivateKeyInfo.load(key.private_bytes(serialization.Encoding.DER, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
 signing_cert = asn1x509.Certificate.load(cert.public_bytes(serialization.Encoding.DER))
 signer = signers.SimpleSigner(signing_cert=signing_cert, signing_key=signing_key, cert_registry=SimpleCertificateStore.from_certs([signing_cert]))
-with open(src, "rb") as inf:
-    w = IncrementalPdfFileWriter(inf)
-    append_signature_field(w, SigFieldSpec(sig_field_name="Sig1", on_page=0, box=(300, 50, 500, 100)))
-    meta = signers.PdfSignatureMetadata(field_name="Sig1")
-    with open(dst, "wb") as outf:
-        signers.sign_pdf(w, meta, signer=signer, output=outf)
+for dst, meta in [
+    (P("signed.pdf"), signers.PdfSignatureMetadata(field_name="Sig1")),
+    (P("certified.pdf"), signers.PdfSignatureMetadata(
+        field_name="Sig1", certify=True, docmdp_permissions=MDPPerm.FILL_FORMS)),
+]:
+    with open(src, "rb") as inf:
+        w = IncrementalPdfFileWriter(inf)
+        append_signature_field(w, SigFieldSpec(sig_field_name="Sig1", on_page=0, box=(300, 50, 500, 100)))
+        with open(dst, "wb") as outf:
+            signers.sign_pdf(w, meta, signer=signer, output=outf)
 
 for path in sorted(ROOT.glob("*.pdf")):
     assert path.stat().st_size < 200_000, path

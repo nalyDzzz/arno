@@ -258,13 +258,28 @@ pub(super) fn open(
     let handle = api.get_handle_from_document(&doc);
     // SAFETY: querying effective permissions with the current (possibly owner) password.
     let bits = unsafe { api.FPDF_GetDocPermissions(handle) };
-    let annotate = bits & 32 != 0;
+    // Certification permissions restrict later revisions even when the
+    // original signed byte ranges would remain intact. A normal approval
+    // signature without DocMDP reports zero.
+    let mut policy = 4;
+    // SAFETY: the signature handles are borrowed from this live document.
+    unsafe {
+        for i in 0..api.FPDF_GetSignatureCount(handle) {
+            let sig = api.FPDF_GetSignatureObject(handle, i);
+            if !sig.is_null() {
+                let level = api.FPDFSignatureObj_GetDocMDPPermission(sig);
+                if (1..=3).contains(&level) {
+                    policy = policy.min(level);
+                }
+            }
+        }
+    }
     let info = DocumentInfo {
         needs_repair: !valid_xref(&doc) || needs_repair(&file, password),
         permissions: Permissions {
-            annotate,
-            fill_forms: annotate || bits & 256 != 0,
-            modify: bits & 8 != 0,
+            annotate: policy >= 3 && bits & 32 != 0,
+            fill_forms: policy >= 2 && bits & (32 | 256) != 0,
+            modify: policy == 4 && bits & 8 != 0,
         },
         dirty: false,
         doc_id,

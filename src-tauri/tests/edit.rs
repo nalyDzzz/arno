@@ -1216,3 +1216,34 @@ fn undo_restores_discarded_objects_after_save_and_rebase() {
         }
     })
 }
+
+#[test]
+fn certification_limits_changes_even_when_signed_bytes_are_preserved() {
+    block_on(async {
+        let e = engine();
+        let (_dir, path) = copy("certified.pdf");
+        let info = e.open(path.clone(), None).await.unwrap();
+        assert!(
+            !info.permissions.modify && !info.permissions.annotate && info.permissions.fill_forms
+        );
+        let id = info.doc_id;
+        assert_eq!(
+            e.create_annotation(id.clone(), 0, annotation("Square"))
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::Restricted
+        );
+        assert_eq!(
+            e.flatten_form(id.clone(), None).await.unwrap_err().code,
+            ErrorCode::Restricted
+        );
+        let key = fields(&id, 0).await[0].id.clone();
+        e.set_form_value(id.clone(), 0, key, "Revised".into())
+            .await
+            .unwrap();
+        e.save_document(id.clone()).await.unwrap();
+        check(&path, "", true);
+        e.close(id).await.unwrap();
+    })
+}
