@@ -410,7 +410,7 @@ impl Engine {
                         budget(current_size.saturating_add(guard.metadata()?.len()))?;
                         let (doc, info) =
                             document::open(pdfium, String::new(), path, password.as_deref())?;
-                        require(doc.permissions.copy)?;
+                        require(doc.permissions.copy && doc.permissions.assemble)?;
                         Ok((Source::current(&doc, false)?, info))
                     })
                     .await

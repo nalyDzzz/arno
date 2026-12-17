@@ -12,6 +12,7 @@ use std::{
 pub(in crate::engine) struct Qpdf {
     exe: PathBuf,
     timeout: Duration,
+    verified: Arc<std::sync::OnceLock<PathBuf>>,
 }
 
 fn failed(message: impl std::fmt::Display) -> AppError {
@@ -30,7 +31,54 @@ impl Qpdf {
         Self {
             exe,
             timeout: Duration::from_secs(120),
+            verified: Arc::default(),
         }
+    }
+
+    fn verify(&self, exe: &Path) -> std::io::Result<()> {
+        if self.verified.get().is_some_and(|p| p == exe) {
+            return Ok(());
+        }
+        // Pin the DLLs loaded beside the executable as well as the CLI.
+        for (name, expected) in [
+            (
+                "qpdf.exe",
+                "FEDC6F78066959F7C3D14E455A4A65D28B37EE0E9F193D5C22C630DEE2AFD22B",
+            ),
+            (
+                "qpdf30.dll",
+                "967E654B9EABB5CBCB5FF1BAB17836ABA1DDD45266CD283890800903FA6CBDD0",
+            ),
+            (
+                "libgcc_s_seh-1.dll",
+                "3776DAE2A0A196651BC9A5F3E79CFDEBCF7A63C7AC522A9B2F9B1604996E1E1B",
+            ),
+            (
+                "libstdc++-6.dll",
+                "D5F362B6956185E24AF7C710AE9ED794AF92FFA325E50A165C26A1A31F35D694",
+            ),
+            (
+                "libwinpthread-1.dll",
+                "7FFFD270273B0E21B3B3D503D4FCCE89D9417893FF5A21B13B99284C138B4646",
+            ),
+        ] {
+            let file = File::open(exe.with_file_name(name))?;
+            let (_, hash) = save::fingerprint(&file).map_err(std::io::Error::other)?;
+            if !hash
+                .iter()
+                .enumerate()
+                .all(|(i, &byte)| u8::from_str_radix(&expected[2 * i..2 * i + 2], 16) == Ok(byte))
+            {
+                return Err(std::io::Error::other("Bundled qpdf integrity check failed"));
+            }
+        }
+        let _ = self.verified.set(exe.to_owned());
+        Ok(())
+    }
+
+    fn limit(&self, bytes: u64) -> Duration {
+        // Allow another second per MiB, up to the input budget.
+        self.timeout + Duration::from_secs(bytes / (1024 * 1024))
     }
 
     // Supply one flag per line via stdin. Neither passwords nor qpdf's raw
@@ -41,6 +89,7 @@ impl Qpdf {
         output: &File,
         progress: &Progress,
         repair: bool,
+        input_size: u64,
     ) -> Result<()> {
         progress.check()?;
         if args.iter().any(|a| a.contains(['\0', '\r', '\n', '\x1a'])) {
@@ -56,6 +105,7 @@ impl Qpdf {
             )
         };
         let exe = self.exe.canonicalize().map_err(unavailable)?;
+        self.verify(&exe).map_err(unavailable)?;
         let mut stderr = tempfile::tempfile()?;
         let mut command = Command::new(&exe);
         command
@@ -82,7 +132,7 @@ impl Qpdf {
                 std::thread::Builder::new().spawn(move || stdin.write_all(input.as_bytes()))?;
             let status = loop {
                 progress.check()?;
-                if start.elapsed() >= self.timeout {
+                if start.elapsed() >= self.limit(input_size) {
                     return Err(AppError::new(
                         ErrorCode::QpdfTimeout,
                         "qpdf exceeded the processing time limit",
@@ -99,7 +149,7 @@ impl Qpdf {
                 Some(3) if repair => sent.map_err(failed),
                 Some(3) => Err(AppError::new(
                     ErrorCode::QpdfWarning,
-                    "qpdf reported PDF warnings. Rewrite discarded.",
+                    "qpdf reported PDF warnings. Rewrite discarded. Offer Repair before retrying.",
                 )),
                 Some(2) => {
                     stderr.rewind()?;
@@ -141,7 +191,9 @@ fn attach(child: &std::process::Child) -> std::io::Result<std::os::windows::io::
         }
         let job = OwnedHandle::from_raw_handle(raw);
         let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        limits.BasicLimitInformation.LimitFlags =
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_JOB_MEMORY;
+        limits.JobMemoryLimit = 1536 * 1024 * 1024;
         if SetInformationJobObject(
             raw,
             JobObjectExtendedLimitInformation,
@@ -167,20 +219,76 @@ mod tests {
             cancelled: Arc::default(),
             send: Arc::new(|_| true),
         };
+        assert_eq!(qpdf.limit(384 << 20), Duration::from_secs(504));
+        let dir = tempfile::tempdir().unwrap();
+        let fake = dir.path().join("qpdf.exe");
+        std::fs::write(&fake, b"tampered").unwrap();
+        assert!(qpdf.verify(&fake).is_err());
         let args = ["--unknown=secret".into()];
-        let err = qpdf.run(&args, &output, &progress, false).unwrap_err();
+        let err = qpdf.run(&args, &output, &progress, false, 0).unwrap_err();
         assert_eq!(err.code, ErrorCode::QpdfFailed);
         assert!(!err.message.contains("secret"));
         qpdf.timeout = Duration::ZERO;
         assert_eq!(
-            qpdf.run(&args, &output, &progress, false).unwrap_err().code,
+            qpdf.run(&args, &output, &progress, false, 0)
+                .unwrap_err()
+                .code,
             ErrorCode::QpdfTimeout
         );
         qpdf.exe = PathBuf::from("absent-qpdf.exe");
         assert_eq!(
-            qpdf.run(&args, &output, &progress, false).unwrap_err().code,
+            qpdf.run(&args, &output, &progress, false, 0)
+                .unwrap_err()
+                .code,
             ErrorCode::QpdfUnavailable
         );
+    }
+
+    #[test]
+    fn cancelled_security_changes_leave_no_output() {
+        crate::engine::tests::with_engine(async |engine, temp| {
+            for (name, options) in [
+                (
+                    "classic",
+                    serde_json::json!({"action":"encrypt","userPassword":"read","ownerPassword":"manage","permissions":{"print":"full","copy":true,"assemble":true,"modify":true,"fillForms":true,"annotate":true}}),
+                ),
+                (
+                    "aes256_owner_only",
+                    serde_json::json!({"action":"decrypt","currentOwnerPassword":"owner"}),
+                ),
+            ] {
+                let path = temp.join(format!("{name}.pdf"));
+                let original = std::fs::read(
+                    Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("../fixtures")
+                        .join(format!("{name}.pdf")),
+                )
+                .unwrap();
+                std::fs::write(&path, &original).unwrap();
+                let id = engine
+                    .open(path.to_string_lossy().into(), None)
+                    .await
+                    .unwrap()
+                    .doc_id;
+                let job = serde_json::from_value(
+                    serde_json::json!({"kind":"rewrite","docId":id,"options":options}),
+                )
+                .unwrap();
+                let err = engine
+                    .run_organize_job(name.into(), job, |p| p.completed < 3)
+                    .await
+                    .unwrap_err();
+                assert_eq!(err.code, ErrorCode::Cancelled);
+                assert_eq!(std::fs::read(&path).unwrap(), original);
+                assert!(
+                    !std::fs::read_dir(temp)
+                        .unwrap()
+                        .flatten()
+                        .any(|f| f.file_name().to_string_lossy().starts_with(".recto-save-"))
+                );
+                engine.close(id).await.unwrap();
+            }
+        });
     }
 
     #[test]

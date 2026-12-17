@@ -115,18 +115,13 @@ impl Qpdf {
             &out,
             progress,
             false,
+            std::fs::metadata(path)?.len(),
         )?;
         out.rewind()?;
         let data: serde_json::Value =
             serde_json::from_reader(out.take(65536)).map_err(save::failed)?;
         let security = &data["encrypt"];
-        require(
-            security["encrypted"] == false
-                || security["ownerpasswordmatched"] == true
-                || security["capabilities"]
-                    .as_object()
-                    .is_some_and(|c| !c.is_empty() && c.values().all(|v| v == true)),
-        )
+        require(security["encrypted"] == false || security["ownerpasswordmatched"] == true)
     }
 }
 
@@ -257,7 +252,13 @@ impl Rewrite {
             temporary(target)?
         };
         args.extend([file_arg(input.path())?, "-".into()]);
-        qpdf.run(&args, out.as_file(), progress, self.repair())?;
+        qpdf.run(
+            &args,
+            out.as_file(),
+            progress,
+            self.repair(),
+            input.as_file().metadata()?.len(),
+        )?;
         out.as_file().sync_all().map_err(save::io_error)?;
         progress.report(3, 4)?;
         let size = out.as_file().metadata()?.len();
@@ -319,7 +320,7 @@ impl Engine {
                 if doc.needs_repair && !repairing {
                     return Err(repair());
                 }
-                if repairing && !doc.needs_repair {
+                if repairing && !doc.needs_repair && !doc.qpdf_warning {
                     return Err(invalid("This document does not require repair"));
                 }
                 if lossy {
@@ -332,6 +333,9 @@ impl Engine {
                     .len()
                     .saturating_add(source.suffix.len as u64);
                 budget(size)?;
+                if !repairing {
+                    doc.editor()?;
+                }
                 let encrypted = source.encrypted;
                 Ok((
                     source,
@@ -349,7 +353,7 @@ impl Engine {
         let candidate = background(move || {
             options.prepare(source, &qpdf, Path::new(&dest), encrypted, &notify)
         })
-        .await?;
+        .await;
         let doc_id = id.clone();
         self.queued_document(id, Request::JobSlice, move |doc| {
             progress.check()?;
@@ -359,6 +363,11 @@ impl Engine {
                     "Document changed during rewrite. Retry the operation.",
                 ));
             }
+            let candidate = candidate.inspect_err(|e| {
+                if e.code == ErrorCode::QpdfWarning {
+                    doc.qpdf_warning = true;
+                }
+            })?;
             let Some(candidate) = candidate else {
                 progress.report(4, 4)?;
                 return Ok(JobResult {
@@ -456,9 +465,6 @@ impl Candidate {
             .into_owned();
         info.dirty = repairing;
         let mut paths = vec![];
-        if !repairing && target == doc.path {
-            doc.editor()?;
-        }
         progress.report(4, 4)?;
         let reader = if repairing {
             let reader = File::open(&temp)?;
@@ -494,6 +500,7 @@ impl Candidate {
         doc.signed = info.signed;
         doc.certified = certified;
         doc.needs_repair = false;
+        doc.qpdf_warning = false;
         doc.permissions = info.permissions;
         doc.reset_geometry(&info.pages);
         let edit = editor.status(0..info.page_count as u32);
@@ -558,7 +565,13 @@ impl Encryption {
             file_arg(path)?,
             "-".into(),
         ];
-        self.qpdf.run(&args, out, &self.progress, false)?;
+        self.qpdf.run(
+            &args,
+            out,
+            &self.progress,
+            false,
+            std::fs::metadata(path)?.len(),
+        )?;
         Ok(self.password.clone())
     }
 }
@@ -600,7 +613,13 @@ impl Source {
             let input = self.materialize(&notify)?;
             let out = NamedTempFile::new()?;
             args.extend([file_arg(input.path())?, "-".into()]);
-            qpdf.run(&args, out.as_file(), &notify, true)?;
+            qpdf.run(
+                &args,
+                out.as_file(),
+                &notify,
+                true,
+                input.as_file().metadata()?.len(),
+            )?;
             budget(current_size.saturating_add(out.as_file().metadata()?.len()))?;
             Ok(out.into_temp_path())
         })
@@ -610,6 +629,7 @@ impl Source {
             .pdfium_op(move |pdfium| {
                 let (doc, normalized) =
                     document::open(pdfium, String::new(), file_arg(&temp)?, password.as_deref())?;
+                require(doc.permissions.copy && doc.permissions.assemble)?;
                 if normalized.is_encrypted != info.is_encrypted
                     || normalized.page_count != info.page_count
                     || normalized.pages.iter().zip(info.pages).any(|(a, b)| {

@@ -86,6 +86,7 @@ fn clean_matrix_preserves_contents_and_security() {
             "aes128",
             "rc4",
             "owner",
+            "aes256_owner_only",
             "mixed",
             "ocg",
             "tree",
@@ -154,7 +155,17 @@ fn clean_matrix_preserves_contents_and_security() {
             common::check_against(&info.path, pw, false, Some((&doc.path, pw)));
             if name == "linearized" {
                 assert!(
-                    fs::read(path)
+                    std::process::Command::new(
+                        Path::new(env!("CARGO_MANIFEST_DIR")).join("vendor/qpdf/qpdf.exe")
+                    )
+                    .arg("--check-linearization")
+                    .arg(&path)
+                    .status()
+                    .unwrap()
+                    .success()
+                );
+                assert!(
+                    fs::read(&path)
                         .unwrap()
                         .windows(11)
                         .any(|s| s == b"/Linearized")
@@ -343,6 +354,16 @@ fn security_requires_owner_and_honors_permissions() {
             .code,
             ErrorCode::InvalidPassword
         );
+        let (_dir2, dest) = open("classic.pdf").await;
+        let merge = json!({"kind":"insertFile","docId":dest.doc_id,"path":doc.path,"password":"read","target":0});
+        assert_eq!(
+            job(merge.clone()).await.unwrap_err().code,
+            ErrorCode::Restricted
+        );
+        let mut authorized = merge;
+        authorized["password"] = json!("manage");
+        job(authorized).await.unwrap();
+        engine().close_document(dest.doc_id, true).await.unwrap();
         options["userPassword"] = json!("next");
         options["ownerPassword"] = json!("next-owner");
         options["permissions"]["copy"] = json!(false);
@@ -628,5 +649,62 @@ fn certification_restrictions_survive_signature_override() {
         assert_eq!(err.code, ErrorCode::Restricted);
         assert_eq!(fs::read(&doc.path).unwrap(), bytes);
         engine().close(doc.doc_id).await.unwrap();
+    })
+}
+
+fn unrestricted() -> Value {
+    json!({"action":"encrypt","userPassword":"read","ownerPassword":"manage","permissions":{"print":"full","copy":true,"assemble":true,"modify":true,"fillForms":true,"annotate":true}})
+}
+
+#[test]
+fn unrestricted_user_cannot_change_security() {
+    block_on(async {
+        let (_dir, doc) = open("classic.pdf").await;
+        rewrite(&doc.doc_id, unrestricted()).await.unwrap();
+        engine().close(doc.doc_id).await.unwrap();
+        let doc = engine().open(doc.path, Some("read".into())).await.unwrap();
+        for action in [unrestricted(), json!({"action":"decrypt"})] {
+            assert_eq!(
+                rewrite(&doc.doc_id, action).await.unwrap_err().code,
+                ErrorCode::Restricted
+            );
+        }
+        rewrite(
+            &doc.doc_id,
+            json!({"action":"decrypt","currentOwnerPassword":"manage"}),
+        )
+        .await
+        .unwrap();
+        engine().close(doc.doc_id).await.unwrap();
+    })
+}
+
+#[test]
+fn warning_enables_repair_without_xref_damage() {
+    block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("warning.pdf");
+        let mut pdf = lopdf::Document::load(fixture("classic.pdf")).unwrap();
+        let id = pdf.add_object(lopdf::Stream::new(
+            lopdf::dictionary! {"Filter"=>"FlateDecode"},
+            b"bad deflate".to_vec(),
+        ));
+        let page = pdf.get_pages()[&1];
+        pdf.get_dictionary_mut(page).unwrap().set("Contents", id);
+        pdf.save(&path).unwrap();
+        let doc = engine()
+            .open(path.to_string_lossy().into(), None)
+            .await
+            .unwrap();
+        assert!(!doc.needs_repair);
+        let err = rewrite(&doc.doc_id, json!({"action":"clean"}))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::QpdfWarning);
+        assert!(err.message.contains("Repair"));
+        rewrite(&doc.doc_id, json!({"action":"repair"}))
+            .await
+            .unwrap();
+        engine().close_document(doc.doc_id, true).await.unwrap();
     })
 }

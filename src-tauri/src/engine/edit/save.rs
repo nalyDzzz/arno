@@ -148,7 +148,7 @@ fn retry<T>(mut op: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     op()
 }
 
-fn fingerprint(mut file: &File) -> Result<(u64, sha2::digest::Output<Sha256>)> {
+pub(super) fn fingerprint(mut file: &File) -> Result<(u64, sha2::digest::Output<Sha256>)> {
     use std::io::Seek;
     file.rewind().map_err(failed)?;
     let mut digest = Sha256::new();
