@@ -37,7 +37,7 @@ On Windows the engine allows shared reads only. Another program cannot overwrite
 
 Link and outline URI actions are limited to `http`, `https` and `mailto`. The UI must still confirm external navigation.
 
-Rust request panics are caught on the worker. The request fails with `internal`, and the affected document and its searches are discarded. A disconnected engine reports `engineUnavailable` and requires a restart. Native faults cannot be recovered by Rust unwinding. On main webview load, the app queues closure of all documents and cancellation of all searches before the new UI submits work.
+Rust request panics are caught on the worker. The request fails with internal after dirty-document recovery and closure. A failed recovery returns saveFailed and retains the document for retry. A disconnected engine reports `engineUnavailable` and requires a restart. Native faults cannot be recovered by Rust unwinding. On main webview load, the app queues closure of all documents and cancellation of all searches before the new UI submits work.
 
 If one engine thread is ever too slow, the planned extension is N engine threads, each with its own `Pdfium` binding and its own copy of the document opened read-only for rendering. Not before measurements say so.
 
@@ -181,6 +181,10 @@ getEditState(docId): EditResult
 undo(docId): EditResult
 redo(docId): EditResult
 closeDocument(docId, force?: boolean): void
+event "close-requested": { docIds: DocId[], requestId: string }
+onCloseRequested(handler): Promise<UnlistenFn>
+confirmWindowClose(requestId: string): Promise<void>
+listRecoveryFiles(): Promise<string[]>
 saveDocument(docId): SaveResult
 saveDocumentAs(docId, path: string, options?: { incremental: boolean }): SaveResult
 interface SaveResult extends EditResult { path: string; fileName: string; fileSize: number }
@@ -242,7 +246,8 @@ publishing it. No PDF objects or file handles cross the engine boundary.
 - Save writes and syncs a temporary file in the destination directory, checks the page tree and opens the candidate with PDFium. Windows uses a hidden .recto-save- temporary file, removes stale files older than a day, and uses ReplaceFileW for existing destinations or a non-overwriting move for new ones. Keep the preview on a delete-sharing source reader while releasing the locks. Retry transient sharing failures briefly. After replacement, reacquire the read lock and verify the length and SHA-256 before marking clean. A failed verification keeps the dirty preview for Save As. A failed replacement leaves the original path and save point unchanged. Incremental saves preserve history. Stream the locked prefix and reuse the exact preview suffix. Re-read the candidate with lopdf and PDFium before replacement. Reject xref recovery by either parser. On first edit a private throwaway revision assigns distinct page sizes to prove PDFium and lopdf agree on every page object, including untyped leaves.
 - Annotations have a normal Form XObject with local resources. Keep strokes and arrowheads inside the supplied rect. Text notes explicitly use NoRotate and NoZoom with a top-left anchor. PNG stamps use an RGB image and an optional grayscale soft mask. Inputs are limited to 8 MiB and 4,194,304 pixels.
 - FreeText and text/choice widget appearances use Helvetica with WinAnsi encoding. Unsupported glyphs return unsupportedCharacters with the offending code points. Form appearances use Helvetica advances, inherited DA and Q, rotation, auto size, wrapping and comb spacing. Refresh all affected widgets before clearing NeedAppearances. Flatten refuses clipped or unrepresentable values and skips signature fields. Comment strings can carry Unicode. Radio and checkbox widgets select existing named appearances or receive a fallback. Multi-select lists, pushbuttons and certificate fields are read-only. Form JavaScript is not run. Flattening paints normal appearances into page resources and removes the affected fields from the form hierarchy. Missing appearances that cannot be regenerated fail the operation.
-- Use closeDocument for document tabs. Main-webview reload and process exit remain destructive lifecycle boundaries. The shell needs to prompt before those events when a document is dirty.
+- Use closeDocument for tabs. Main-window close is intercepted on the engine queue. Clean windows close directly. For dirty documents the shell receives close-requested, can cancel by ignoring it, save and close, or explicitly discard via confirmWindowClose. A requestId is valid only for that prompt and the dirty revisions shown. Stale requests return unsavedChanges. Browser accelerators are disabled on release WebView2 windows.
+- On main-webview reload or a caught document panic, sync and verify the last published incremental revision under the app data recovery directory before discarding any dirty document. Failed copies stay in memory for retry via listRecoveryFiles. Open any returned absolute path with openDocument and restore with Save As. Encrypted copies require the original password. Recovery does not cover native crashes or power loss.
 
 ## UI
 

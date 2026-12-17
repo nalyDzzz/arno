@@ -276,7 +276,7 @@ impl Editor {
         } else {
             out.write_all(base).map_err(io_error)?;
         }
-        if self.state != self.saved {
+        if self.published != self.saved {
             out.write_all(&self.suffix).map_err(io_error)?;
         }
         out.sync_all().map_err(io_error)
@@ -284,6 +284,55 @@ impl Editor {
 }
 
 impl Document {
+    fn verify_candidate(&self, path: &Path) -> Result<IncrementalDocument> {
+        let editor = self
+            .editor
+            .as_ref()
+            .ok_or_else(|| failed("Missing edit state"))?;
+        let bytes = std::fs::read(path).map_err(io_error)?;
+        let password = self.password.as_deref();
+        let (file, pages) = Editor::parse(bytes, password, editor.pages.len()).map_err(failed)?;
+        if pages != editor.pages {
+            return Err(failed("Save changed the page tree"));
+        }
+        let pdf = self
+            .pdfium
+            .load_pdf_from_reader(File::open(path).map_err(io_error)?, password)
+            .map_err(failed)?;
+        if !super::super::document::valid_xref(&pdf) || pdf.pages().len() as usize != pages.len() {
+            return Err(failed("Failed to verify saved pages"));
+        }
+        Ok(file)
+    }
+
+    // Use the last published suffix, even during unwinding of a later edit.
+    // Never serialize a half-swapped object graph or use a failed page handle.
+    pub(in crate::engine) fn recover(&self, dir: &Path) -> Result<()> {
+        let Some(editor) = self.editor.as_ref().filter(|_| self.dirty()) else {
+            return Ok(());
+        };
+        std::fs::create_dir_all(dir).map_err(io_error)?;
+        let name = Path::new(&self.path)
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .chars()
+            .take(60)
+            .collect::<String>();
+        let mut tmp = tempfile::Builder::new()
+            .prefix(&format!("Recto-recovery-{name}-"))
+            .rand_bytes(16)
+            .suffix(".tmp")
+            .tempfile_in(dir)
+            .map_err(io_error)?;
+        editor.write_candidate(tmp.as_file_mut())?;
+        self.verify_candidate(tmp.path())?;
+        let destination = tmp.path().with_extension("pdf");
+        tmp.persist_noclobber(destination)
+            .map_err(|e| failed(e.error))?;
+        Ok(())
+    }
+
     fn save(&mut self, path: String, incremental: bool) -> Result<SaveResult> {
         if !incremental {
             return Err(unsupported(
@@ -320,29 +369,18 @@ impl Document {
             _ => {}
         }
         self.editor()?;
-        let editor = self.editor.as_mut().unwrap();
+        let editor = self.editor.as_ref().unwrap();
         let mut temp = temporary(target)?;
         editor.write_candidate(temp.as_file_mut())?;
-        let bytes = std::fs::read(temp.path()).map_err(io_error)?;
-        let file_size = bytes.len() as u64;
+        let file = self.verify_candidate(temp.path())?;
+        let file_size = file.get_prev_documents_bytes().len() as u64;
         let password = self.password.as_deref();
-        let (file, pages) = Editor::parse(bytes, password, editor.pages.len()).map_err(failed)?;
-        if pages != editor.pages {
-            return Err(failed("Save changed the page tree"));
-        }
-        let pdf = self
-            .pdfium
-            .load_pdf_from_reader(File::open(temp.path()).map_err(io_error)?, password)
-            .map_err(failed)?;
-        if !super::super::document::valid_xref(&pdf) || pdf.pages().len() as usize != pages.len() {
-            return Err(failed("Failed to verify saved pages"));
-        }
+        let editor = self.editor.as_ref().unwrap();
         if editor.lock.is_none() && target == Path::new(&self.path) {
             return Err(failed("Source lock lost. Use Save As to another file."));
         }
         // ReplaceFileW requires exclusive access to the replacement. Keep
         // the live preview backed by the old source with delete sharing.
-        drop(pdf);
         if editor.lock.is_some() {
             let editor = self.editor.as_ref().unwrap();
             self.pdf = editor.shared_reader(self)?;

@@ -16,11 +16,14 @@ fn main() {
             startup::initialize(app).unwrap_or_else(|message| startup::fatal(&message));
             Ok(())
         })
+        .on_window_event(commands::edit::guard_close)
         .register_asynchronous_uri_scheme_protocol("recto", commands::render::handle)
         .invoke_handler(tauri::generate_handler![
             commands::launch::take_launch_paths,
             commands::open_document,
             commands::close_document,
+            commands::edit::confirm_window_close,
+            commands::edit::list_recovery_files,
             commands::edit::list_form_fields,
             commands::edit::set_form_value,
             commands::edit::reset_form,

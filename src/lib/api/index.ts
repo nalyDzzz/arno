@@ -4,6 +4,7 @@ import {
   convertFileSrc,
   invoke as tauriInvoke,
 } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { errorCodes } from "./types";
 import type {
@@ -16,6 +17,7 @@ import type {
   SaveResult,
   SaveOptions,
   DocId,
+  CloseRequest,
   DocumentInfo,
   OutlineItem,
   PageLink,
@@ -68,6 +70,22 @@ export function choosePdf() {
 
 export function openDocument(path: string, password?: string) {
   return invoke<DocumentInfo>("openDocument", { path, password });
+}
+
+/** Cancel by ignoring the request. Confirm only after the user has decided. */
+export function onCloseRequested(handle: (request: CloseRequest) => void) {
+  return normalized(() =>
+    listen<CloseRequest>("close-requested", (event) => handle(event.payload)),
+  );
+}
+
+export function confirmWindowClose(requestId: string) {
+  return invoke<void>("confirmWindowClose", { requestId });
+}
+
+/** Open a selected recovery copy via openDocument, then Save As. */
+export function listRecoveryFiles() {
+  return invoke<string[]>("listRecoveryFiles", {});
 }
 
 export function closeDocument(docId: DocId, force = false) {

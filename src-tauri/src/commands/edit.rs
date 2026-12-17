@@ -127,3 +127,39 @@ pub async fn flatten_form(
 ) -> Result<EditResult, AppError> {
     engine.flatten_form(doc_id, page_index).await
 }
+
+pub fn guard_close(window: &tauri::Window, event: &tauri::WindowEvent) {
+    use tauri::{Emitter, Manager};
+    if window.label() == "main"
+        && let tauri::WindowEvent::CloseRequested { api, .. } = event
+    {
+        api.prevent_close();
+        let window = window.clone();
+        tauri::async_runtime::spawn(async move {
+            match window.state::<Engine>().request_window_close(None).await {
+                Ok(None) => {
+                    let _ = window.destroy();
+                }
+                Ok(Some(prompt)) => {
+                    let _ = window.emit("close-requested", prompt);
+                }
+                Err(e) => eprintln!("Unable to check for unsaved documents: {e}"),
+            }
+        });
+    }
+}
+
+#[tauri::command(rename = "confirmWindowClose")]
+pub async fn confirm_window_close(
+    window: tauri::Window,
+    engine: State<'_, Engine>,
+    request_id: String,
+) -> Result<(), AppError> {
+    engine.request_window_close(Some(request_id)).await?;
+    window.destroy().map_err(AppError::internal)
+}
+
+#[tauri::command(rename = "listRecoveryFiles")]
+pub async fn list_recovery_files(engine: State<'_, Engine>) -> Result<Vec<String>, AppError> {
+    engine.list_recovery_files().await
+}

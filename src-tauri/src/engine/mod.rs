@@ -5,6 +5,8 @@ pub use edit::{
     Annotation, AnnotationPatch, EditResult, FieldKind, FormField, FormOption, NewAnnotation,
     PageRevision, SaveOptions, SaveResult,
 };
+mod lifecycle;
+pub use lifecycle::CloseRequest;
 mod geometry;
 mod navigation;
 mod render;
@@ -95,6 +97,13 @@ pub struct Engine {
 
 impl Engine {
     pub fn start(resources: PathBuf) -> Result<Self, AppError> {
+        let dir = std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join("Recto/recovery");
+        Self::start_with_recovery(resources, dir)
+    }
+    pub fn start_with_recovery(resources: PathBuf, recovery: PathBuf) -> Result<Self, AppError> {
         let library = resources.join("pdfium/bin/pdfium.dll");
         #[cfg(debug_assertions)]
         let library = if library.is_file() {
@@ -122,7 +131,7 @@ impl Engine {
                 // Exactly one binding per process. Documents borrow it until closed on this thread.
                 let pdfium = Box::leak(Box::new(Pdfium::new(bindings)));
                 let _ = started.send(Ok(()));
-                run(pdfium, receiver, &worker_generations);
+                run(pdfium, receiver, &worker_generations, recovery);
             })?;
         ready.recv().map_err(AppError::internal)??;
         Ok(Self {
@@ -282,7 +291,11 @@ impl Engine {
     }
 }
 
+type Prompt = (String, Vec<(DocId, u64)>);
 struct Worker<'a> {
+    prompt: Option<Prompt>,
+    recovery: PathBuf,
+    pending: std::collections::BTreeSet<DocId>,
     pdfium: &'static Pdfium,
     documents: HashMap<DocId, document::Document>,
     generations: &'a Generations,
@@ -290,8 +303,16 @@ struct Worker<'a> {
     next_id: u64,
 }
 
-fn run(pdfium: &'static Pdfium, receiver: mpsc::Receiver<Request>, generations: &Generations) {
+fn run(
+    pdfium: &'static Pdfium,
+    receiver: mpsc::Receiver<Request>,
+    generations: &Generations,
+    recovery: PathBuf,
+) {
     let mut worker = Worker {
+        prompt: None,
+        recovery,
+        pending: Default::default(),
         pdfium,
         documents: HashMap::new(),
         generations,
@@ -310,6 +331,7 @@ impl Worker<'_> {
     }
 
     fn close(&mut self, id: &str) -> Result<(), AppError> {
+        self.pending.remove(id);
         self.generations.remove(id);
         self.scheduler.cancel_searches(|job| job.doc_id == id);
         self.documents
@@ -325,11 +347,26 @@ impl Worker<'_> {
         id: Option<&str>,
         operation: impl FnOnce(&mut Self) -> Result<T, AppError>,
     ) -> Result<T, AppError> {
+        if id.is_some_and(|id| self.pending.contains(id)) {
+            return Err(AppError::new(
+                crate::error::ErrorCode::SaveFailed,
+                "Document awaiting recovery. Check available disk space and retry listRecoveryFiles.",
+            ));
+        }
         match catch_unwind(AssertUnwindSafe(|| operation(self))) {
             Ok(result) => result,
             Err(_) => {
-                if let Some(id) = id {
-                    let _ = catch_unwind(AssertUnwindSafe(|| self.close(id)));
+                if let Some(id) = id
+                    && !matches!(
+                        catch_unwind(AssertUnwindSafe(|| self.recover_and_close(id))),
+                        Ok(Ok(()))
+                    )
+                {
+                    self.pending.insert(id.to_string());
+                    return Err(AppError::new(
+                        crate::error::ErrorCode::SaveFailed,
+                        "Panic recovery failed. Document retained for retry.",
+                    ));
                 }
                 Err(AppError::internal("PDF engine request failed"))
             }
@@ -396,8 +433,14 @@ impl Worker<'_> {
                 }));
             }
             Request::CloseAll => {
+                self.prompt = None;
                 for id in self.documents.keys().cloned().collect::<Vec<_>>() {
-                    let _ = self.guarded(Some(&id), |worker| worker.close(&id));
+                    if !matches!(
+                        catch_unwind(AssertUnwindSafe(|| self.recover_and_close(&id))),
+                        Ok(Ok(()))
+                    ) {
+                        self.pending.insert(id);
+                    }
                 }
             }
             Request::StartSearch {
@@ -486,6 +529,9 @@ impl Worker<'_> {
 }
 
 #[cfg(test)]
+#[path = "../../tests/common/mod.rs"]
+mod common;
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::error::ErrorCode;
@@ -509,7 +555,9 @@ mod tests {
     fn panic_is_isolated_and_reload_cancels_search_and_closes_all() {
         block_on(async {
             let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-            let engine = Engine::start(root.join("vendor")).unwrap();
+            let temp = tempfile::tempdir().unwrap();
+            let dir = temp.path().join("recovery");
+            let engine = Engine::start_with_recovery(root.join("vendor"), dir.clone()).unwrap();
             let open = || {
                 engine.open(
                     root.join("../fixtures/text.pdf")
@@ -563,6 +611,117 @@ mod tests {
                 );
             }
             engine.close(open().await.unwrap().doc_id).await.unwrap();
+
+            let square = || NewAnnotation {
+                subtype: "Square".into(),
+                props: AnnotationPatch {
+                    rect: Some(Rect {
+                        x: 20.,
+                        y: 20.,
+                        width: 20.,
+                        height: 20.,
+                    }),
+                    ..Default::default()
+                },
+            };
+            let a = open().await.unwrap().doc_id;
+            let b = open().await.unwrap().doc_id;
+            engine.list_annotations(a.clone(), 0).await.unwrap();
+            engine.list_form_fields(a.clone(), 0).await.unwrap();
+            engine
+                .document(a.clone(), |doc| {
+                    assert!(doc.editor.is_none());
+                    Ok(())
+                })
+                .await
+                .unwrap();
+            for id in [&a, &b] {
+                engine
+                    .create_annotation(id.clone(), 0, square())
+                    .await
+                    .unwrap();
+            }
+            let prompt =
+                serde_json::to_value(engine.request_window_close(None).await.unwrap()).unwrap();
+            assert_eq!(prompt["docIds"].as_array().unwrap().len(), 2);
+            engine
+                .create_annotation(a.clone(), 0, square())
+                .await
+                .unwrap();
+            let stale = prompt["requestId"].as_str().unwrap().to_string();
+            assert_eq!(
+                engine
+                    .request_window_close(Some(stale))
+                    .await
+                    .unwrap_err()
+                    .code,
+                ErrorCode::UnsavedChanges
+            );
+            let error = engine
+                .request(|reply| Request::Panic {
+                    doc_id: a.clone(),
+                    reply,
+                })
+                .await
+                .unwrap_err();
+            assert_eq!(error.code, ErrorCode::Internal);
+            let files = engine.list_recovery_files().await.unwrap();
+            assert_eq!(files.len(), 1);
+            common::check(&files[0], "", false);
+            let recovered = engine.open(files[0].clone(), None).await.unwrap();
+            assert_eq!(
+                engine
+                    .list_annotations(recovered.doc_id.clone(), 0)
+                    .await
+                    .unwrap()
+                    .len(),
+                2
+            );
+            engine.close(recovered.doc_id).await.unwrap();
+            // A failed disk write must leave the editor available for retry.
+            let moved = temp.path().join("saved");
+            std::fs::rename(&dir, &moved).unwrap();
+            std::fs::write(&dir, b"blocked").unwrap();
+            engine.close_all().unwrap();
+            assert_eq!(
+                engine.list_recovery_files().await.unwrap_err().code,
+                ErrorCode::SaveFailed
+            );
+            std::fs::remove_file(&dir).unwrap();
+            let files = engine.list_recovery_files().await.unwrap();
+            assert_eq!(files.len(), 1);
+            common::check(&files[0], "", false);
+            let recovered = engine.open(files[0].clone(), None).await.unwrap();
+            assert_eq!(
+                engine
+                    .list_annotations(recovered.doc_id.clone(), 0)
+                    .await
+                    .unwrap()
+                    .len(),
+                1
+            );
+            engine
+                .create_annotation(recovered.doc_id.clone(), 0, square())
+                .await
+                .unwrap();
+            let prompt =
+                serde_json::to_value(engine.request_window_close(None).await.unwrap()).unwrap();
+            assert!(
+                engine
+                    .request_window_close(Some(prompt["requestId"].as_str().unwrap().into()))
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+            assert_eq!(
+                engine
+                    .get_edit_state(recovered.doc_id)
+                    .await
+                    .unwrap_err()
+                    .code,
+                ErrorCode::DocNotFound
+            );
+            assert!(engine.request_window_close(None).await.unwrap().is_none());
         });
     }
 }

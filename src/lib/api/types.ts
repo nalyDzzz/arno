@@ -28,6 +28,11 @@ export interface AppError {
   code: ErrorCode;
   message: string;
 }
+export interface CloseRequest {
+  docIds: DocId[];
+  requestId: string;
+}
+
 export interface PageInfo {
   width: number;
   height: number;
@@ -154,6 +159,7 @@ export interface EditResult {
   annotationId?: string;
 }
 export interface SaveOptions {
+  /** Defaults to true. Full rewrites return unsupported in phase 2. */
   incremental: boolean;
 }
 export interface SaveResult extends EditResult {

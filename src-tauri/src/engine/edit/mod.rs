@@ -147,6 +147,7 @@ pub(super) struct Editor {
     pages: Vec<ObjectId>,
     lock: Option<File>,
     suffix: std::sync::Arc<[u8]>,
+    published: u64,
     undo: Vec<Change>,
     redo: Vec<Change>,
     revisions: BTreeMap<u32, u64>,
@@ -239,6 +240,7 @@ impl Editor {
             pages,
             lock: Some(lock),
             suffix: Default::default(),
+            published: 0,
             undo: vec![],
             redo: vec![],
             revisions: BTreeMap::new(),
@@ -387,7 +389,13 @@ impl Document {
         Ok(self.editor.as_ref().unwrap())
     }
     pub(super) fn dirty(&self) -> bool {
-        self.editor.as_ref().is_some_and(|e| e.saved != e.state)
+        self.dirty_revision().is_some()
+    }
+    pub(super) fn dirty_revision(&self) -> Option<u64> {
+        self.editor
+            .as_ref()
+            .filter(|e| e.saved != e.published)
+            .map(|e| e.published)
     }
     fn geometry(&self, page: u32) -> Result<Display> {
         Ok(*self.display(page, &self.page(page)?)?)
@@ -433,6 +441,7 @@ impl Document {
         match preview {
             Ok((pdf, bytes)) => {
                 editor.suffix = bytes;
+                editor.published = editor.state;
                 self.pdf = pdf;
             }
             Err(error) => {

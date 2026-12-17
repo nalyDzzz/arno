@@ -16,7 +16,12 @@ pub fn initialize(app: &tauri::App) -> Result<(), String> {
         .path()
         .resource_dir()
         .map_err(|e| format!("Cannot locate Recto's resources.\n\n{e}"))?;
-    let engine = Engine::start(resources).map_err(|e| {
+    let recovery = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Cannot locate application data: {e}"))?
+        .join("recovery");
+    let engine = Engine::start_with_recovery(resources, recovery).map_err(|e| {
         format!("Recto could not load PDFium. Reinstall Recto to restore pdfium.dll.\n\n{e}")
     })?;
     app.manage(engine);
@@ -28,7 +33,11 @@ pub fn initialize(app: &tauri::App) -> Result<(), String> {
         .find(|window| window.label == "main")
         .ok_or("The main window configuration is missing.")?;
     WebviewWindowBuilder::from_config(app, config)
-        .and_then(|builder| builder.build())
+        .and_then(|builder| {
+            #[cfg(windows)]
+            let builder=builder.browser_accelerator_keys(cfg!(debug_assertions));
+            builder.build()
+        })
         .map_err(|e| {
             format!("Recto could not open its window. Install or repair the Microsoft Edge WebView2 Runtime and try again.\n\n{e}")
         })?;
