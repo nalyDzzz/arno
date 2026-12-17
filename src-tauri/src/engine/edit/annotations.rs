@@ -98,14 +98,18 @@ pub(super) fn color(data: &[f32]) -> [u8; 3] {
 }
 
 pub(super) fn default_style(da: &str) -> (Option<f32>, Option<[u8; 3]>) {
+    graphics_style(da, false)
+}
+
+pub(super) fn graphics_style(da: &str, stroke: bool) -> (Option<f32>, Option<[u8; 3]>) {
     let mut font = None;
     let mut rgb = None;
     let tokens = da.split_ascii_whitespace().collect::<Vec<_>>();
     for (i, &op) in tokens.iter().enumerate() {
-        let count = match op {
-            "Tf" | "g" => 1,
-            "rg" => 3,
-            "k" => 4,
+        let count = match (stroke, op) {
+            (false, "Tf" | "g") | (true, "w" | "G") => 1,
+            (false, "rg") | (true, "RG") => 3,
+            (false, "k") | (true, "K") => 4,
             _ => continue,
         };
         if i < count {
@@ -121,7 +125,7 @@ pub(super) fn default_style(da: &str) -> (Option<f32>, Option<[u8; 3]>) {
         if !data.iter().all(|v| v.is_finite()) {
             continue;
         }
-        if op == "Tf" {
+        if op == "Tf" || op == "w" {
             font = Some(data[0]);
         } else {
             rgb = Some(color(&data));
@@ -239,7 +243,7 @@ fn to_array(display: Display, points: impl IntoIterator<Item = Point>) -> Vec<Ob
 }
 
 impl Annotation {
-    fn patch(&mut self, patch: AnnotationPatch) -> Result<()> {
+    fn patch(&mut self, patch: AnnotationPatch, foreign: bool) -> Result<()> {
         let r = patch.rect.unwrap_or(self.rect);
         if !valid_rect(r) {
             return Err(invalid("Invalid annotation rectangle"));
@@ -295,9 +299,10 @@ impl Annotation {
             self.in_reply_to = Some(s);
         }
         self.modified = date();
-        if !(0.0..=1.).contains(&self.opacity)
-            || !(0.05..=200.).contains(&self.stroke_width)
-            || !(1.0..=1000.).contains(&self.font_size)
+        if !foreign
+            && (!(0.0..=1.).contains(&self.opacity)
+                || !(0.05..=200.).contains(&self.stroke_width)
+                || !(1.0..=1000.).contains(&self.font_size))
             || self.contents.len() > 65536
             || self.author.len() > 4096
             || self.icon.len() > 128
@@ -334,10 +339,11 @@ impl Annotation {
                     y: r.y + r.height,
                 },
             ]);
-            if self
-                .line_endings
-                .iter()
-                .any(|s| !matches!(s.as_str(), "None" | "OpenArrow" | "ClosedArrow"))
+            if !foreign
+                && self
+                    .line_endings
+                    .iter()
+                    .any(|s| !matches!(s.as_str(), "None" | "OpenArrow" | "ClosedArrow"))
             {
                 return Err(unsupported_annotation());
             }
@@ -546,6 +552,16 @@ impl Document {
                 && (!dict.has(b"RctStyle")
                     || dict.has(b"RC")
                     || dict.has(b"IC")
+                    || editor
+                        .get(&dict, b"BS")
+                        .and_then(|o| o.as_dict().ok())
+                        .is_some_and(|bs| {
+                            bs.has(b"D")
+                                || bs
+                                    .get(b"S")
+                                    .and_then(Object::as_name)
+                                    .is_ok_and(|s| s != b"S")
+                        })
                     || (a.subtype == "Stamp" && !dict.has(b"RectoImage")));
             if foreign
                 && (patch.color.is_some()
@@ -566,7 +582,7 @@ impl Document {
             let author = patch.author.is_some();
             let contents = patch.contents.is_some();
             let png = patch.image_png.take();
-            a.patch(patch)?;
+            a.patch(patch, foreign)?;
             if let Some(reply) = &a.in_reply_to
                 && (!dict.has(b"IRT") || patch_reply)
             {

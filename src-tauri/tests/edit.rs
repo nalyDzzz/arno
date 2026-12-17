@@ -933,6 +933,8 @@ fn imported_styles_appearances_and_thread_removal() {
         let list = annotations(&id, 0).await;
         assert_eq!(list[0].color, [255, 0, 0]);
         assert_eq!(list[0].font_size, 24.);
+        assert_eq!(list[1].color, [0, 0, 255]);
+        assert_eq!(list[1].stroke_width, 3.);
         for a in list
             .iter()
             .filter(|a| a.subtype == "Square" || a.subtype == "FreeText")
@@ -1245,5 +1247,68 @@ fn certification_limits_changes_even_when_signed_bytes_are_preserved() {
         e.save_document(id.clone()).await.unwrap();
         check(&path, "", true);
         e.close(id).await.unwrap();
+    })
+}
+
+#[test]
+fn large_ink_hits_byte_budget_before_step_cap_and_reuses_appearance() {
+    block_on(async {
+        let e = engine();
+        let (_dir, path) = copy("classic.pdf");
+        let id = open(&path).await;
+        let mut ink = annotation("Ink");
+        ink.props.ink_paths = Some(vec![
+            (0..20_000)
+                .map(|i| Point {
+                    x: 100. + (i % 400) as f32,
+                    y: 100. + (i / 400) as f32,
+                })
+                .collect(),
+        ]);
+        let key = e
+            .create_annotation(id.clone(), 0, ink)
+            .await
+            .unwrap()
+            .annotation_id
+            .unwrap();
+        let stream_id = || {
+            let pdf = lopdf::Document::load(&path).unwrap();
+            widget_dict(&pdf, 0)
+                .get(b"AP")
+                .unwrap()
+                .as_dict()
+                .unwrap()
+                .get(b"N")
+                .unwrap()
+                .as_reference()
+                .unwrap()
+        };
+        save(e, &id, "").await;
+        let ap = stream_id();
+        for i in 0..16 {
+            e.update_annotation(
+                id.clone(),
+                0,
+                key.clone(),
+                AnnotationPatch {
+                    rect: Some(Rect {
+                        x: 100. + (i % 2) as f32,
+                        ..rect()
+                    }),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        }
+        save(e, &id, "").await;
+        assert_eq!(stream_id(), ap);
+        let mut n = 0;
+        while e.get_edit_state(id.clone()).await.unwrap().can_undo {
+            e.undo(id.clone()).await.unwrap();
+            n += 1;
+        }
+        assert!((1..16).contains(&n), "undo count {n}");
+        e.close_document(id, true).await.unwrap();
     })
 }

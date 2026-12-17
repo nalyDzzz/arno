@@ -156,8 +156,21 @@ impl Handle<'_> {
             api.FPDFAnnot_GetColor(a, 0, &mut r, &mut g, &mut b, &mut alpha);
             let (mut h, mut v, mut width) = (0., 0., 1.);
             api.FPDFAnnot_GetBorder(a, &mut h, &mut v, &mut width);
+            let style = self.string("RctStyle");
+            if style.is_empty() && matches!(subtype.as_str(), "Square" | "Circle" | "Line") {
+                // PDFium declines GetColor for annotations with an AP.
+                // Report a simple stroke when its operators are available.
+                let ap = wide(|p, n| api.FPDFAnnot_GetAP(a, 0, p, n));
+                let (pen, stroke) = annotations::graphics_style(&ap, true);
+                if let Some(rgb) = stroke {
+                    [r, g, b] = rgb.map(u32::from);
+                }
+                if let Some(pen) = pen {
+                    width = pen;
+                }
+            }
             let (color, stroke_width, line_endings): ([u8; 3], f32, [String; 2]) =
-                serde_json::from_str(&self.string("RctStyle")).unwrap_or((
+                serde_json::from_str(&style).unwrap_or((
                     [r as u8, g as u8, b as u8],
                     width,
                     ["None".into(), "None".into()],

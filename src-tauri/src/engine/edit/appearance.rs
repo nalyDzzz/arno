@@ -191,7 +191,7 @@ pub(super) fn store(
         .map_err(|e| invalid(format!("Appearance compression failed: {e}")))?;
     // Reuse private streams only. Imported objects can have other owners.
     if let Some(key) = flatten::selected(editor, d)
-        && key.0 > editor.file.get_prev_documents().max_id
+        && key.0 > editor.original_max
         && d.get(b"RectoSource").and_then(Object::as_reference).ok() != Some(key)
         && editor.object(key).is_some_and(|o| o.as_stream().is_ok())
     {

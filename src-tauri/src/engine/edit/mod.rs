@@ -145,6 +145,7 @@ impl Change {
 pub(super) struct Editor {
     file: IncrementalDocument,
     ids: BTreeMap<(u32, ObjectId), String>,
+    original_max: u32,
     pages: Vec<ObjectId>,
     lock: Option<File>,
     suffix: std::sync::Arc<[u8]>,
@@ -249,6 +250,7 @@ impl Editor {
             doc.pdf.pages().len() as usize,
         )?;
         let mut editor = Self {
+            original_max: file.get_prev_documents().max_id,
             file,
             ids: BTreeMap::new(),
             pages,
