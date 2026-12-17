@@ -270,6 +270,7 @@ function MoreMenu({ hasDocument }: { hasDocument: boolean }) {
       shortcut: "Ctrl+/",
       onSelect: () => runCommand("shortcutsSheet"),
     },
+    { id: "about", label: "About Recto", onSelect: () => runCommand("about") },
   ];
   return (
     <>
