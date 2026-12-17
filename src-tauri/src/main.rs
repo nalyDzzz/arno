@@ -13,6 +13,7 @@ fn main() {
             app.manage(Engine::start(app.path().resource_dir()?)?);
             Ok(())
         })
+        .register_asynchronous_uri_scheme_protocol("recto", commands::render::handle)
         .invoke_handler(tauri::generate_handler![
             commands::open_document,
             commands::close_document

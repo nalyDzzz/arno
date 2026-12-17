@@ -18,3 +18,5 @@ pub async fn open_document(
 pub async fn close_document(engine: State<'_, Engine>, doc_id: DocId) -> Result<(), AppError> {
     engine.close(doc_id).await
 }
+
+pub mod render;
