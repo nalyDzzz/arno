@@ -4,7 +4,7 @@ A lightweight, open-source PDF reader and editor for people who are tired of pay
 
 Recto aims to cover what most people actually use Adobe Acrobat for (reading, annotating, filling and signing forms, organizing pages, redacting, OCR, and an optional AI assistant) in a desktop app that installs in tens of megabytes, not gigabytes. Every feature is free. There is no paid tier.
 
-> **Status:** pre-alpha, under active development. Windows first; macOS and Linux later.
+> **Status** — Windows x64 foundation. Open a PDF, enter a password if prompted and scroll through fit-width pages. Editing and advanced reader features are planned.
 
 ## Planned features
 
@@ -24,13 +24,35 @@ See [docs/ROADMAP.md](docs/ROADMAP.md) for detail and [docs/ARCHITECTURE.md](doc
 
 ## Development
 
-Requirements: Rust (stable, MSVC toolchain on Windows), Node.js 22+, pnpm, and WebView2 (preinstalled on Windows 11).
+Use Windows 11 x64 with WebView2, rustup and the MSVC C++ build tools with a Windows SDK.
+The repo pins Rust 1.99.0, including rustfmt and Clippy. Use Node.js 24 and pnpm 11.
+The PDFium fetcher uses Windows PowerShell, curl.exe and tar.exe.
 
 ```powershell
-pnpm install
-pnpm fetch-pdfium      # downloads the pinned PDFium build into src-tauri/vendor/
+pnpm install --frozen-lockfile
+pnpm fetch-pdfium      # once, and after a PDFium pin change
 pnpm tauri dev
 ```
+
+Choose **Open** and select `fixtures/text.pdf`. The password for `fixtures/password.pdf`
+is `recto`. The checked-in PDFs are enough to run the tests. To regenerate them, install
+`fixtures/requirements.txt` in a Python 3.12 virtual environment and run
+`python fixtures/generate.py`. Encryption generates fresh salts.
+
+```powershell
+pnpm typecheck
+pnpm lint
+pnpm test
+cargo fmt --manifest-path src-tauri/Cargo.toml --check
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+cargo test --manifest-path src-tauri/Cargo.toml
+pnpm tauri build
+```
+
+Find the per-user NSIS installer in `src-tauri/target/release/bundle/nsis/`.
+WebView2 must be present on the target machine. The installer includes the pinned
+PDFium DLL and its license files. For the optional WebView2 benchmark, see
+[Rendering transport](docs/ARCHITECTURE.md#rendering-transport).
 
 Contributor conventions are in [AGENTS.md](AGENTS.md).
 
@@ -38,4 +60,4 @@ Contributor conventions are in [AGENTS.md](AGENTS.md).
 
 Recto is free software under the [GNU General Public License v3.0 or later](LICENSE). Anyone may use, study, change and share it; distributed modifications must stay under the same license.
 
-Third-party components keep their own licenses (PDFium is BSD-3-Clause). See `THIRD_PARTY_NOTICES.md` once it exists.
+Third-party components keep their own licenses (PDFium is BSD-3-Clause). See [third-party notices](THIRD_PARTY_NOTICES.md).

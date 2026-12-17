@@ -17,10 +17,38 @@ For source builds these files are in `src-tauri/vendor/pdfium/` after `pnpm fetc
 
 ## Other components
 
-- Tauri, its API, CLI and dialog plugin, and pdfium-render (MIT or Apache-2.0)
-- React, React DOM, Vite, Vitest, ESLint, typescript-eslint and Prettier (MIT)
+- Tauri, its API, CLI and dialog plugin, pdfium-render, png, serde, serde_json and serde_urlencoded (MIT or Apache-2.0)
+- React, React DOM, Scheduler, Tokio, Vite, Vitest, ESLint, typescript-eslint and Prettier (MIT)
 - TypeScript (Apache-2.0)
 - Fixture generation only uses ReportLab (BSD), Pillow (MIT-CMU) and pikepdf (MPL-2.0).
 
 Exact versions and transitive dependencies are recorded in `src-tauri/Cargo.lock`
 and `pnpm-lock.yaml`. Fixture tools are pinned in `fixtures/requirements.txt`.
+
+## MIT license for direct runtime components
+
+- React, React DOM and Scheduler. Copyright (c) Meta Platforms, Inc. and affiliates.
+- Tauri and its JS API and dialog plugin. Copyright (c) 2017 - Present Tauri Apps Contributors.
+- Dialog plugin. Copyright 2019-2022, The Tauri Programme in the Commons Conservancy.
+- pdfium-render by Alastair Carey.
+- png. Copyright (c) 2015 nwin.
+- serde, serde_json and serde_urlencoded. Copyright (c) 2016 Anthony Ramine for serde_urlencoded.
+- Tokio. Copyright (c) Tokio Contributors.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
