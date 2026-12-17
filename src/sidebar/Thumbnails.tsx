@@ -11,7 +11,10 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
-import { cx } from "../components/controls";
+import { FileWarning } from "lucide-react";
+import { handleDocumentError } from "../app/documentErrors";
+import { Icon, cx } from "../components/controls";
+import { isPageBroken, useBrokenPages } from "../viewer/brokenPages";
 import type { DocumentInfo } from "../lib/api/types";
 import type { ViewState } from "../stores/views";
 import { controllerFor } from "../viewer/controllers";
@@ -33,6 +36,7 @@ interface ThumbProps {
   current: boolean;
   tabStop: boolean;
   count: number;
+  broken: boolean;
   renderer: ThumbRenderer;
   onActivate: (index: number) => void;
 }
@@ -46,6 +50,7 @@ const Thumb = memo(function Thumb({
   current,
   tabStop,
   count,
+  broken,
   renderer,
   onActivate,
 }: ThumbProps) {
@@ -64,7 +69,7 @@ const Thumb = memo(function Thumb({
       aria-selected={current}
       aria-posinset={index + 1}
       aria-setsize={count}
-      aria-label={`Page ${label}`}
+      aria-label={broken ? `Page ${label}, can't be shown` : `Page ${label}`}
       tabIndex={tabStop ? 0 : -1}
       className={cx(styles.thumb, current && styles.current)}
       style={{ top }}
@@ -80,6 +85,11 @@ const Thumb = memo(function Thumb({
             transform: surfaceTransform(rotation, THUMB_BOX_WIDTH, boxHeight),
           }}
         />
+        {broken && (
+          <span className={styles.broken}>
+            <Icon icon={FileWarning} size={20} />
+          </span>
+        )}
       </div>
       <span className={styles.label}>{label}</span>
     </div>
@@ -89,7 +99,15 @@ const Thumb = memo(function Thumb({
 export function Thumbnails({ tabId, doc, view }: { tabId: string; doc: DocumentInfo; view: ViewState }) {
   const scroller = useRef<HTMLDivElement>(null);
   const dpr = useDevicePixelRatio();
-  const renderer = useMemo(() => new ThumbRenderer(doc.docId), [doc.docId]);
+  const renderer = useMemo(
+    () =>
+      new ThumbRenderer(doc.docId, {
+        isBroken: (index) => isPageBroken(doc, index),
+        onFailure: (index, error) => void handleDocumentError(doc.docId, error, index),
+      }),
+    [doc],
+  );
+  const brokenFound = useBrokenPages((state) => state.byDoc[doc.docId]);
   useLayoutEffect(() => {
     renderer.resume();
     return () => renderer.dispose();
@@ -222,6 +240,7 @@ export function Thumbnails({ tabId, doc, view }: { tabId: string; doc: DocumentI
         current={index === view.page}
         tabStop={index === focusIndex}
         count={doc.pageCount}
+        broken={isPageBroken(doc, index, brokenFound)}
         renderer={renderer}
         onActivate={goTo}
       />,

@@ -82,6 +82,15 @@
   box-shadow: var(--shadow-page);
 }
 
+.broken {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color-scheme: light;
+  color: var(--color-text-secondary);
+}
+
 .current .box {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;

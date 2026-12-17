@@ -10,18 +10,23 @@ interface UiState {
   fullscreen: boolean;
   /** Number of files being dragged over the window, or 0. */
   dropCount: number;
+  /** The engine thread is gone (`engineUnavailable`); only a restart helps. */
+  engineDown: boolean;
   openDialog(dialog: DialogKind): void;
   closeDialog(): void;
   setFullscreen(on: boolean): void;
   setDropCount(count: number): void;
+  setEngineDown(): void;
 }
 
 export const useUi = create<UiState>()((set) => ({
   dialog: null,
   fullscreen: false,
   dropCount: 0,
+  engineDown: false,
   openDialog: (dialog) => set({ dialog }),
   closeDialog: () => set({ dialog: null }),
   setFullscreen: (fullscreen) => set({ fullscreen }),
   setDropCount: (dropCount) => set({ dropCount }),
+  setEngineDown: () => set({ engineDown: true }),
 }));

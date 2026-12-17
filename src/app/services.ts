@@ -9,11 +9,19 @@ import { onFileDrop, setWindowTheme, setWindowTitle } from "../lib/api/window";
 import { isPdfPath } from "../lib/paths";
 import { findRecent, useRecents } from "../stores/recents";
 import { settingsSnapshot, useSettings, type Theme } from "../stores/settings";
-import { activeTab, onDocumentOpened, onTabClosed, useTabs } from "../stores/tabs";
+import {
+  activeTab,
+  onDocumentLost,
+  onDocumentOpened,
+  onTabClosed,
+  useTabs,
+  type DocTab,
+} from "../stores/tabs";
 import { useViews } from "../stores/views";
 import { forgetDocument, generationFor } from "../viewer/engine";
 import { isCancelled } from "../viewer/renderQueue";
 import { runCommand } from "./commands";
+import { reportEngineDown } from "./documentErrors";
 import { describeFocus, dispatchKey } from "./keyboard";
 import { useUi } from "./ui";
 
@@ -121,14 +129,67 @@ function launchPaths(): Cleanup {
     const pdfs = paths.filter(Boolean);
     if (pdfs.length && !stopped) useTabs.getState().openPaths(pdfs);
   };
-  void takeLaunchPaths()
+  // ARCHITECTURE: listen for forwarded launches first. Rust queues second
+  // launches with the startup paths until the first takeLaunchPaths call,
+  // and emits them as events after it, so taking first could miss one.
+  const unlisten = onOpenPaths(open).catch((error: unknown) => {
+    console.warn("Could not listen for forwarded launches", error);
+    return undefined;
+  });
+  void unlisten
+    .then(() => (stopped ? [] : takeLaunchPaths()))
     .then(open)
     .catch((error: unknown) => console.warn("Could not read launch paths", error));
-  const unlisten = onOpenPaths(open).catch(() => undefined);
   return () => {
     stopped = true;
     void unlisten.then((stop) => stop?.());
   };
+}
+
+const SESSION_KEY = "recto.session";
+
+/**
+ * The engine closes every document when the web view loads, so a reload
+ * (development, or WebView2 recovering from a crashed renderer) would leave
+ * nothing open. Session storage survives reloads but not restarts: reopen
+ * what was open, each at its last page from the recent list.
+ */
+function session(): Cleanup {
+  let saved: { paths: string[]; active?: string } | undefined;
+  try {
+    const text = window.sessionStorage.getItem(SESSION_KEY);
+    saved = text ? (JSON.parse(text) as typeof saved) : undefined;
+  } catch {
+    saved = undefined;
+  }
+  if (saved && Array.isArray(saved.paths) && saved.paths.length) {
+    const paths = saved.paths.filter((path) => typeof path === "string");
+    useTabs.getState().openPaths(paths);
+    const active = useTabs
+      .getState()
+      .tabs.find((tab) => tab.kind === "doc" && tab.path === saved.active);
+    if (active) useTabs.getState().activate(active.id);
+  }
+  const write = () => {
+    const state = useTabs.getState();
+    const docs = state.tabs.filter((tab): tab is DocTab => tab.kind === "doc");
+    const active = activeTab(state);
+    try {
+      window.sessionStorage.setItem(
+        SESSION_KEY,
+        JSON.stringify({
+          paths: docs.map((tab) => tab.path),
+          active: active?.kind === "doc" ? active.path : undefined,
+        }),
+      );
+    } catch {
+      // Storage is a convenience; nothing depends on it.
+    }
+  };
+  write();
+  return useTabs.subscribe((state, previous) => {
+    if (state.tabs !== previous.tabs || state.activeId !== previous.activeId) write();
+  });
 }
 
 function fileDrops(): Cleanup {
@@ -191,16 +252,20 @@ async function captureThumbnail(doc: DocumentInfo) {
 function documents(): Cleanup {
   const stopOpened = onDocumentOpened((tab, doc) => {
     const recents = useRecents.getState();
-    const saved = findRecent(recents.files, doc.path);
-    useViews.getState().init(tab.id, {
-      page: Math.min(Math.max(0, saved?.lastPage ?? 0), Math.max(0, doc.pageCount - 1)),
-      ...(saved?.zoom !== undefined ? { zoom: saved.zoom } : {}),
-      ...(saved?.fit !== undefined ? { fit: saved.fit } : {}),
-      ...(saved?.rotation !== undefined ? { rotation: saved.rotation } : {}),
-    });
+    // A tab that reopened its lost document keeps its view as it was.
+    if (!useViews.getState().views[tab.id]) {
+      const saved = findRecent(recents.files, doc.path);
+      useViews.getState().init(tab.id, {
+        page: Math.min(Math.max(0, saved?.lastPage ?? 0), Math.max(0, doc.pageCount - 1)),
+        ...(saved?.zoom !== undefined ? { zoom: saved.zoom } : {}),
+        ...(saved?.fit !== undefined ? { fit: saved.fit } : {}),
+        ...(saved?.rotation !== undefined ? { rotation: saved.rotation } : {}),
+      });
+      window.setTimeout(() => void captureThumbnail(doc), 1500);
+    }
     recents.recordOpen(doc.path, doc.pageCount);
-    window.setTimeout(() => void captureThumbnail(doc), 1500);
   });
+  const stopLost = onDocumentLost((_tab, docId) => forgetDocument(docId));
   const stopClosed = onTabClosed((tab) => {
     useViews.getState().remove(tab.id);
     if (tab.kind === "doc" && tab.doc) forgetDocument(tab.doc.docId);
@@ -209,14 +274,15 @@ function documents(): Cleanup {
   const stopMissing = useTabs.subscribe((state, previous) => {
     if (state.tabs === previous.tabs) return;
     for (const tab of state.tabs) {
-      if (tab.kind === "doc" && tab.status === "error" && tab.error?.code === "fileNotFound") {
-        useRecents.getState().setMissing(tab.path, true);
-      }
+      if (tab.kind !== "doc" || tab.status !== "error") continue;
+      if (tab.error?.code === "fileNotFound") useRecents.getState().setMissing(tab.path, true);
+      if (tab.error?.code === "engineUnavailable") reportEngineDown();
     }
   });
   return () => {
     stopOpened();
     stopClosed();
+    stopLost();
     stopMissing();
   };
 }
@@ -239,7 +305,7 @@ export function startServices(): Cleanup {
         return;
       }
       stopPersistence = stop;
-      cleanups.push(launchPaths());
+      cleanups.push(session(), launchPaths());
     });
   return () => {
     stopped = true;

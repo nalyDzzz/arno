@@ -79,7 +79,34 @@
   position: absolute;
 }
 
-/* Text layer, links and find hits go here (next milestone). */
+/* A page the engine cannot load (DESIGN.md 1.7, honest states). Upright in
+   every view rotation, outside the Dark pages filter. */
+.broken {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  overflow: hidden;
+  padding: var(--space-4);
+  background: var(--color-page);
+  /* Paper stays white in dark theme, so its text uses the light values. */
+  color-scheme: light;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-caption);
+  text-align: center;
+}
+
+.brokenTitle {
+  color: var(--color-text);
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-semibold);
+}
+
+/* Text layer, links and find hits. */
 .overlay {
   position: absolute;
   inset: 0;

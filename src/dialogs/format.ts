@@ -58,6 +58,8 @@ export function openErrorReason(error: AppError | undefined): string {
       return "The file couldn't be read. It may be open in another app or on a drive that isn't available.";
     case "unsupported":
       return "This PDF uses a feature Recto doesn't support yet.";
+    case "engineUnavailable":
+      return "Recto's PDF engine stopped. Restart Recto, then open the file again.";
     default:
       return "Something went wrong while opening it.";
   }

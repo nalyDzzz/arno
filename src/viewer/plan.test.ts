@@ -142,3 +142,28 @@ describe("thumbnails", () => {
     expect(jobs.map((j) => j.pageIndex)).toEqual([6, 5, 7, 4, 8, 3]);
   });
 });
+
+describe("broken pages", () => {
+  test("are planned for layout but never requested", () => {
+    const layout = layoutAt(1);
+    const { jobs, plans } = planMain({
+      prefix: "1/main",
+      layout,
+      pages,
+      range: [0, 3],
+      viewport: { x: 0, y: 1500, width: 1200, height: 800 },
+      settled: true,
+      hasAny: () => false,
+      isBroken: (index) => index === 1,
+      msPerMegapixel: 1000,
+    });
+    expect(plans.map((plan) => plan.pageIndex).sort()).toEqual([0, 1, 2, 3]);
+    expect(jobs.some((job) => job.pageIndex === 1)).toBe(false);
+    expect(jobs.some((job) => job.pageIndex === 2)).toBe(true);
+  });
+
+  test("get no thumbnail renders", () => {
+    const jobs = planThumbnails("1/thumbs", pages, 0, [0, 4], 120, 1, 2, (index) => index % 2 === 0);
+    expect(jobs.map((job) => job.pageIndex).sort()).toEqual([1, 3]);
+  });
+});

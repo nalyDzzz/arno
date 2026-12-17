@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { FileWarning } from "lucide-react";
 import { memo, useLayoutEffect, useRef, type ReactNode } from "react";
+import { Icon } from "../components/controls";
 import type { Rotation } from "./layout";
 import type { ViewRenderer } from "./renderers";
 import { surfaceTransform } from "./tiles";
@@ -31,6 +33,8 @@ interface PageViewProps {
   /** CSS pixels per point at the current zoom. */
   cssScale: number;
   renderer: ViewRenderer;
+  /** The engine cannot load this page: show a placeholder, request nothing. */
+  broken?: boolean;
   overlay?: PageOverlay;
 }
 
@@ -44,6 +48,7 @@ export const PageView = memo(function PageView({
   rotation,
   cssScale,
   renderer,
+  broken,
   overlay,
 }: PageViewProps) {
   const base = useRef<HTMLCanvasElement>(null);
@@ -62,7 +67,7 @@ export const PageView = memo(function PageView({
       style={{ top, left, width, height }}
       role="img"
       aria-roledescription="page"
-      aria-label={`Page ${label}`}
+      aria-label={broken ? `Page ${label}, can't be shown` : `Page ${label}`}
       data-page={pageIndex}
     >
       <div
@@ -77,12 +82,19 @@ export const PageView = memo(function PageView({
           <canvas ref={base} className={styles.bitmap} />
           <div ref={tiles} className={styles.tiles} />
         </div>
-        {overlay && (
+        {overlay && !broken && (
           <div className={styles.overlay}>
             {overlay({ pageIndex, width: surfaceWidth, height: surfaceHeight, scale: cssScale })}
           </div>
         )}
       </div>
+      {broken && (
+        <div className={styles.broken}>
+          <Icon icon={FileWarning} size={20} />
+          <span className={styles.brokenTitle}>This page can't be shown</span>
+          <span>It's damaged in the file. Other pages are not affected.</span>
+        </div>
+      )}
     </div>
   );
 });

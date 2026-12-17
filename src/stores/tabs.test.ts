@@ -8,7 +8,7 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock("../lib/api", () => api);
 
-const { useTabs, onDocumentOpened } = await import("./tabs");
+const { useTabs, onDocumentOpened, onDocumentLost } = await import("./tabs");
 
 function doc(path: string, docId = "1"): DocumentInfo {
   return {
@@ -166,5 +166,40 @@ describe("closing and switching", () => {
     const { tabs, activeId } = useTabs.getState();
     expect(tabs).toHaveLength(2);
     expect(activeId).toBe(tabs[1]!.id);
+  });
+});
+
+describe("lost documents", () => {
+  test("a tab whose document the engine dropped reopens it under a new id", async () => {
+    api.openDocument
+      .mockResolvedValueOnce(doc("C:\\r.pdf", "1"))
+      .mockResolvedValueOnce(doc("C:\\r.pdf", "2"));
+    const lost = vi.fn();
+    const stop = onDocumentLost(lost);
+    useTabs.getState().openPaths(["C:\\r.pdf"]);
+    await flush();
+    const id = useTabs.getState().activeId;
+    useTabs.getState().recoverDocument("1");
+    expect(lost).toHaveBeenCalledWith(expect.objectContaining({ id }), "1");
+    expect(useTabs.getState().tabs[0]).toMatchObject({ status: "opening", doc: undefined });
+    await flush();
+    expect(useTabs.getState().tabs[0]).toMatchObject({ id, status: "ready", doc: { docId: "2" } });
+    // Late errors for the old id change nothing.
+    useTabs.getState().recoverDocument("1");
+    expect(api.openDocument).toHaveBeenCalledTimes(2);
+    stop();
+  });
+
+  test("a tab that loses its document again right away shows an error instead of looping", async () => {
+    api.openDocument
+      .mockResolvedValueOnce(doc("C:\\s.pdf", "5"))
+      .mockResolvedValueOnce(doc("C:\\s.pdf", "6"));
+    useTabs.getState().openPaths(["C:\\s.pdf"]);
+    await flush();
+    useTabs.getState().recoverDocument("5");
+    await flush();
+    useTabs.getState().recoverDocument("6");
+    expect(useTabs.getState().tabs[0]).toMatchObject({ status: "error", doc: undefined });
+    expect(api.openDocument).toHaveBeenCalledTimes(2);
   });
 });

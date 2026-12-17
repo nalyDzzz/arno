@@ -72,17 +72,25 @@ export interface ViewUpdate {
   settled: boolean;
 }
 
+export interface RendererOptions {
+  /** A render failed for a reason other than cancellation. */
+  onFailure?: (pageIndex: number, error: unknown) => void;
+  /** Pages that show a placeholder and are never requested. */
+  isBroken?: (pageIndex: number) => boolean;
+}
+
 export class ViewRenderer {
   private mounted = new Map<number, MountedPage>();
   private plans = new Map<number, PagePlan>();
   private prefix: string;
   private thumbs: string;
+  private onFailure?: RendererOptions["onFailure"];
+  private isBroken?: RendererOptions["isBroken"];
   readonly queue: RenderQueue<ImageBitmap>;
 
-  constructor(
-    docId: string,
-    private onFailure?: (pageIndex: number, error: unknown) => void,
-  ) {
+  constructor(docId: string, options: RendererOptions = {}) {
+    this.onFailure = options.onFailure;
+    this.isBroken = options.isBroken;
     this.prefix = mainPrefix(docId);
     this.thumbs = thumbPrefix(docId);
     this.queue = new RenderQueue({
@@ -120,6 +128,7 @@ export class ViewRenderer {
       hasAny: (index) =>
         pageCache.inGroup(pageGroup(this.prefix, index)).length > 0 ||
         thumbCache.inGroup(pageGroup(this.thumbs, index)).length > 0,
+      isBroken: this.isBroken,
       msPerMegapixel: this.queue.msPerMegapixel,
     });
     if (plans.length) this.plans = new Map(plans.map((plan) => [plan.pageIndex, plan]));
@@ -215,9 +224,11 @@ export class ThumbRenderer {
   private scales = new Map<number, number>();
   private prefix: string;
   private main: string;
+  private isBroken?: RendererOptions["isBroken"];
   readonly queue: RenderQueue<ImageBitmap>;
 
-  constructor(docId: string) {
+  constructor(docId: string, options: RendererOptions = {}) {
+    this.isBroken = options.isBroken;
     this.prefix = thumbPrefix(docId);
     this.main = mainPrefix(docId);
     this.queue = new RenderQueue({
@@ -229,6 +240,7 @@ export class ThumbRenderer {
       maxInFlight: 2,
       retryDelay: 150,
       onReady: (job) => this.paint(job.pageIndex),
+      onError: (job, error) => options.onFailure?.(job.pageIndex, error),
     });
   }
 
@@ -252,6 +264,7 @@ export class ThumbRenderer {
       update.boxWidth,
       update.dpr,
       update.focus,
+      this.isBroken,
     );
     this.scales = new Map(jobs.map((job) => [job.pageIndex, job.scale]));
     const needed = jobs.filter((job: RenderJob) => {

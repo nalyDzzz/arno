@@ -69,6 +69,8 @@ export interface MainPlanInput {
   settled: boolean;
   /** Whether anything at all is cached for a page (any scale, any view). */
   hasAny: (pageIndex: number) => boolean;
+  /** Pages the engine cannot load; they show a placeholder and are never requested. */
+  isBroken?: (pageIndex: number) => boolean;
   msPerMegapixel: number;
 }
 
@@ -145,6 +147,7 @@ export function planMain(input: MainPlanInput): { plans: PagePlan[]; jobs: Rende
     }
   }
   if (!input.settled) return { plans, jobs };
+  const wanted = input.isBroken ? plans.filter((plan) => !input.isBroken!(plan.pageIndex)) : plans;
 
   const cost = input.msPerMegapixel || DEFAULT_MS_PER_MEGAPIXEL;
   const wholePage = (plan: PagePlan, scale: number, kind: RenderJob["kind"]): RenderJob => ({
@@ -156,7 +159,7 @@ export function planMain(input: MainPlanInput): { plans: PagePlan[]; jobs: Rende
   });
 
   // 1. Quick previews for visible pages that show nothing yet.
-  for (const plan of plans) {
+  for (const plan of wanted) {
     if (!visible.has(plan.pageIndex) || input.hasAny(plan.pageIndex)) continue;
     const megapixels = plan.tiled
       ? Math.min(plan.tiles.length, 4) + BASE_MAX_PIXELS / 1e6
@@ -167,7 +170,7 @@ export function planMain(input: MainPlanInput): { plans: PagePlan[]; jobs: Rende
     }
   }
   // 2. Sharp renders of visible pages: whole pages or visible tiles.
-  for (const plan of plans) {
+  for (const plan of wanted) {
     if (!visible.has(plan.pageIndex)) continue;
     if (!plan.tiled) {
       jobs.push(wholePage(plan, plan.scale, "page"));
@@ -185,10 +188,10 @@ export function planMain(input: MainPlanInput): { plans: PagePlan[]; jobs: Rende
     }
   }
   // 3. Backdrops of visible tiled pages, then everything in the overscan.
-  for (const plan of plans) {
+  for (const plan of wanted) {
     if (visible.has(plan.pageIndex) && plan.tiled) jobs.push(wholePage(plan, plan.baseScale, "page"));
   }
-  for (const plan of plans) {
+  for (const plan of wanted) {
     if (!visible.has(plan.pageIndex)) jobs.push(wholePage(plan, plan.baseScale, "page"));
   }
   return { plans, jobs };
@@ -208,9 +211,11 @@ export function planThumbnails(
   boxWidth: number,
   dpr: number,
   focus: number,
+  isBroken?: (pageIndex: number) => boolean,
 ): RenderJob[] {
   const jobs: RenderJob[] = [];
   for (let i = range[0]; i <= range[1]; i++) {
+    if (isBroken?.(i)) continue;
     const scale = thumbnailScale(pages[i]!, rotation, boxWidth, dpr);
     jobs.push({
       key: pageKey(prefix, i, scale),

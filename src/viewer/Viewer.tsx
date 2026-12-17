@@ -15,6 +15,8 @@ import { useRecents } from "../stores/recents";
 import { useSettings } from "../stores/settings";
 import { rotate, useViews, type ViewState } from "../stores/views";
 import { cx } from "../components/controls";
+import { handleDocumentError } from "../app/documentErrors";
+import { isPageBroken, useBrokenPages } from "./brokenPages";
 import { registerController, type ViewerController } from "./controllers";
 import {
   CSS_PX_PER_POINT,
@@ -55,7 +57,19 @@ export function Viewer({ tabId, doc, view, overlay }: ViewerProps) {
   const dpr = useDevicePixelRatio();
   const pages = doc.pages;
 
-  const renderer = useMemo(() => new ViewRenderer(doc.docId), [doc.docId]);
+  const renderer = useMemo(
+    () =>
+      new ViewRenderer(doc.docId, {
+        isBroken: (index) => isPageBroken(doc, index),
+        onFailure: (index, error) => {
+          if (!handleDocumentError(doc.docId, error, index)) {
+            console.warn(`Page ${index + 1} could not be rendered`, error);
+          }
+        },
+      }),
+    [doc],
+  );
+  const brokenFound = useBrokenPages((state) => state.byDoc[doc.docId]);
   // A layout effect, so the renderer is live again before the relayout effect
   // below asks it for renders after a (StrictMode) remount.
   useLayoutEffect(() => {
@@ -426,6 +440,7 @@ export function Viewer({ tabId, doc, view, overlay }: ViewerProps) {
               rotation={view.rotation}
               cssScale={layout.scale / layout.dpr}
               renderer={renderer}
+              broken={isPageBroken(doc, index, brokenFound)}
               overlay={overlay}
             />
           ))}

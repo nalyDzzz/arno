@@ -44,7 +44,16 @@ export interface TabsState {
   cycle(delta: 1 | -1): void;
   reopenClosed(): void;
   moveTab(id: string, toIndex: number): void;
+  /**
+   * The engine no longer knows `docId` (it closed it after a webview reload
+   * or discarded it after an internal failure). Its tab reopens the file and
+   * keeps its view; a tab that keeps losing its document shows an error.
+   */
+  recoverDocument(docId: string): void;
 }
+
+/** A tab that loses its document again this soon after reopening stops retrying. */
+export const RECOVERY_COOLDOWN_MS = 10_000;
 
 let counter = 0;
 const nextId = () => `t${++counter}`;
@@ -52,8 +61,17 @@ const nextId = () => `t${++counter}`;
 /** Called when a document opens, so recents and view state can follow. */
 type OpenedListener = (tab: DocTab, doc: DocumentInfo) => void;
 type ClosedListener = (tab: Tab) => void;
+type LostListener = (tab: DocTab, docId: string) => void;
 const openedListeners = new Set<OpenedListener>();
 const closedListeners = new Set<ClosedListener>();
+const lostListeners = new Set<LostListener>();
+const recoveredAt = new Map<string, number>();
+
+/** Called when a tab's document is gone from the engine, before it reopens. */
+export function onDocumentLost(listener: LostListener) {
+  lostListeners.add(listener);
+  return () => lostListeners.delete(listener);
+}
 
 export function onDocumentOpened(listener: OpenedListener) {
   openedListeners.add(listener);
@@ -225,6 +243,31 @@ export const useTabs = create<TabsState>()((set, get) => {
       if (!path) return;
       set({ closed });
       get().openPaths([path]);
+    },
+
+    recoverDocument(docId) {
+      const tab = get().tabs.find(
+        (item): item is DocTab =>
+          item.kind === "doc" && item.status === "ready" && item.doc?.docId === docId,
+      );
+      if (!tab) return;
+      const now = Date.now();
+      const last = recoveredAt.get(tab.id);
+      lostListeners.forEach((listener) => listener(tab, docId));
+      if (last !== undefined && now - last < RECOVERY_COOLDOWN_MS) {
+        update(tab.id, {
+          status: "error",
+          doc: undefined,
+          error: {
+            code: "internal",
+            message: "Recto stopped working on this file twice in a row.",
+          },
+        });
+        return;
+      }
+      recoveredAt.set(tab.id, now);
+      update(tab.id, { doc: undefined });
+      void get().load(tab.id);
     },
 
     moveTab(id, toIndex) {

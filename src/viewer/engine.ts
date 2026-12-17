@@ -48,8 +48,17 @@ export const fetchBitmap: Fetcher<ImageBitmap> = (call, signal) =>
     signal,
   );
 
-/** Drops every bitmap and counter of a closed document. */
+const forgetters = new Set<(docId: string) => void>();
+
+/** Per-document caches elsewhere (text, links, outline) register to be dropped too. */
+export function onForgetDocument(forget: (docId: string) => void) {
+  forgetters.add(forget);
+  return () => forgetters.delete(forget);
+}
+
+/** Drops every bitmap, counter and cache of a closed or lost document. */
 export function forgetDocument(docId: string) {
+  forgetters.forEach((forget) => forget(docId));
   const prefix = `${docId}/`;
   pageCache.deleteWhere((entry) => entry.key.startsWith(prefix));
   thumbCache.deleteWhere((entry) => entry.key.startsWith(prefix));
