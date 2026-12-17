@@ -87,7 +87,7 @@ fn date() -> String {
     )
 }
 
-fn color(data: &[f32]) -> [u8; 3] {
+pub(super) fn color(data: &[f32]) -> [u8; 3] {
     let rgb = match *data {
         [r, g, b] => [r, g, b],
         [gray] => [gray; 3],

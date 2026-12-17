@@ -4,6 +4,8 @@
 mod annotations;
 mod appearance;
 mod flatten;
+mod forms;
+pub use forms::{FieldKind, FormField, FormOption};
 mod save;
 pub use annotations::{Annotation, AnnotationPatch, NewAnnotation};
 pub use save::{SaveOptions, SaveResult};

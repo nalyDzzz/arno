@@ -332,3 +332,177 @@ fn foreign_annotations_replies_and_repeated_incremental_save() {
         e.close(id).await.unwrap();
     });
 }
+
+async fn fields(id: &str, page: u32) -> Vec<FormField> {
+    engine().list_form_fields(id.into(), page).await.unwrap()
+}
+
+#[test]
+fn filled_values_and_visuals_survive_save_reset_and_flatten() {
+    block_on(async {
+        let e = engine();
+        let (dir, path) = copy("form.pdf");
+        let id = open(&path).await;
+        let f = fields(&id, 0).await;
+        assert_eq!(f[0].kind, FieldKind::Text);
+        assert_eq!(f[0].max_length, Some(100));
+        assert_eq!(f[0].name, "name");
+        assert_eq!(f[0].value, "River");
+        assert_eq!(f[1].kind, FieldKind::Checkbox);
+        assert_eq!(f[1].export_value.as_deref(), Some("Yes"));
+        assert_eq!(f[1].checked, Some(true));
+        assert!(f[1].required);
+        let before = pixels(&id, 0, false).await;
+        assert_eq!(
+            e.set_form_value(id.clone(), 0, f[0].id.clone(), "x".repeat(101))
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::InvalidEdit
+        );
+        e.set_form_value(id.clone(), 0, f[0].id.clone(), "Creek".into())
+            .await
+            .unwrap();
+        let text = pixels(&id, 0, false).await;
+        assert!(text != before);
+        e.set_form_value(id.clone(), 0, f[1].id.clone(), "Off".into())
+            .await
+            .unwrap();
+        let filled = pixels(&id, 0, false).await;
+        assert!(filled != text);
+        assert_visual(&filled, &pixels(&id, 0, true).await, "hide annotations");
+        e.save_document(id.clone()).await.unwrap();
+        e.close(id).await.unwrap();
+        let id = open(&path).await;
+        assert_visual(&filled, &pixels(&id, 0, false).await, "reopened fields");
+        let f = fields(&id, 0).await;
+        assert_eq!(f[0].value, "Creek");
+        assert_eq!(f[1].checked, Some(false));
+        e.reset_form(id.clone()).await.unwrap();
+        assert_eq!(fields(&id, 0).await[0].value, "River");
+        assert!(!e.undo(id.clone()).await.unwrap().dirty);
+        e.flatten_form(id.clone(), None).await.unwrap();
+        assert!(fields(&id, 0).await.is_empty());
+        assert!(annotations(&id, 0).await.is_empty());
+        assert_visual(&filled, &pixels(&id, 0, false).await, "flattened widgets");
+        let target = dir.path().join("flat.pdf").to_string_lossy().into_owned();
+        e.save_document_as(id.clone(), target.clone(), SaveOptions::default())
+            .await
+            .unwrap();
+        e.close(id).await.unwrap();
+        let doc = e.open(target, None).await.unwrap();
+        assert!(!doc.has_form);
+        assert_visual(
+            &filled,
+            &pixels(&doc.doc_id, 0, false).await,
+            "reopened flat form",
+        );
+        e.close(doc.doc_id).await.unwrap();
+    })
+}
+
+fn group_form(xfa: bool) -> (tempfile::TempDir, String) {
+    use lopdf::{Document as Pdf, Object as O, Stream, dictionary, text_string};
+    let mut pdf = Pdf::with_version("1.7");
+    let pages = pdf.new_object_id();
+    let group = pdf.new_object_id();
+    let mut kids = vec![];
+    let mut page_ids = vec![];
+    let mut fields = vec![O::Reference(group)];
+    for (i, name) in ["First", "Second"].iter().enumerate() {
+        let mut on = dictionary! {};
+        for state in ["Off", *name] {
+            let paint = if state == "Off" { "0.9 g" } else { "0 g" };
+            let stream = Stream::new(
+                dictionary! {"Type"=>"XObject","Subtype"=>"Form","BBox"=>vec![0.into(),0.into(),20.into(),20.into()]},
+                format!("{paint} 0 0 20 20 re f").into_bytes(),
+            );
+            on.set(state, pdf.add_object(stream));
+        }
+        let radio=pdf.add_object(dictionary!{"Subtype"=>"Widget","Parent"=>group,"AP"=>dictionary!{"N"=>on},"AS"=>if i==0{"First"}else{"Off"},"Rect"=>vec![20.into(),20.into(),40.into(),40.into()]});
+        kids.push(O::Reference(radio));
+        let choice=pdf.add_object(dictionary!{"Subtype"=>"Widget","FT"=>"Ch","T"=>text_string(&format!("city{i}")),"Ff"=>if i==0{1<<17}else{0},
+            "Opt"=>vec![O::Array(vec![text_string("DEN"),text_string("Denver")]),text_string("Dallas")],
+            "Rect"=>vec![50.into(),30.into(),130.into(),60.into()]});
+        fields.push(O::Reference(choice));
+        let key=pdf.add_object(dictionary!{"Type"=>"Page","Parent"=>pages,"MediaBox"=>vec![0.into(),0.into(),200.into(),200.into()],"Annots"=>vec![radio.into(),choice.into()]});
+        page_ids.push(O::Reference(key));
+    }
+    pdf.set_object(group,dictionary!{"FT"=>"Btn","Ff"=>32768,"T"=>text_string("schedule"),"Kids"=>kids,"V"=>"First","DV"=>"First"});
+    pdf.set_object(
+        pages,
+        dictionary! {"Type"=>"Pages","Count"=>2,"Kids"=>page_ids},
+    );
+    let mut form = dictionary! {"Fields"=>fields};
+    if xfa {
+        form.set("XFA", O::Array(vec![]));
+    }
+    let catalog = pdf.add_object(dictionary! {"Type"=>"Catalog","Pages"=>pages,"AcroForm"=>form});
+    pdf.trailer.set("Root", catalog);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("group.pdf");
+    pdf.save(&path).unwrap();
+    (dir, path.to_string_lossy().into_owned())
+}
+#[test]
+fn cross_page_radio_choice_values_page_flatten_and_xfa() {
+    block_on(async {
+        let e = engine();
+        let (_dir, path) = group_form(false);
+        let id = open(&path).await;
+        let a = fields(&id, 0).await;
+        let b = fields(&id, 1).await;
+        assert_eq!(a[0].group_id, b[0].group_id);
+        assert_eq!(b[0].kind, FieldKind::Radio);
+        assert_eq!(a[1].kind, FieldKind::Combo);
+        assert_eq!(b[1].kind, FieldKind::List);
+        assert_eq!(a[1].options[0].label, "Denver");
+        let changed = e
+            .set_form_value(id.clone(), 1, b[0].id.clone(), "Second".into())
+            .await
+            .unwrap();
+        assert_eq!(changed.changed_pages.len(), 2);
+        assert_eq!(fields(&id, 0).await[0].checked, Some(false));
+        assert_eq!(fields(&id, 1).await[0].checked, Some(true));
+        assert!(!e.undo(id.clone()).await.unwrap().dirty);
+        assert_eq!(fields(&id, 0).await[0].checked, Some(true));
+        e.redo(id.clone()).await.unwrap();
+        for (index, f) in [a, b].iter().enumerate() {
+            let edit = e
+                .set_form_value(id.clone(), index as u32, f[1].id.clone(), "DEN".into())
+                .await
+                .unwrap();
+            assert_eq!(edit.changed_pages.len(), 1);
+        }
+        e.save_document(id.clone()).await.unwrap();
+        e.close(id).await.unwrap();
+        let id = open(&path).await;
+        assert_eq!(fields(&id, 1).await[0].value, "Second");
+        assert_eq!(fields(&id, 0).await[1].value, "DEN");
+        let edit = e.flatten_form(id.clone(), Some(0)).await.unwrap();
+        assert_eq!(edit.changed_pages.len(), 1);
+        assert!(fields(&id, 0).await.is_empty());
+        assert_eq!(fields(&id, 1).await.len(), 2);
+        e.undo(id.clone()).await.unwrap();
+        assert_eq!(fields(&id, 0).await.len(), 2);
+        e.reset_form(id.clone()).await.unwrap();
+        assert_eq!(fields(&id, 0).await[0].value, "First");
+        assert_eq!(fields(&id, 1).await[1].value, "");
+        e.close_document(id, true).await.unwrap();
+        let (_dir, path) = group_form(true);
+        let id = open(&path).await;
+        assert_eq!(
+            e.list_form_fields(id.clone(), 0).await.unwrap_err().code,
+            ErrorCode::UnsupportedXfa
+        );
+        assert_eq!(
+            e.reset_form(id.clone()).await.unwrap_err().code,
+            ErrorCode::UnsupportedXfa
+        );
+        assert_eq!(
+            e.flatten_form(id.clone(), None).await.unwrap_err().code,
+            ErrorCode::UnsupportedXfa
+        );
+        e.close(id).await.unwrap();
+    });
+}

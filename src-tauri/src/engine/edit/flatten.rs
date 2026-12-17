@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use super::*;
 
-fn selected(editor: &Editor, d: &Dictionary) -> Option<ObjectId> {
+pub(super) fn selected(editor: &Editor, d: &Dictionary) -> Option<ObjectId> {
     let ap = editor.get(d, b"AP")?.as_dict().ok()?;
     let normal = ap.get(b"N").ok()?;
+    if let Ok(key) = normal.as_reference()
+        && editor.object(key).is_none()
+    {
+        return Some(key);
+    }
     match editor.resolve(normal)? {
         Object::Dictionary(states) => {
             let name = editor.get(d, b"AS")?.as_name().ok()?;
@@ -57,8 +62,11 @@ fn placement(editor: &Editor, d: &Dictionary, stream: &Stream) -> Result<[f32; 4
 pub(super) fn paint(editor: &Editor, change: &mut Change, page: u32, d: &Dictionary) -> Result<()> {
     let key =
         selected(editor, d).ok_or_else(|| unsupported("Cannot flatten a missing appearance"))?;
-    let stream = editor
-        .object(key)
+    let stream = change
+        .objects
+        .get(&key)
+        .and_then(Option::as_ref)
+        .or_else(|| editor.object(key))
         .and_then(|o| o.as_stream().ok())
         .ok_or_else(|| invalid("Invalid normal appearance"))?;
     let [sx, sy, x, y] = placement(editor, d, stream)?;

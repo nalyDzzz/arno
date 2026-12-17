@@ -202,3 +202,32 @@ export interface Annotation extends AnnotationPatch {
   author: string;
   modified: string;
 }
+
+export type FieldKind =
+  | "text"
+  | "checkbox"
+  | "radio"
+  | "combo"
+  | "list"
+  | "button"
+  | "signature"
+  | "unknown";
+export interface FormOption {
+  value: string;
+  label: string;
+}
+export interface FormField {
+  id: string;
+  name: string;
+  rect: Rect;
+  kind: FieldKind;
+  value: string;
+  options: FormOption[];
+  readOnly: boolean;
+  required: boolean;
+  multiline: boolean;
+  maxLength?: number;
+  groupId?: string;
+  exportValue?: string;
+  checked?: boolean;
+}

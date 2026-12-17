@@ -93,3 +93,37 @@ pub async fn flatten_annotation(
 ) -> Result<EditResult, AppError> {
     engine.flatten_annotation(doc_id, page_index, id).await
 }
+
+#[tauri::command(rename = "listFormFields")]
+pub async fn list_form_fields(
+    engine: State<'_, Engine>,
+    doc_id: DocId,
+    page_index: u32,
+) -> Result<Vec<FormField>, AppError> {
+    engine.list_form_fields(doc_id, page_index).await
+}
+
+#[tauri::command(rename = "setFormValue")]
+pub async fn set_form_value(
+    engine: State<'_, Engine>,
+    doc_id: DocId,
+    page_index: u32,
+    id: String,
+    value: String,
+) -> Result<EditResult, AppError> {
+    engine.set_form_value(doc_id, page_index, id, value).await
+}
+
+#[tauri::command(rename = "resetForm")]
+pub async fn reset_form(engine: State<'_, Engine>, doc_id: DocId) -> Result<EditResult, AppError> {
+    engine.reset_form(doc_id).await
+}
+
+#[tauri::command(rename = "flattenForm")]
+pub async fn flatten_form(
+    engine: State<'_, Engine>,
+    doc_id: DocId,
+    page_index: Option<u32>,
+) -> Result<EditResult, AppError> {
+    engine.flatten_form(doc_id, page_index).await
+}

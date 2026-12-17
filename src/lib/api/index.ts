@@ -12,6 +12,7 @@ import type {
   AnnotationPatch,
   NewAnnotation,
   EditResult,
+  FormField,
   SaveResult,
   SaveOptions,
   DocId,
@@ -248,4 +249,25 @@ export function deleteAnnotation(docId: DocId, pageIndex: number, id: string) {
 
 export function flattenAnnotation(docId: DocId, pageIndex: number, id: string) {
   return invoke<EditResult>("flattenAnnotation", { docId, pageIndex, id });
+}
+
+export function listFormFields(docId: DocId, pageIndex: number) {
+  return invoke<FormField[]>("listFormFields", { docId, pageIndex });
+}
+
+export function setFormValue(
+  docId: DocId,
+  pageIndex: number,
+  id: string,
+  value: string,
+) {
+  return invoke<EditResult>("setFormValue", { docId, pageIndex, id, value });
+}
+
+export function resetForm(docId: DocId) {
+  return invoke<EditResult>("resetForm", { docId });
+}
+
+export function flattenForm(docId: DocId, pageIndex?: number) {
+  return invoke<EditResult>("flattenForm", { docId, pageIndex });
 }

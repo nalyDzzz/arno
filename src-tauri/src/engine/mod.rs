@@ -2,7 +2,8 @@
 mod document;
 mod edit;
 pub use edit::{
-    Annotation, AnnotationPatch, EditResult, NewAnnotation, PageRevision, SaveOptions, SaveResult,
+    Annotation, AnnotationPatch, EditResult, FieldKind, FormField, FormOption, NewAnnotation,
+    PageRevision, SaveOptions, SaveResult,
 };
 mod geometry;
 mod navigation;
