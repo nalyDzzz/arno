@@ -43,6 +43,7 @@ struct Placement {
 struct Usage<'a> {
     pdf: &'a Pdf,
     placed: BTreeMap<ObjectId, Placement>,
+    forms: BTreeSet<ObjectId>,
     remaining: usize,
 }
 impl Usage<'_> {
@@ -79,6 +80,7 @@ impl Usage<'_> {
                             p.height = p.height.max(matrix.2.hypot(matrix.3));
                         }
                         b"Form" => {
+                            self.forms.insert(id);
                             let mut nested = matrix;
                             if x.dict.has(b"Matrix") {
                                 nested = nested.concat(
@@ -137,6 +139,112 @@ impl Usage<'_> {
             .get_page_content_with_limit(id, CONTENT_LIMIT)
             .ok()?;
         self.scan(&bytes, resources, Matrix(unit, 0., 0., unit), 0)
+    }
+}
+
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompressionReport {
+    pub skipped_images: usize,
+    pub skipped_by_reason: BTreeMap<&'static str, usize>,
+    pub lossless_fallback_pages: Vec<usize>,
+}
+
+impl CompressionReport {
+    fn skip(&mut self, reason: &'static str) {
+        self.skipped_images += 1;
+        *self.skipped_by_reason.entry(reason).or_default() += 1;
+    }
+}
+
+// Follow the graph by *use*, not just object number. A resource dictionary,
+// XObject table or form reached again from an appearance, pattern, font,
+// soft mask or unknown context must be visited again as unmeasured.
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+enum Context {
+    PageTree,
+    Resources,
+    XObjects,
+    Measured,
+    Other,
+}
+
+impl Usage<'_> {
+    fn unmeasured(&self, pages: &[ObjectId]) -> BTreeSet<ObjectId> {
+        use Context::*;
+        let mut page_tree = BTreeSet::new();
+        for &page in pages {
+            let mut node = page;
+            while page_tree.insert(node) {
+                let Ok(parent) = self
+                    .pdf
+                    .get_dictionary(node)
+                    .and_then(|d| d.get(b"Parent"))
+                    .and_then(Object::as_reference)
+                else {
+                    break;
+                };
+                node = parent;
+            }
+        }
+        let mut blocked = BTreeSet::new();
+        let mut seen = BTreeSet::new();
+        let mut todo: Vec<_> = self.pdf.trailer.iter().map(|(_, v)| (v, Other)).collect();
+        while let Some((value, context)) = todo.pop() {
+            let dict = match value {
+                Object::Reference(id) => {
+                    let Some(obj) = self.pdf.objects.get(id) else {
+                        continue;
+                    };
+                    let context = if page_tree.contains(id) {
+                        // /Parent, /P and destinations point back to page
+                        // boundaries. Their content has its own placement scan.
+                        PageTree
+                    } else if context == Measured
+                        && !self.placed.contains_key(id)
+                        && !self.forms.contains(id)
+                    {
+                        Other
+                    } else {
+                        context
+                    };
+                    if seen.insert((*id, context)) {
+                        if context == Other {
+                            blocked.insert(*id);
+                        }
+                        todo.push((obj, context));
+                    }
+                    continue;
+                }
+                Object::Array(items) => {
+                    todo.extend(items.iter().map(|v| (v, Other)));
+                    continue;
+                }
+                Object::Stream(s) => &s.dict,
+                Object::Dictionary(d) => d,
+                _ => continue,
+            };
+            // Legacy Type3 fonts and forms can use caller resources.
+            if context == Other
+                && !dict.has(b"Resources")
+                && matches!(
+                    dict.get(b"Subtype").and_then(Object::as_name),
+                    Ok(b"Type3" | b"Form")
+                )
+            {
+                blocked.extend(self.placed.keys().copied());
+            }
+            for (key, child) in dict.iter() {
+                let next = match (context, key.as_slice()) {
+                    (PageTree | Measured, b"Resources") => Resources,
+                    (Resources, b"XObject") => XObjects,
+                    (XObjects, _) => Measured,
+                    _ => Other,
+                };
+                todo.push((child, next));
+            }
+        }
+        blocked
     }
 }
 
@@ -250,7 +358,7 @@ pub(super) fn downsample(
     dpi: f64,
     quality: u8,
     progress: &Progress,
-) -> Result<NamedTempFile> {
+) -> Result<(NamedTempFile, CompressionReport)> {
     let bytes = read_source(&mut input.reopen()?)?;
     let mut ranges = ImageRanges::new();
     let (mut file, pages) = Editor::parse_objects(bytes, password, count, Some(&mut ranges))?;
@@ -258,39 +366,45 @@ pub(super) fn downsample(
     let mut usage = Usage {
         pdf,
         placed: BTreeMap::new(),
+        forms: BTreeSet::new(),
         remaining: 128 * 1024 * 1024,
     };
-    for page in pages {
+    let mut report = CompressionReport::default();
+    for (index, &page) in pages.iter().enumerate() {
         progress.check()?;
         if usage.page(page).is_none() {
-            // An unknown placement might be the largest use of a shared
-            // image. Fall back to a lossless rewrite rather than guess.
-            return Ok(input);
+            report.lossless_fallback_pages.push(index);
         }
     }
-    let masks: BTreeSet<_> = pdf
-        .objects
-        .values()
-        .filter_map(|o| o.as_stream().ok())
-        .flat_map(|s| {
-            [b"SMask".as_slice(), b"Mask"]
-                .into_iter()
-                .filter_map(|key| s.dict.get(key).ok()?.as_reference().ok())
-        })
-        .collect();
-    for (id, placed) in usage.placed {
-        progress.check()?;
-        if masks.contains(&id) {
-            continue;
-        }
-        let Some(stream) = file
-            .get_prev_documents()
-            .objects
-            .get(&id)
-            .and_then(|o| o.as_stream().ok())
-        else {
+    let blocked = usage.unmeasured(&pages);
+    let mut replacements = Vec::new();
+    for (&id, object) in &pdf.objects {
+        let Ok(stream) = object.as_stream() else {
             continue;
         };
+        if stream.dict.get(b"Subtype").and_then(Object::as_name).ok() != Some(b"Image".as_slice()) {
+            continue;
+        }
+        progress.check()?;
+        if !report.lossless_fallback_pages.is_empty() {
+            report.skip("analysisFailed");
+            continue;
+        }
+        if blocked.contains(&id) || !usage.placed.contains_key(&id) {
+            report.skip("unmeasuredContext");
+            continue;
+        }
+        if stream.dict.has(b"SMask")
+            && !stream
+                .dict
+                .get_deref(b"SMask", pdf)
+                .and_then(Object::as_stream)
+                .is_ok_and(|s| !s.dict.has(b"Matte"))
+        {
+            report.skip("matteOrInvalidMask");
+            continue;
+        }
+        let placed = &usage.placed[&id];
         let mut restored;
         let stream = if let Some(range) = ranges.get(&id) {
             restored = stream.clone();
@@ -299,15 +413,20 @@ pub(super) fn downsample(
         } else {
             stream
         };
-        if let Some(smaller) = recompress(stream, &placed, dpi, quality) {
-            file.new_document.set_object(id, smaller);
+        if let Some(smaller) = recompress(stream, placed, dpi, quality) {
+            replacements.push((id, smaller));
+        } else {
+            report.skip("unsupportedOrNoSavings");
         }
     }
+    for (id, smaller) in replacements {
+        file.new_document.set_object(id, smaller);
+    }
     if file.new_document.objects.is_empty() {
-        return Ok(input);
+        return Ok((input, report));
     }
     progress.check()?;
     let mut output = NamedTempFile::new()?;
     file.save_to(output.as_file_mut()).map_err(save::failed)?;
-    Ok(output)
+    Ok((output, report))
 }

@@ -815,3 +815,170 @@ fn rewrite_removes_only_ur3_and_reports_it() {
         engine().close(doc.doc_id).await.unwrap();
     })
 }
+
+#[test]
+fn shared_images_matte_and_unknown_placements_are_reported() {
+    use lopdf::{Stream, dictionary};
+    block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("images.pdf");
+        image_pdf(&original);
+        for context in [
+            "stamp",
+            "pattern",
+            "type3",
+            "maskGroup",
+            "matte",
+            "fallback",
+        ] {
+            let path = dir.path().join(format!("{context}.pdf"));
+            let mut pdf = lopdf::Document::load(&original).unwrap();
+            let page = pdf.get_pages()[&1];
+            let tree = pdf
+                .get_dictionary(page)
+                .unwrap()
+                .get(b"Parent")
+                .unwrap()
+                .as_reference()
+                .unwrap();
+            let mut resources = pdf
+                .get_dictionary(tree)
+                .unwrap()
+                .get(b"Resources")
+                .unwrap()
+                .as_dict()
+                .unwrap()
+                .clone();
+            let xobjects = resources.get(b"XObject").unwrap().as_dict().unwrap();
+            let photo = xobjects.get(b"J").unwrap().clone();
+            let mut dict = dictionary! {"BBox"=>vec![0.into(),0.into(),560.into(),420.into()],"Resources"=>dictionary!{"XObject"=>dictionary!{"J"=>photo}}};
+            let content = b"560 0 0 420 0 0 cm /J Do".to_vec();
+            match context {
+                "stamp" => {
+                    dict.set("Type", "XObject");
+                    dict.set("Subtype", "Form");
+                    let ap = pdf.add_object(Stream::new(dict, content));
+                    let annot=pdf.add_object(dictionary!{"Type"=>"Annot","Subtype"=>"Stamp","Rect"=>vec![0.into(),0.into(),560.into(),420.into()],"AP"=>dictionary!{"N"=>ap}});
+                    pdf.get_dictionary_mut(page)
+                        .unwrap()
+                        .set("Annots", vec![annot.into()]);
+                }
+                "pattern" => {
+                    dict.set("Type", "Pattern");
+                    dict.set("PatternType", 1);
+                    dict.set("PaintType", 1);
+                    dict.set("TilingType", 1);
+                    dict.set("XStep", 560);
+                    dict.set("YStep", 420);
+                    let pat = pdf.add_object(Stream::new(dict, content));
+                    resources.set("Pattern", dictionary! {"P"=>pat});
+                    pdf.get_dictionary_mut(tree)
+                        .unwrap()
+                        .set("Resources", resources);
+                }
+                "type3" | "maskGroup" => {
+                    if context == "type3" {
+                        let glyph = pdf.add_object(Stream::new(dictionary! {}, content));
+                        dict.set("Type", "Font");
+                        dict.set("Subtype", "Type3");
+                        dict.set("CharProcs", dictionary! {"A"=>glyph});
+                        resources.set("Font", dictionary! {"F3"=>pdf.add_object(dict)});
+                    } else {
+                        dict.set("Type", "XObject");
+                        dict.set("Subtype", "Form");
+                        dict.set("Group", dictionary! {"S"=>"Transparency"});
+                        let group = pdf.add_object(Stream::new(dict, content));
+                        resources.set("ExtGState",dictionary!{"GS"=>dictionary!{"SMask"=>dictionary!{"S"=>"Alpha","G"=>group}}});
+                    }
+                    pdf.get_dictionary_mut(tree)
+                        .unwrap()
+                        .set("Resources", resources);
+                }
+                "matte" => {
+                    let mask = pdf
+                        .objects
+                        .values_mut()
+                        .filter_map(|o| o.as_stream_mut().ok())
+                        .find(|s| {
+                            s.dict
+                                .get(b"ColorSpace")
+                                .and_then(lopdf::Object::as_name)
+                                .ok()
+                                == Some(b"DeviceGray")
+                        })
+                        .unwrap();
+                    mask.dict.set("Matte", vec![0.into(), 0.into(), 0.into()]);
+                }
+                _ => {
+                    let bad = pdf.add_object(Stream::new(dictionary! {}, b"Q".to_vec()));
+                    pdf.get_dictionary_mut(page).unwrap().set("Contents", bad);
+                }
+            }
+            pdf.save(&path).unwrap();
+            let doc = engine()
+                .open(path.to_string_lossy().into(), None)
+                .await
+                .unwrap();
+            let stats = rewrite(
+                &doc.doc_id,
+                json!({"action":"compress","preset":"balanced"}),
+            )
+            .await
+            .unwrap()
+            .rewrite
+            .unwrap();
+            let report = stats.compression.unwrap();
+            let (mut widths, _) = images(&path);
+            widths.sort();
+            if context == "fallback" {
+                assert_eq!(report.lossless_fallback_pages, [0]);
+                assert_eq!(report.skipped_by_reason["analysisFailed"], 3);
+                assert_eq!(widths, [1200, 1200]);
+            } else {
+                assert!(report.lossless_fallback_pages.is_empty());
+                assert_eq!(report.skipped_images, 2, "{context}");
+                if context == "matte" {
+                    assert_eq!(report.skipped_by_reason["matteOrInvalidMask"], 1);
+                } else {
+                    assert_eq!(report.skipped_by_reason["unmeasuredContext"], 2);
+                }
+                assert_eq!(widths, [540, 1200], "{context}");
+            }
+            engine().close(doc.doc_id).await.unwrap();
+        }
+    })
+}
+
+#[test]
+fn lossy_compression_preserves_encrypted_images_and_security() {
+    block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photos.pdf");
+        image_pdf(&path);
+        let doc = engine()
+            .open(path.to_string_lossy().into(), None)
+            .await
+            .unwrap();
+        rewrite(&doc.doc_id, unrestricted()).await.unwrap();
+        engine().close(doc.doc_id).await.unwrap();
+        let doc = engine()
+            .open(path.to_string_lossy().into(), Some("read".into()))
+            .await
+            .unwrap();
+        let result = rewrite(&doc.doc_id, json!({"action":"compress","preset":"strong"}))
+            .await
+            .unwrap();
+        assert!(result.rewrite.unwrap().document.unwrap().is_encrypted);
+        let pdf = lopdf::Document::load_with_password(&path, "manage").unwrap();
+        assert_eq!(
+            pdf.objects
+                .values()
+                .filter_map(|o| o.as_stream().ok())
+                .filter(|s| s.dict.get(b"Width").and_then(lopdf::Object::as_i64).ok() == Some(300))
+                .count(),
+            2
+        );
+        check(&doc.path, "read", false);
+        engine().close(doc.doc_id).await.unwrap();
+    })
+}

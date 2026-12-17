@@ -373,6 +373,19 @@ export type RewriteOptions = { allowInvalidatingSignatures?: boolean } & (
 export interface RewriteResult {
   bytesBefore: number;
   bytesAfter: number;
+  compression?: {
+    skippedImages: number;
+    skippedByReason: Partial<
+      Record<
+        | "analysisFailed"
+        | "unmeasuredContext"
+        | "matteOrInvalidMask"
+        | "unsupportedOrNoSavings",
+        number
+      >
+    >;
+    losslessFallbackPages: number[];
+  };
   keptOriginal: boolean;
   usageRightsRemoved: boolean;
   document?: OpenedDocument;

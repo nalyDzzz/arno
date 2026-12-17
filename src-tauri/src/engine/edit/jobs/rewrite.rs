@@ -71,6 +71,8 @@ enum Print {
 pub struct RewriteResult {
     pub bytes_before: u64,
     pub bytes_after: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compression: Option<compress::CompressionReport>,
     pub kept_original: bool,
     pub usage_rights_removed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -187,7 +189,8 @@ impl Rewrite {
         target: &Path,
         encrypted: bool,
         progress: &Progress,
-    ) -> Result<Option<Candidate>> {
+    ) -> Result<(Option<Candidate>, Option<compress::CompressionReport>)> {
+        let mut compression = None;
         let mut password = source.password.clone();
         let count = source.count;
         let mut input = source.materialize(progress)?;
@@ -263,14 +266,23 @@ impl Rewrite {
                 output_encrypted = false;
             }
             Action::Compress {
-                preset: Preset::Balanced,
+                preset: preset @ (Preset::Balanced | Preset::Strong),
             } => {
-                input = compress::downsample(input, password.as_deref(), count, 180., 82, progress)?
-            }
-            Action::Compress {
-                preset: Preset::Strong,
-            } => {
-                input = compress::downsample(input, password.as_deref(), count, 100., 60, progress)?
+                let (dpi, quality) = if matches!(preset, Preset::Balanced) {
+                    (180., 82)
+                } else {
+                    (100., 60)
+                };
+                let (result, report) = compress::downsample(
+                    input,
+                    password.as_deref(),
+                    count,
+                    dpi,
+                    quality,
+                    progress,
+                )?;
+                input = result;
+                compression = Some(report);
             }
             _ => {}
         }
@@ -321,17 +333,20 @@ impl Rewrite {
             }
             progress.report(3, 4)?;
             if matches!(self.action, Action::Compress { .. }) && size >= bytes_before {
-                return Ok(None);
+                return Ok((None, compression));
             }
             let editor = Editor::from_source(file, pages, Some(lock));
-            return Ok(Some(Candidate {
-                usage_rights_removed,
-                temp,
-                password,
-                encrypted: output_encrypted,
-                editor,
-                bytes_before,
-            }));
+            return Ok((
+                Some(Candidate {
+                    usage_rights_removed,
+                    temp,
+                    password,
+                    encrypted: output_encrypted,
+                    editor,
+                    bytes_before,
+                }),
+                compression,
+            ));
         }
     }
 }
@@ -414,7 +429,7 @@ impl Engine {
                     "Document changed during rewrite. Retry the operation.",
                 ));
             }
-            let candidate = candidate.inspect_err(|e| {
+            let (candidate, compression) = candidate.inspect_err(|e| {
                 if e.code == ErrorCode::QpdfWarning {
                     doc.qpdf_warning = true;
                 }
@@ -425,6 +440,7 @@ impl Engine {
                     rewrite: Some(RewriteResult {
                         bytes_before,
                         bytes_after: bytes_before,
+                        compression,
                         kept_original: true,
                         usage_rights_removed: false,
                         document: None,
@@ -432,7 +448,7 @@ impl Engine {
                     ..Default::default()
                 });
             };
-            candidate.install(doc, doc_id, target, repairing, &progress)
+            candidate.install(doc, doc_id, target, repairing, &progress, compression)
         })
         .await
     }
@@ -486,6 +502,7 @@ impl Candidate {
         target: String,
         repairing: bool,
         progress: &Progress,
+        compression: Option<compress::CompressionReport>,
     ) -> Result<JobResult> {
         let Self {
             usage_rights_removed,
@@ -621,6 +638,7 @@ impl Candidate {
             rewrite: Some(RewriteResult {
                 bytes_before,
                 bytes_after: info.file_size,
+                compression,
                 kept_original: false,
                 usage_rights_removed,
                 document: Some(info),
@@ -832,7 +850,7 @@ fn changed_repair_candidate_is_reported_and_remains_dirty() {
         };
         let result = engine
             .document(id.clone(), move |doc| {
-                candidate.install(doc, info.doc_id, path, true, &progress)
+                candidate.install(doc, info.doc_id, path, true, &progress, None)
             })
             .await
             .unwrap();
