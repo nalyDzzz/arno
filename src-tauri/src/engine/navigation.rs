@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use super::{Rect, geometry::Display};
+use super::Rect;
 use crate::error::AppError;
 use pdfium_render::prelude::*;
 use serde::Serialize;
@@ -38,10 +38,10 @@ pub struct PageLink {
     pub uri: Option<String>,
 }
 
-fn destination(doc: &PdfDocument<'_>, dest: PdfDestination<'_>) -> Option<Destination> {
+fn destination(doc: &super::document::Document, dest: PdfDestination<'_>) -> Option<Destination> {
     use PdfDestinationViewSettings::*;
     let index = dest.page_index().ok()?;
-    if !(0..doc.pages().len()).contains(&index) {
+    if !(0..doc.pdf.pages().len()).contains(&index) {
         return None;
     }
     let mut result = Destination {
@@ -61,8 +61,8 @@ fn destination(doc: &PdfDocument<'_>, dest: PdfDestination<'_>) -> Option<Destin
         FitPageToRectangle(bounds) => (Some(bounds.left()), Some(bounds.top())),
         _ => return Some(result),
     };
-    if let Ok(page) = doc.pages().get(index)
-        && let Ok(display) = Display::new(&page)
+    if (x.is_some() || y.is_some())
+        && let Some(display) = doc.target_display(index as u32)
     {
         (result.x, result.y) = if let FitPageToRectangle(bounds) = settings {
             let rect = display.rect(bounds);
@@ -74,9 +74,16 @@ fn destination(doc: &PdfDocument<'_>, dest: PdfDestination<'_>) -> Option<Destin
     Some(result)
 }
 
+fn allowed_uri(uri: &str) -> bool {
+    !uri.contains('\\')
+        && !uri.chars().any(char::is_control)
+        && tauri::Url::parse(uri)
+            .is_ok_and(|url| matches!(url.scheme(), "http" | "https" | "mailto"))
+}
+
 // Expose only local jumps and URI data. Never execute a document action.
 fn target(
-    doc: &PdfDocument<'_>,
+    doc: &super::document::Document,
     direct: Option<PdfDestination<'_>>,
     action: Option<PdfAction<'_>>,
 ) -> (Option<Destination>, Option<String>) {
@@ -84,7 +91,7 @@ fn target(
         return (destination(doc, dest), None);
     }
     match action {
-        Some(PdfAction::Uri(action)) => (None, action.uri().ok()),
+        Some(PdfAction::Uri(action)) => (None, action.uri().ok().filter(|uri| allowed_uri(uri))),
         Some(PdfAction::LocalDestination(action)) => (
             action.destination().ok().and_then(|d| destination(doc, d)),
             None,
@@ -93,9 +100,9 @@ fn target(
     }
 }
 
-pub(super) fn outline(doc: &PdfDocument<'_>) -> Vec<OutlineItem> {
+pub(super) fn outline(doc: &super::document::Document) -> Vec<OutlineItem> {
     fn siblings<'a>(
-        doc: &PdfDocument<'_>,
+        doc: &super::document::Document,
         mut next: Option<PdfBookmark<'a>>,
         visited: &mut HashSet<PdfBookmark<'a>>,
         depth: usize,
@@ -117,12 +124,15 @@ pub(super) fn outline(doc: &PdfDocument<'_>) -> Vec<OutlineItem> {
         }
         items
     }
-    siblings(doc, doc.bookmarks().root(), &mut HashSet::new(), 0)
+    siblings(doc, doc.pdf.bookmarks().root(), &mut HashSet::new(), 0)
 }
 
-pub(super) fn links(doc: &PdfDocument<'_>, index: u32) -> Result<Vec<PageLink>, AppError> {
-    let page = super::document::page(doc, index)?;
-    let display = Display::new(&page)?;
+pub(super) fn links(
+    doc: &super::document::Document,
+    index: u32,
+) -> Result<Vec<PageLink>, AppError> {
+    let page = doc.page(index)?;
+    let display = doc.display(index, &page)?;
     Ok(page
         .links()
         .iter()

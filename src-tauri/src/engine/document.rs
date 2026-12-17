@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use super::DocId;
+use super::{DocId, geometry::Display};
 use crate::error::{AppError, ErrorCode};
 use pdfium_render::prelude::*;
 use serde::Serialize;
-use std::{fs::File, path::Path};
+use std::{cell::OnceCell, fs::File, path::Path};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,7 +27,7 @@ pub struct DocumentInfo {
 pub struct PageInfo {
     pub width: f32,
     pub height: f32,
-    pub rotation: u16,
+    pub broken: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
 }
@@ -88,14 +88,87 @@ fn open_error(error: PdfiumError, supplied: bool) -> AppError {
     }
 }
 
+pub(super) struct Document {
+    pub pdf: PdfDocument<'static>,
+    pages: Vec<PageState>,
+}
+
+struct PageState {
+    broken: bool,
+    geometry: OnceCell<Option<Display>>,
+}
+
+impl Document {
+    pub fn page(&self, index: u32) -> Result<PdfPage<'_>, AppError> {
+        let state = self
+            .pages
+            .get(index as usize)
+            .ok_or_else(|| AppError::new(ErrorCode::PageOutOfRange, "Page does not exist"))?;
+        let broken = || {
+            AppError::new(
+                ErrorCode::BrokenPage,
+                format!("Cannot load page {}", index + 1),
+            )
+        };
+        if state.broken {
+            return Err(broken());
+        }
+        self.pdf.pages().get(index as i32).map_err(|_| broken())
+    }
+
+    pub fn display(&self, index: u32, page: &PdfPage<'_>) -> Result<&Display, AppError> {
+        let cache = &self.pages[index as usize].geometry;
+        if cache.get().is_none() {
+            let _ = cache.set(Some(Display::new(page)?));
+        }
+        cache
+            .get()
+            .and_then(Option::as_ref)
+            .ok_or_else(|| AppError::new(ErrorCode::BrokenPage, "Missing page geometry"))
+    }
+
+    // Load each coordinate target at most once for its crop box and rotation.
+    pub fn target_display(&self, index: u32) -> Option<&Display> {
+        self.pages
+            .get(index as usize)?
+            .geometry
+            .get_or_init(|| Display::new(&self.page(index).ok()?).ok())
+            .as_ref()
+    }
+}
+
+// The wrapper exposes labels only on loaded pages. Read the document's
+// page label number tree through the underlying binding instead.
+fn page_label(doc: &PdfDocument<'_>, index: i32) -> Option<String> {
+    let bindings = doc.bindings();
+    let handle = bindings.get_handle_from_document(doc);
+    // SAFETY: the document remains live for both calls. Query the byte count
+    // first, then provide that many bytes of aligned storage, including NUL.
+    let bytes = unsafe { bindings.FPDF_GetPageLabel(handle, index, std::ptr::null_mut(), 0) };
+    if bytes < 2 || !bytes.is_multiple_of(2) {
+        return None;
+    }
+    let mut label = vec![0u16; bytes as usize / 2];
+    let actual =
+        unsafe { bindings.FPDF_GetPageLabel(handle, index, label.as_mut_ptr().cast(), bytes) };
+    (actual == bytes).then(|| String::from_utf16_lossy(&label[..label.len() - 1]))
+}
+
 pub(super) fn open(
     pdfium: &'static Pdfium,
     doc_id: DocId,
     path: String,
     password: Option<&str>,
-) -> Result<(PdfDocument<'static>, DocumentInfo), AppError> {
+) -> Result<(Document, DocumentInfo), AppError> {
     use PdfDocumentMetadataTagType as Tag;
-    let file = File::open(&path)?;
+    let mut options = File::options();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.share_mode(1); // FILE_SHARE_READ only, for the native reader's lifetime.
+    }
+    let file = options.open(&path)?;
     let file_size = file.metadata()?.len();
     if password.is_some_and(|value| value.contains('\0')) {
         return Err(AppError::new(
@@ -109,12 +182,18 @@ pub(super) fn open(
     let mut pages = Vec::new();
     for index in 0..doc.pages().len() {
         // PDFium's width and height already include the page's intrinsic rotation.
-        let page = doc.pages().get(index).map_err(|e| open_error(e, false))?;
+        let size = doc
+            .pages()
+            .page_size(index)
+            .ok()
+            .map(|r| (r.width().value, r.height().value))
+            .filter(|(w, h)| w.is_finite() && h.is_finite() && *w > 0. && *h > 0.);
+        let (width, height) = size.unwrap_or((612., 792.));
         pages.push(PageInfo {
-            width: page.width().value,
-            height: page.height().value,
-            rotation: page.rotation().map_err(AppError::internal)?.as_degrees() as u16,
-            label: page.label().map(str::to_owned),
+            width,
+            height,
+            broken: size.is_none(),
+            label: page_label(&doc, index),
         });
     }
     if pages.is_empty() {
@@ -155,15 +234,13 @@ pub(super) fn open(
         has_form: doc.form().is_some(),
         has_outline: doc.bookmarks().root().is_some(),
     };
-    Ok((doc, info))
-}
-
-pub(super) fn page<'a>(doc: &'a PdfDocument<'_>, page_index: u32) -> Result<PdfPage<'a>, AppError> {
-    let out_of_range = || AppError::new(ErrorCode::PageOutOfRange, "Page does not exist");
-    let index = i32::try_from(page_index).map_err(|_| out_of_range())?;
-    if index >= doc.pages().len() {
-        return Err(out_of_range());
-    }
-    let page = doc.pages().get(index).map_err(AppError::internal)?;
-    Ok(page)
+    let pages = info
+        .pages
+        .iter()
+        .map(|page| PageState {
+            broken: page.broken,
+            geometry: OnceCell::new(),
+        })
+        .collect();
+    Ok((Document { pdf: doc, pages }, info))
 }

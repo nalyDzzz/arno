@@ -109,11 +109,17 @@ pdf.save()
 
 # Encryption uses random salts, so keep the encrypted fixture unless regenerating it.
 with pikepdf.open(ROOT / "text.pdf") as source:
+    for name, encryption in [
+        ("rc4.pdf", pikepdf.Encryption(owner="owner", user="recto", R=2, aes=False, metadata=False)),
+        ("aes128.pdf", pikepdf.Encryption(owner="owner", user="recto", R=4)),
+        ("owner.pdf", pikepdf.Encryption(owner="owner", user="", R=4)),
+    ]:
+        source.save(ROOT / name, encryption=encryption)
     source.save(ROOT / "password.pdf", encryption=pikepdf.Encryption(owner="owner", user="recto", R=6))
 
 (ROOT / "corrupt.pdf").write_bytes((ROOT / "text.pdf").read_bytes()[:48])
 for path in sorted(ROOT.glob("*.pdf")):
     assert path.stat().st_size < 200_000, path
     if path.name != "corrupt.pdf":
-        with pikepdf.open(path, password="recto" if path.name == "password.pdf" else "") as pdf:
+        with pikepdf.open(path, password="recto" if path.name in ("password.pdf", "rc4.pdf", "aes128.pdf") else "") as pdf:
             print(path.name, len(pdf.pages), path.stat().st_size)

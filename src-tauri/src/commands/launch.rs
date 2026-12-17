@@ -14,15 +14,12 @@ struct OpenPaths {
 // and calls takeLaunchPaths, collect forwarded paths alongside startup paths.
 pub struct LaunchPaths(Mutex<Option<Vec<String>>>);
 
-fn pdf_paths(args: impl IntoIterator<Item = String>, cwd: &Path) -> Vec<String> {
+fn file_paths(args: impl IntoIterator<Item = String>, cwd: &Path) -> Vec<String> {
     args.into_iter()
         .skip(1)
-        .filter(|arg| !arg.starts_with('-') && !arg.contains("://"))
+        // A file name can start with "-" or have any extension.
         .map(|arg| cwd.join(arg))
-        .filter(|path| {
-            path.extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
-        })
+        .filter(|path| path.is_file())
         .map(|path| path.to_string_lossy().into_owned())
         .collect()
 }
@@ -30,10 +27,14 @@ fn pdf_paths(args: impl IntoIterator<Item = String>, cwd: &Path) -> Vec<String> 
 impl LaunchPaths {
     pub fn startup() -> Self {
         let args = std::env::args_os().map(|arg| arg.to_string_lossy().into_owned());
-        Self(Mutex::new(Some(pdf_paths(
+        Self(Mutex::new(Some(file_paths(
             args,
             &std::env::current_dir().unwrap_or_default(),
         ))))
+    }
+
+    pub fn rearm(&self) {
+        self.0.lock().unwrap().get_or_insert_with(Vec::new);
     }
 
     fn take(&self) -> Vec<String> {
@@ -61,7 +62,7 @@ pub async fn take_launch_paths(state: State<'_, LaunchPaths>) -> Result<Vec<Stri
 pub fn second_instance(app: &AppHandle, args: Vec<String>, cwd: String) {
     let event = app
         .state::<LaunchPaths>()
-        .forward(pdf_paths(args, Path::new(&cwd)));
+        .forward(file_paths(args, Path::new(&cwd)));
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
         let _ = window.set_focus();
@@ -77,27 +78,36 @@ mod tests {
 
     #[test]
     fn paths_use_the_launching_directory_and_preserve_order() {
-        let cwd = Path::new("source");
+        let cwd = std::env::temp_dir().join(format!("recto-launch-{}", std::process::id()));
+        std::fs::create_dir(&cwd).unwrap();
+        let names = ["one file.PDF", "-download", "two.pdf.part", "other.txt"];
+        for name in names {
+            std::fs::write(cwd.join(name), b"test").unwrap();
+        }
         let args = [
             "recto.exe",
             "one file.PDF",
             "--flag=bad.pdf",
-            "other.txt",
+            "-download",
             "https://example.org/bad.pdf",
-            "two.pdf",
+            "two.pdf.part",
+            ".",
+            "other.txt",
         ];
         assert_eq!(
-            pdf_paths(args.map(String::from), cwd),
-            [
-                cwd.join("one file.PDF").to_string_lossy(),
-                cwd.join("two.pdf").to_string_lossy()
-            ]
+            file_paths(args.map(String::from), &cwd),
+            names.map(|n| cwd.join(n).to_string_lossy().into_owned())
         );
+        for name in names {
+            std::fs::remove_file(cwd.join(name)).unwrap();
+        }
+        std::fs::remove_dir(cwd).unwrap();
     }
 
     #[test]
     fn startup_drains_once_and_later_launches_emit() {
         let state = LaunchPaths(Mutex::new(Some(vec!["first.pdf".into()])));
+        state.rearm();
         assert!(state.forward(vec!["early.pdf".into()]).is_none());
         assert_eq!(state.take(), ["first.pdf", "early.pdf"]);
         assert!(state.take().is_empty());
@@ -107,6 +117,10 @@ mod tests {
             serde_json::to_value(payload).unwrap(),
             serde_json::json!({"paths":["later.pdf"]})
         );
+        state.rearm();
+        assert!(state.forward(vec!["reload.pdf".into()]).is_none());
+        state.rearm();
+        assert_eq!(state.take(), ["reload.pdf"]);
         assert!(state.take().is_empty());
     }
 }

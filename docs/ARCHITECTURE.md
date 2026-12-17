@@ -27,15 +27,23 @@ PDFium is not thread-safe, and `pdfium-render`'s `PdfDocument<'a>` borrows the `
 
 - One dedicated OS thread owns the `Pdfium` instance (leaked to `'static`) and every open `PdfDocument`, keyed by `DocId`.
 - Everything else talks to it with messages: a request enum plus a `oneshot` reply channel. Tauri commands are `async` and await the reply.
-- The engine runs a small scheduler: **interactive** work (render of visible pages, open, text for a visible page) always goes before **background** work (thumbnails, search, prefetch). Long jobs such as search run one page per slice, then yield, so scrolling never waits on a search.
+- The engine serves commands in FIFO order before renders. Open, close, outline, text, links, search start/cancel and future edits share this queue. Main renders run newest first, followed by a FIFO queue of thumbnail renders and one-page search slices.
 - Render requests carry a generation number per document view. When the UI scrolls past, stale renders are dropped instead of drawn. The engine should treat the render queue as "latest wins" (LIFO within interactive), since the newest request is the one on screen.
 - PDFium is loaded dynamically from the app's bundled resources (`pdfium.dll` on Windows), falling back only in debug builds to the pinned DLL under `src-tauri/vendor/pdfium/bin`. Never search the system DLL path.
 
-Keep the `thread_safe` feature of `pdfium-render` 0.9.7 enabled even with a single worker. Without it the Windows x64 fixture tests faulted loading the first page (0xc0000005). The wrapper also uses a process-global binding, so tests share one engine.
+Keep the `thread_safe` feature enabled. In `pdfium-render` 0.9.7, `Pdfium::new` only calls `FPDF_InitLibrary` under this feature. It also makes document types Send/Sync, so the one-thread rule is enforced by convention. Tests share one engine per process because the binding is stored in a global OnceCell.
+
+On Windows the engine allows shared reads only. Another program cannot overwrite a PDF until Recto closes it, matching Acrobat. This protects PDFium's on-demand reads. Opening reads rotation-applied sizes and labels directly from the document without loading page content. A size failure reserves 612 × 792 points with `broken: true`. Requests for that page fail with `brokenPage`. Intrinsic rotation stays in the engine. Crop bounds and rotation are cached per document page on first use, including for coordinate destinations in links and outlines. Page edits must invalidate affected entries.
+
+Link and outline URI actions are limited to `http`, `https` and `mailto`. The UI must still confirm external navigation.
+
+Rust request panics are caught on the worker. The request fails with `internal`, and the affected document and its searches are discarded. A disconnected engine reports `engineUnavailable` and requires a restart. Native faults cannot be recovered by Rust unwinding. On main webview load, the app queues closure of all documents and cancellation of all searches before the new UI submits work.
 
 If one engine thread is ever too slow, the planned extension is N engine threads, each with its own `Pdfium` binding and its own copy of the document opened read-only for rendering. Not before measurements say so.
 
 ### Rendering transport
+
+The main webview permits navigation only within its own origin. Rust derives it from Tauri's development URL or the webview's platform-specific `tauri` protocol URL. The render handler requires exactly one matching `Origin` header from the main webview before submitting work. Foreign or missing origins receive HTTP 403 without CORS permission.
 
 Page pixels do not go through JSON IPC. A custom URI scheme handler (`recto://`, which WebView2 sees as `http://recto.localhost/`) answers render requests asynchronously:
 
@@ -49,7 +57,8 @@ recto://localhost/render/{docId}/{pageIndex}?scale={s}&gen={g}[&view=main|thumbs
 - The optional `x,y,w,h` is a tile in device pixels of the page at that scale. The UI renders whole pages at normal zoom and switches to tiles above a size cap, so 400% zoom stays sharp without allocating a 100 MB bitmap.
 - Whole-page dimensions are rounded to the nearest device pixel. A tile must be entirely inside the result. The engine limits destination bitmaps to 16,777,216 pixels and virtual dimensions to 1,000,000 pixels per axis. It uses a translated page origin and a tile-sized bitmap to preserve form data.
 - Success is a lossless RGBA PNG (`image/png`, `png` crate, `Compression::Fastest`), encoded on a blocking task after PDFium returns owned pixels. The UI passes a Blob to `createImageBitmap`, draws it and closes it. Errors are JSON `AppError` objects, including 409 for superseded renders. Responses use `Cache-Control: no-store`.
-- Scales up to 0.35 are background work (thumbnail heuristic until explicit prefetch scheduling). Within a view, share a generation across its visible pages and tiles, then increment on viewport changes. The engine checks before and after rendering. The UI also aborts old fetches and ignores late decodes.
+- Only `view` determines render priority, at every scale. Within a view, share a generation across visible pages, tiles, text and links. Text and links can omit `generation` for untracked reads. If supplied it advances the same counter as rendering, with `view` defaulting to `main`. Stale requests fail with `cancelled` before work or after it finishes. An absent or closed document gives `docNotFound`.
+- Aborting a fetch only stops delivery to the UI. The Tauri task keeps the reply receiver alive. Advance generations on viewport changes and across remounts, and ignore late decodes. Closing the document discards its counters.
 
 #### WebView2 transport measurement, 2026-12-17
 
@@ -72,13 +81,15 @@ All geometry that crosses IPC is in **PDF points with a top-left origin, in the 
 
 For each visible page the UI asks for its text runs (text, bounding box, font size, angle), drawn as transparent, absolutely positioned spans over the page canvas, scaled to match the glyph run width. This gives native selection, Ctrl+C, find highlighting, and screen-reader text. Character-level boxes are fetched on demand when a tool needs exact quads (highlight annotations, redaction).
 
-The engine walks PDFium's character stream in extraction order, including generated spaces and line separators. It unions tight glyph boxes in the run's local axes and splits at changes in effective size, baseline direction, large gaps, and CR/LF. A line's last span has `eol`, including at end of page. For a rotated span, `x,y` is its local top-left **after** rotation, and `width,height` are measured **along** its axes. Use CSS `transform-origin: 0 0` and rotate clockwise by `angle`. Link and search rectangles are axis-aligned in display space.
+The engine follows PDFium extraction order. Run width spans the tight glyph bounds of `text.trimEnd()` along the baseline. Stretch that substring to `width`. Preserve any single trailing space as a word separator for selection and copy, outside that measurement. Whitespace collapses to single spaces and is dropped at both line edges. The perpendicular box uses font ascent/descent from PDFium's loose bounds. `baseline` is the distance in points from the local top to the glyph origin.
+
+A new run starts at a size change or large gap. A change of direction, baseline shift over half a font size, backward jump over one font size, or CR/LF ends the line. PDFium's U+0002 becomes a visible hyphen and ends the line. The last run on each line has `eol`, including at end of page. For a rotated span, `x,y` is its local top-left **after** rotation, and `width,height` are measured **along** its axes. Use CSS `transform-origin: 0 0` and rotate clockwise by `angle`. Link and search rectangles are axis-aligned in display space.
 
 This is a selection overlay. Embedded Unicode maps and PDFium determine ligatures, line breaks and reading order. Complex bidi and vertical writing may need further shaping, and oblique glyph boxes are conservative.
 
 ## IPC contract (phase 1)
 
-Commands are `async`, return `Result<T, AppError>`, and are wrapped one-to-one in `src/lib/api/`. Field names below are as the UI sees them (camelCase).
+Commands are `async`, return `Result<T, AppError>`, and are wrapped one-to-one in `src/lib/api/`. Field names below are as the UI sees them (camelCase). The API wrappers normalize rejected commands, dialogs, network requests, JSON parsing and bitmap decoding into `AppError`. Recognized codes survive unchanged, aborts use `cancelled` and other failures use `internal`.
 
 ```ts
 type DocId = string;
@@ -86,9 +97,9 @@ type DocId = string;
 interface AppError { code: ErrorCode; message: string }
 type ErrorCode =
   | "passwordRequired" | "invalidPassword" | "fileNotFound" | "invalidPdf"
-  | "unsupported" | "io" | "docNotFound" | "pageOutOfRange" | "cancelled" | "internal";
+  | "unsupported" | "io" | "docNotFound" | "pageOutOfRange" | "brokenPage" | "cancelled" | "engineUnavailable" | "internal";
 
-interface PageInfo { width: number; height: number; rotation: 0 | 90 | 180 | 270; label?: string }
+interface PageInfo { width: number; height: number; broken: boolean; label?: string }
 
 interface DocumentInfo {
   docId: DocId;
@@ -110,13 +121,13 @@ closeDocument(docId: DocId): Promise<void>
 getOutline(docId: DocId): Promise<OutlineItem[]>
   interface OutlineItem { title: string; dest?: Destination; uri?: string; children: OutlineItem[] }
   interface Destination { pageIndex: number; x?: number; y?: number; zoom?: number }
-getPageText(docId: DocId, pageIndex: number): Promise<{ runs: TextRun[] }>
+getPageText(docId: DocId, pageIndex: number, view?: "main" | "thumbs", generation?: number): Promise<{ runs: TextRun[] }>
   interface TextRun { text: string; x: number; y: number; width: number; height: number;
-                      fontSize: number; angle: number; eol: boolean }
+                      baseline: number; fontSize: number; angle: number; eol: boolean }
   // Runs are in reading order. `angle` is degrees clockwise relative to the displayed page.
   // `eol` marks the last run of a line, so the UI can insert a line break and copied text keeps its lines.
   // Spaces between runs on the same line are kept inside `text`.
-getPageLinks(docId: DocId, pageIndex: number): Promise<PageLink[]>
+getPageLinks(docId: DocId, pageIndex: number, view?: "main" | "thumbs", generation?: number): Promise<PageLink[]>
   interface PageLink { rect: Rect; dest?: Destination; uri?: string }
   interface Rect { x: number; y: number; width: number; height: number }
 searchDocument(docId: DocId, query: string, opts: { matchCase: boolean; wholeWord: boolean },
@@ -124,21 +135,22 @@ searchDocument(docId: DocId, query: string, opts: { matchCase: boolean; wholeWor
   type SearchEvent =
     | { kind: "hits"; pageIndex: number; hits: { rects: Rect[]; snippet: string }[] }
     | { kind: "progress"; pagesSearched: number; pageCount: number }
-    | { kind: "done"; totalHits: number }
+    | { kind: "done"; totalHits: number; truncated: boolean }
+    | { kind: "cancelled" }
 cancelSearch(searchId: SearchId): Promise<void>
 
 // Launching with files (file association, "Open with", command line) and single instance:
-takeLaunchPaths(): Promise<string[]>   // PDF paths given at startup; returns them once, then []
-event "open-paths": { paths: string[] } // a second launch forwarded its PDF paths to this window
+takeLaunchPaths(): Promise<string[]>   // existing file paths given at startup; returns them once, then []
+event "open-paths": { paths: string[] } // a second launch forwarded its file paths to this window
 ```
 
 Streaming results use `tauri::ipc::Channel`. Later phases extend this contract here first, then in code.
 
-Search IDs are opaque strings. The engine processes starts, cancellations and closes in arrival order before running any more background slices. Each slice opens one page, uses PDFium's native find and segment rectangles, then releases the page before requeueing. Snippets use up to 90 characters near the first segment. Unreadable pages count toward progress with no hits. Only completed searches send `done`. Replacement on the same document, cancellation and close drop the pending slice and channel. The UI helper `startSearch(docId, query, opts, onEvent, onError)` returns a synchronous cleanup function that also suppresses in-flight events.
+Search IDs are opaque strings. The engine processes starts, cancellations and closes in arrival order before running any more background slices. Each slice opens one page, uses PDFium's native find and segment rectangles, then releases the page before requeueing. Snippets use up to 90 UTF-16 units near each match, indexed into one copy of the page text. Results are capped at 1,000 hits per page and 10,000 per search. `done.totalHits` counts delivered hits. `done.truncated` is true if a page omitted hits or the total limit stopped the search before the last page. Unreadable pages count toward progress with no hits. Only completed searches send `done`. Replacement on the same document, cancellation and close send a terminal `cancelled` event and drop the pending slice and channel. The UI helper `startSearch(docId, query, opts, onEvent, onError)` returns a synchronous cleanup function that also suppresses in-flight events.
 
 Ownership while phase 1 is built in parallel: the engine work owns `src-tauri/src/engine/`, `src-tauri/src/commands/`, and `src/lib/api/index.ts` + `types.ts` (wrappers for every command above). The UI work owns the rest of `src/`, and adds new API helpers only as new files under `src/lib/api/` (for example the launch-paths listener).
 
-Register the main window's `open-paths` listener **before** calling `takeLaunchPaths`. Until that first call, Rust queues early second launches alongside startup arguments to avoid losing files while the WebView loads. Relative PDF paths resolve against each launching process's working directory.
+Register the main window's `open-paths` listener **before** calling `takeLaunchPaths`. Until that first call, Rust queues early second launches alongside startup arguments to avoid losing files while the WebView loads. The queue re-arms when a main page load starts. Relative paths resolve against each launching process's working directory. Every existing file is forwarded, including extensionless and leading-dash names. `openDocument` reports invalid PDFs.
 
 ## Editing and saving (phases 2 to 4)
 
@@ -157,7 +169,7 @@ Register the main window's `open-paths` listener **before** calling `takeLaunchP
 
 ## Packaging
 
-- `pnpm tauri build` produces an NSIS installer. MSI is deferred. WebView2 must already be installed (Windows 11). PDFium is shipped as a Tauri resource next to the binary.
+- `pnpm tauri build` produces an NSIS installer. MSI is deferred. The installer downloads the WebView2 bootstrapper if needed. The main window is built explicitly from its configuration so startup can report WebView2 and PDFium errors in a native Windows message box. PDFium is shipped as a Tauri resource next to the binary.
 - `scripts/fetch-pdfium.ps1` downloads a pinned release from bblanchon/pdfium-binaries, verifies its SHA-256, and extracts it to `src-tauri/vendor/pdfium/`. The pinned version must match the `pdfium-render` feature flag for that PDFium API version.
 - File association for `.pdf`, single-instance (a second launch opens the file as a new tab in the running window).
 

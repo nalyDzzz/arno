@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 export type DocId = string;
-export type ErrorCode =
-  | "passwordRequired"
-  | "invalidPassword"
-  | "fileNotFound"
-  | "invalidPdf"
-  | "unsupported"
-  | "io"
-  | "docNotFound"
-  | "pageOutOfRange"
-  | "cancelled"
-  | "internal";
+export const errorCodes = [
+  "passwordRequired",
+  "invalidPassword",
+  "fileNotFound",
+  "invalidPdf",
+  "unsupported",
+  "io",
+  "docNotFound",
+  "pageOutOfRange",
+  "brokenPage",
+  "cancelled",
+  "engineUnavailable",
+  "internal",
+] as const;
+export type ErrorCode = (typeof errorCodes)[number];
 export interface AppError {
   code: ErrorCode;
   message: string;
@@ -18,7 +22,7 @@ export interface AppError {
 export interface PageInfo {
   width: number;
   height: number;
-  rotation: 0 | 90 | 180 | 270;
+  broken: boolean;
   label?: string;
 }
 export interface DocumentInfo {
@@ -49,6 +53,7 @@ export interface Tile {
   width: number;
   height: number;
 }
+/** Text and link requests can share this view's generation to skip stale work. */
 export interface RenderRequest {
   docId: DocId;
   pageIndex: number;
@@ -82,8 +87,11 @@ export interface PageLink {
   uri?: string;
 }
 
+/** Stretch text.trimEnd() to width. Preserve a trailing space for copying. */
 export interface TextRun extends Rect {
   text: string;
+  /** Distance in points from the local box top to the baseline. */
+  baseline: number;
   fontSize: number;
   angle: number;
   eol: boolean;
@@ -104,4 +112,5 @@ export interface SearchHit {
 export type SearchEvent =
   | { kind: "hits"; pageIndex: number; hits: SearchHit[] }
   | { kind: "progress"; pagesSearched: number; pageCount: number }
-  | { kind: "done"; totalHits: number };
+  | { kind: "done"; totalHits: number; truncated: boolean }
+  | { kind: "cancelled" };

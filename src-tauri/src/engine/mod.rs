@@ -11,7 +11,7 @@ pub use document::{DocumentInfo, Metadata, PageInfo};
 pub use geometry::Rect;
 pub use navigation::{Destination, OutlineItem, PageLink};
 pub use render::{Pixels, RenderRequest, Tile, View};
-pub use scheduler::Priority;
+pub use scheduler::ViewGeneration;
 pub use search::{SearchEvent, SearchHit, SearchId, SearchOptions};
 pub use text::{PageText, TextRun};
 
@@ -20,6 +20,7 @@ use pdfium_render::prelude::Pdfium;
 use scheduler::{Generations, Scheduler};
 use std::{
     collections::HashMap,
+    panic::{AssertUnwindSafe, catch_unwind},
     path::PathBuf,
     sync::{Arc, mpsc},
     thread,
@@ -30,6 +31,12 @@ pub type DocId = String;
 type Reply<T> = oneshot::Sender<Result<T, AppError>>;
 
 enum Request {
+    CloseAll,
+    #[cfg(test)]
+    Panic {
+        doc_id: DocId,
+        reply: Reply<()>,
+    },
     StartSearch {
         doc_id: DocId,
         query: String,
@@ -45,11 +52,13 @@ enum Request {
     PageText {
         doc_id: DocId,
         page_index: u32,
+        stamp: Option<ViewGeneration>,
         reply: Reply<PageText>,
     },
     PageLinks {
         doc_id: DocId,
         page_index: u32,
+        stamp: Option<ViewGeneration>,
         reply: Reply<Vec<PageLink>>,
     },
     Outline {
@@ -58,7 +67,6 @@ enum Request {
     },
     Render {
         job: RenderRequest,
-        priority: Priority,
         reply: Reply<Pixels>,
     },
     Open {
@@ -118,8 +126,10 @@ impl Engine {
 
     async fn request<T>(&self, make: impl FnOnce(Reply<T>) -> Request) -> Result<T, AppError> {
         let (reply, receiver) = oneshot::channel();
-        self.sender.send(make(reply)).map_err(AppError::internal)?;
-        receiver.await.map_err(AppError::internal)?
+        self.sender
+            .send(make(reply))
+            .map_err(|_| AppError::engine_unavailable())?;
+        receiver.await.map_err(|_| AppError::engine_unavailable())?
     }
 
     pub async fn open(
@@ -135,14 +145,9 @@ impl Engine {
         .await
     }
 
-    pub async fn render(&self, job: RenderRequest, priority: Priority) -> Result<Pixels, AppError> {
-        self.generations.submit(&job)?;
-        self.request(|reply| Request::Render {
-            job,
-            priority,
-            reply,
-        })
-        .await
+    pub async fn render(&self, job: RenderRequest) -> Result<Pixels, AppError> {
+        self.generations.submit(&job.doc_id, (&job).into())?;
+        self.request(|reply| Request::Render { job, reply }).await
     }
 
     pub async fn outline(&self, doc_id: DocId) -> Result<Vec<OutlineItem>, AppError> {
@@ -154,19 +159,33 @@ impl Engine {
         &self,
         doc_id: DocId,
         page_index: u32,
+        stamp: Option<ViewGeneration>,
     ) -> Result<Vec<PageLink>, AppError> {
+        if let Some(stamp) = stamp {
+            self.generations.submit(&doc_id, stamp)?;
+        }
         self.request(|reply| Request::PageLinks {
             doc_id,
             page_index,
+            stamp,
             reply,
         })
         .await
     }
 
-    pub async fn page_text(&self, doc_id: DocId, page_index: u32) -> Result<PageText, AppError> {
+    pub async fn page_text(
+        &self,
+        doc_id: DocId,
+        page_index: u32,
+        stamp: Option<ViewGeneration>,
+    ) -> Result<PageText, AppError> {
+        if let Some(stamp) = stamp {
+            self.generations.submit(&doc_id, stamp)?;
+        }
         self.request(|reply| Request::PageText {
             doc_id,
             page_index,
+            stamp,
             reply,
         })
         .await
@@ -200,17 +219,124 @@ impl Engine {
             .await
     }
 
+    // Enqueue synchronously from the page-load callback before the new UI
+    // can submit commands. The engine owns and drops the actual documents.
+    pub fn close_all(&self) -> Result<(), AppError> {
+        self.sender
+            .send(Request::CloseAll)
+            .map_err(|_| AppError::engine_unavailable())
+    }
+
     pub async fn close(&self, doc_id: DocId) -> Result<(), AppError> {
         self.request(|reply| Request::Close { doc_id, reply }).await
     }
 }
 
+struct Worker<'a> {
+    pdfium: &'static Pdfium,
+    documents: HashMap<DocId, document::Document>,
+    generations: &'a Generations,
+    scheduler: Scheduler,
+    next_id: u64,
+}
+
 fn run(pdfium: &'static Pdfium, receiver: mpsc::Receiver<Request>, generations: &Generations) {
-    let mut documents = HashMap::new();
-    let mut next_id = 0u64;
-    let mut scheduler = Scheduler::default();
-    while let Some(request) = scheduler.next(&receiver) {
+    let mut worker = Worker {
+        pdfium,
+        documents: HashMap::new(),
+        generations,
+        scheduler: Scheduler::default(),
+        next_id: 0,
+    };
+    while let Some(request) = worker.scheduler.next(&receiver) {
+        worker.dispatch(request);
+    }
+}
+
+impl Worker<'_> {
+    fn id(&mut self) -> String {
+        self.next_id += 1;
+        self.next_id.to_string()
+    }
+
+    fn close(&mut self, id: &str) -> Result<(), AppError> {
+        self.generations.remove(id);
+        self.scheduler.cancel_searches(|job| job.doc_id == id);
+        self.documents
+            .remove(id)
+            .map(drop)
+            .ok_or_else(AppError::missing_document)
+    }
+
+    // Keep the reply outside the unwind boundary. No PDFium objects from
+    // a failed operation may be reused by a subsequent request.
+    fn guarded<T>(
+        &mut self,
+        id: Option<&str>,
+        operation: impl FnOnce(&mut Self) -> Result<T, AppError>,
+    ) -> Result<T, AppError> {
+        match catch_unwind(AssertUnwindSafe(|| operation(self))) {
+            Ok(result) => result,
+            Err(_) => {
+                if let Some(id) = id {
+                    let _ = catch_unwind(AssertUnwindSafe(|| self.close(id)));
+                }
+                Err(AppError::internal("PDF engine request failed"))
+            }
+        }
+    }
+
+    fn read<T>(
+        &mut self,
+        id: &str,
+        stamp: Option<ViewGeneration>,
+        reply: Reply<T>,
+        operation: impl FnOnce(&document::Document) -> Result<T, AppError>,
+    ) {
+        if reply.is_closed() {
+            return;
+        }
+        let result = self.guarded(Some(id), |worker| {
+            let check = || stamp.map_or(Ok(()), |stamp| worker.generations.check(id, stamp));
+            check()?;
+            let doc = worker
+                .documents
+                .get(id)
+                .ok_or_else(AppError::missing_document)?;
+            let result = operation(doc);
+            check()?;
+            result
+        });
+        let _ = reply.send(result);
+    }
+
+    fn dispatch(&mut self, request: Request) {
         match request {
+            Request::Open {
+                path,
+                password,
+                reply,
+            } => {
+                let id = self.id();
+                let result = self.guarded(Some(&id), |worker| {
+                    let (doc, info) =
+                        document::open(worker.pdfium, id.clone(), path, password.as_deref())?;
+                    worker.generations.register(id.clone());
+                    worker.documents.insert(id.clone(), doc);
+                    Ok(info)
+                });
+                if reply.send(result).is_err() {
+                    let _ = self.guarded(Some(&id), |worker| worker.close(&id));
+                }
+            }
+            Request::Close { doc_id, reply } => {
+                let _ = reply.send(self.guarded(Some(&doc_id), |worker| worker.close(&doc_id)));
+            }
+            Request::CloseAll => {
+                for id in self.documents.keys().cloned().collect::<Vec<_>>() {
+                    let _ = self.guarded(Some(&id), |worker| worker.close(&id));
+                }
+            }
             Request::StartSearch {
                 doc_id,
                 query,
@@ -218,109 +344,162 @@ fn run(pdfium: &'static Pdfium, receiver: mpsc::Receiver<Request>, generations: 
                 send,
                 reply,
             } => {
-                if !documents.contains_key(&doc_id) {
-                    let _ = reply.send(Err(AppError::missing_document()));
-                    continue;
+                if reply.is_closed() {
+                    return;
                 }
-                next_id += 1;
-                let id = next_id.to_string();
-                if reply.send(Ok(id.clone())).is_ok() {
-                    scheduler.cancel_searches(|job| job.doc_id == doc_id);
-                    scheduler.push(Request::SearchPage(search::Search::new(
-                        id, doc_id, query, opts, send,
-                    )));
+                let result = self.guarded(Some(&doc_id), |worker| {
+                    if !worker.documents.contains_key(&doc_id) {
+                        return Err(AppError::missing_document());
+                    }
+                    let id = worker.id();
+                    worker.scheduler.cancel_searches(|job| job.doc_id == doc_id);
+                    worker
+                        .scheduler
+                        .push(Request::SearchPage(search::Search::new(
+                            id.clone(),
+                            doc_id.clone(),
+                            query,
+                            opts,
+                            send,
+                        )));
+                    Ok(id)
+                });
+                if let Err(Ok(id)) = reply.send(result) {
+                    self.scheduler.cancel_searches(|job| job.id == id);
                 }
             }
             Request::CancelSearch { id, reply } => {
-                scheduler.cancel_searches(|job| job.id == id);
-                let _ = reply.send(Ok(()));
+                let _ = reply.send(self.guarded(None, |worker| {
+                    worker.scheduler.cancel_searches(|job| job.id == id);
+                    Ok(())
+                }));
             }
             Request::SearchPage(mut job) => {
-                if let Some(doc) = documents.get(&job.doc_id)
-                    && job.slice(doc)
-                {
-                    scheduler.push(Request::SearchPage(job));
+                let doc_id = job.doc_id.clone();
+                match self.guarded(Some(&doc_id), |worker| {
+                    let doc = worker
+                        .documents
+                        .get(&doc_id)
+                        .ok_or_else(AppError::missing_document)?;
+                    Ok(job.slice(doc))
+                }) {
+                    Ok(true) => self.scheduler.push(Request::SearchPage(job)),
+                    Ok(false) => {}
+                    Err(_) => job.cancel(),
                 }
             }
             Request::PageText {
                 doc_id,
                 page_index,
+                stamp,
                 reply,
             } => {
-                if !reply.is_closed() {
-                    let result = documents
-                        .get(&doc_id)
-                        .ok_or_else(AppError::missing_document)
-                        .and_then(|doc| text::extract(doc, page_index));
-                    let _ = reply.send(result);
-                }
+                self.read(&doc_id, stamp, reply, |doc| text::extract(doc, page_index));
             }
             Request::PageLinks {
                 doc_id,
                 page_index,
+                stamp,
                 reply,
             } => {
-                if !reply.is_closed() {
-                    let result = documents
-                        .get(&doc_id)
-                        .ok_or_else(AppError::missing_document)
-                        .and_then(|doc| navigation::links(doc, page_index));
-                    let _ = reply.send(result);
-                }
+                self.read(&doc_id, stamp, reply, |doc| {
+                    navigation::links(doc, page_index)
+                });
             }
             Request::Outline { doc_id, reply } => {
-                if !reply.is_closed() {
-                    let result = documents
-                        .get(&doc_id)
-                        .ok_or_else(AppError::missing_document)
-                        .map(navigation::outline);
-                    let _ = reply.send(result);
-                }
+                self.read(&doc_id, None, reply, |doc| Ok(navigation::outline(doc)));
             }
-            Request::Render { job, reply, .. } => {
-                if reply.is_closed() {
-                    continue;
-                }
-                let result = generations.check(&job).and_then(|()| {
-                    let doc = documents
-                        .get(&job.doc_id)
-                        .ok_or_else(AppError::missing_document)?;
-                    let pixels = render::render(doc, &job)?;
-                    generations.check(&job)?;
-                    Ok(pixels)
+            Request::Render { job, reply } => {
+                self.read(&job.doc_id, Some((&job).into()), reply, |doc| {
+                    render::render(doc, &job)
                 });
-                let _ = reply.send(result);
             }
-            Request::Open {
-                path,
-                password,
-                reply,
-            } => {
-                next_id += 1;
-                let id = next_id.to_string();
-                match document::open(pdfium, id.clone(), path, password.as_deref()) {
-                    Ok((doc, info)) => {
-                        generations.register(id.clone());
-                        if reply.send(Ok(info)).is_ok() {
-                            documents.insert(id, doc);
-                        } else {
-                            generations.remove(&id);
-                        }
-                    }
-                    Err(error) => {
-                        let _ = reply.send(Err(error));
-                    }
-                }
-            }
-            Request::Close { doc_id, reply } => {
-                scheduler.cancel_searches(|job| job.doc_id == doc_id);
-                generations.remove(&doc_id);
-                let result = documents
-                    .remove(&doc_id)
-                    .map(drop)
-                    .ok_or_else(AppError::missing_document);
-                let _ = reply.send(result);
+            #[cfg(test)]
+            Request::Panic { doc_id, reply } => {
+                self.read(&doc_id, None, reply, |_| panic!("test failure"))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::ErrorCode;
+    use tauri::async_runtime::block_on;
+
+    #[test]
+    fn closed_worker_channel_is_unavailable() {
+        let (sender, rx) = mpsc::channel();
+        drop(rx);
+        let engine = Engine {
+            sender,
+            generations: Arc::default(),
+        };
+        assert_eq!(
+            block_on(engine.close("1".into())).unwrap_err().code,
+            ErrorCode::EngineUnavailable
+        );
+    }
+
+    #[test]
+    fn panic_is_isolated_and_reload_cancels_search_and_closes_all() {
+        block_on(async {
+            let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+            let engine = Engine::start(root.join("vendor")).unwrap();
+            let open = || {
+                engine.open(
+                    root.join("../fixtures/text.pdf")
+                        .to_string_lossy()
+                        .into_owned(),
+                    None,
+                )
+            };
+            let affected = open().await.unwrap().doc_id;
+            let survivor = open().await.unwrap().doc_id;
+            let error = engine
+                .request(|reply| Request::Panic {
+                    doc_id: affected.clone(),
+                    reply,
+                })
+                .await
+                .unwrap_err();
+            assert_eq!(error.code, ErrorCode::Internal);
+            assert_eq!(
+                engine.outline(affected).await.unwrap_err().code,
+                ErrorCode::DocNotFound
+            );
+            engine.page_text(survivor.clone(), 0, None).await.unwrap();
+            let another = open().await.unwrap().doc_id;
+            let (tx, rx) = mpsc::channel();
+            let reload = engine.clone();
+            engine
+                .search(
+                    survivor.clone(),
+                    "Station".into(),
+                    SearchOptions::default(),
+                    move |event| {
+                        if matches!(event, SearchEvent::Progress { .. }) {
+                            reload.close_all().unwrap();
+                        }
+                        tx.send(event).is_ok()
+                    },
+                )
+                .await
+                .unwrap();
+            assert!(matches!(
+                rx.recv_timeout(std::time::Duration::from_secs(5)),
+                Ok(SearchEvent::Hits { .. })
+            ));
+            assert!(matches!(rx.recv().unwrap(), SearchEvent::Progress { .. }));
+            assert!(matches!(rx.recv().unwrap(), SearchEvent::Cancelled));
+            for id in [survivor, another] {
+                assert_eq!(
+                    engine.outline(id).await.unwrap_err().code,
+                    ErrorCode::DocNotFound
+                );
+            }
+            engine.close(open().await.unwrap().doc_id).await.unwrap();
+        });
     }
 }

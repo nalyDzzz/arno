@@ -6,10 +6,19 @@ use std::{
     sync::{Mutex, mpsc::Receiver},
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Priority {
-    Interactive,
-    Background,
+#[derive(Clone, Copy, Debug)]
+pub struct ViewGeneration {
+    pub view: View,
+    pub generation: u64,
+}
+
+impl From<&RenderRequest> for ViewGeneration {
+    fn from(job: &RenderRequest) -> Self {
+        Self {
+            view: job.view,
+            generation: job.generation,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -21,29 +30,27 @@ pub(super) struct Scheduler {
 
 impl Scheduler {
     pub fn cancel_searches(&mut self, matches: impl Fn(&super::search::Search) -> bool) {
-        self.background
-            .retain(|request| !matches!(request, Request::SearchPage(job) if matches(job)));
+        self.background.retain(|request| {
+            if let Request::SearchPage(job) = request
+                && matches(job)
+            {
+                job.cancel();
+                return false;
+            }
+            true
+        });
     }
 
     pub fn push(&mut self, request: Request) {
         match request {
-            // Process lifecycle operations in arrival order so two queued
-            // starts cannot accidentally supersede the newer query.
-            Request::StartSearch { .. } | Request::CancelSearch { .. } | Request::Close { .. } => {
-                self.control.push_back(request)
-            }
-            Request::SearchPage(_)
-            | Request::Render {
+            Request::Render {
                 job: RenderRequest {
-                    view: View::Thumbs, ..
+                    view: View::Main, ..
                 },
                 ..
-            }
-            | Request::Render {
-                priority: Priority::Background,
-                ..
-            } => self.background.push_back(request),
-            _ => self.interactive.push(request),
+            } => self.interactive.push(request),
+            Request::SearchPage(_) | Request::Render { .. } => self.background.push_back(request),
+            _ => self.control.push_back(request),
         }
     }
 
@@ -73,25 +80,20 @@ impl Generations {
     pub fn remove(&self, id: &str) {
         self.0.lock().unwrap().remove(id);
     }
-    pub fn submit(&self, job: &RenderRequest) -> Result<(), AppError> {
+    pub fn submit(&self, id: &str, job: ViewGeneration) -> Result<(), AppError> {
         let mut latest = self.0.lock().unwrap();
-        let generation = &mut latest
-            .get_mut(&job.doc_id)
-            .ok_or_else(AppError::missing_document)?[job.view as usize];
+        let generation =
+            &mut latest.get_mut(id).ok_or_else(AppError::missing_document)?[job.view as usize];
         if job.generation < *generation {
             return Err(cancelled());
         }
         *generation = job.generation;
         Ok(())
     }
-    pub fn check(&self, job: &RenderRequest) -> Result<(), AppError> {
-        if self
-            .0
-            .lock()
-            .unwrap()
-            .get(&job.doc_id)
-            .is_some_and(|g| g[job.view as usize] == job.generation)
-        {
+    pub fn check(&self, id: &str, job: ViewGeneration) -> Result<(), AppError> {
+        let latest = self.0.lock().unwrap();
+        let current = latest.get(id).ok_or_else(AppError::missing_document)?;
+        if current[job.view as usize] == job.generation {
             Ok(())
         } else {
             Err(cancelled())
@@ -100,7 +102,7 @@ impl Generations {
 }
 
 fn cancelled() -> AppError {
-    AppError::new(ErrorCode::Cancelled, "Render superseded")
+    AppError::new(ErrorCode::Cancelled, "View request superseded")
 }
 
 #[cfg(test)]
@@ -113,35 +115,49 @@ mod tests {
     fn newest_interactive_before_background_fifo() {
         let (sender, receiver) = mpsc::channel();
         let mut scheduler = Scheduler::default();
-        for (page_index, priority) in [
-            Priority::Background,
-            Priority::Interactive,
-            Priority::Interactive,
-            Priority::Interactive,
-        ]
-        .into_iter()
-        .enumerate()
+        for (page_index, view) in [View::Thumbs, View::Main, View::Thumbs, View::Main]
+            .into_iter()
+            .enumerate()
         {
             sender
                 .send(Request::Render {
                     job: RenderRequest {
                         doc_id: "1".into(),
                         page_index: page_index as u32,
-                        scale: 1.,
-                        view: if page_index == 2 {
-                            View::Thumbs
-                        } else {
-                            View::Main
-                        },
+                        scale: if view == View::Main { 0.2 } else { 1. },
+                        view,
                         generation: 1,
                         tile: None,
                     },
-                    priority,
                     reply: oneshot::channel().0,
                 })
                 .unwrap();
         }
+        for path in ["first", "second"] {
+            sender
+                .send(Request::Open {
+                    path: path.into(),
+                    password: None,
+                    reply: oneshot::channel().0,
+                })
+                .unwrap();
+        }
+        sender
+            .send(Request::Close {
+                doc_id: "1".into(),
+                reply: oneshot::channel().0,
+            })
+            .unwrap();
         drop(sender);
+        for expected in ["first", "second"] {
+            assert!(
+                matches!(scheduler.next(&receiver),Some(Request::Open{path,..}) if path==expected)
+            );
+        }
+        assert!(matches!(
+            scheduler.next(&receiver),
+            Some(Request::Close { .. })
+        ));
         for expected in [3, 1, 0, 2] {
             let Some(Request::Render { job, .. }) = scheduler.next(&receiver) else {
                 panic!("missing job")
@@ -159,48 +175,35 @@ mod generation_tests {
     #[test]
     fn newer_submission_invalidates_pending_and_in_flight_jobs_only_for_its_document() {
         let state = Generations::default();
-        let job = RenderRequest {
-            doc_id: "a".into(),
+        let job = ViewGeneration {
             view: View::Main,
             generation: 1,
-            page_index: 0,
-            scale: 1.,
-            tile: None,
         };
-        let other = RenderRequest {
-            doc_id: "b".into(),
-            ..job.clone()
-        };
-        state.register(job.doc_id.clone());
-        state.register(other.doc_id.clone());
-        state.submit(&job).unwrap();
-        state.submit(&other).unwrap();
-        state
-            .submit(&RenderRequest {
-                generation: 2,
-                ..job.clone()
-            })
-            .unwrap();
-        assert_eq!(state.check(&job).unwrap_err().code, ErrorCode::Cancelled);
-        state.check(&other).unwrap();
-        let thumbs = RenderRequest {
+        state.register("a".into());
+        state.register("b".into());
+        state.submit("a", job).unwrap();
+        state.submit("b", job).unwrap();
+        let thumbs = ViewGeneration {
             view: View::Thumbs,
-            ..job.clone()
+            ..job
         };
-        state.submit(&thumbs).unwrap();
-        state.check(&thumbs).unwrap();
-        state
-            .submit(&RenderRequest {
-                generation: 9,
-                ..thumbs.clone()
-            })
-            .unwrap();
-        state
-            .check(&RenderRequest {
-                generation: 2,
-                ..job
-            })
-            .unwrap();
-        assert_eq!(state.check(&thumbs).unwrap_err().code, ErrorCode::Cancelled);
+        state.submit("a", thumbs).unwrap();
+        let newer = ViewGeneration {
+            generation: 2,
+            ..job
+        };
+        state.submit("a", newer).unwrap();
+        assert_eq!(
+            state.check("a", job).unwrap_err().code,
+            ErrorCode::Cancelled
+        );
+        state.check("b", job).unwrap();
+        state.check("a", thumbs).unwrap();
+        state.check("a", newer).unwrap();
+        state.remove("a");
+        assert_eq!(
+            state.check("a", newer).unwrap_err().code,
+            ErrorCode::DocNotFound
+        );
     }
 }
