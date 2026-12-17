@@ -461,7 +461,7 @@ fn group_form(xfa: bool) -> (tempfile::TempDir, String) {
         let radio=pdf.add_object(dictionary!{"Subtype"=>"Widget","Parent"=>group,"AP"=>dictionary!{"N"=>on},"AS"=>if i==0{"First"}else{"Off"},"Rect"=>vec![20.into(),20.into(),40.into(),40.into()]});
         kids.push(O::Reference(radio));
         let choice=pdf.add_object(dictionary!{"Subtype"=>"Widget","FT"=>"Ch","T"=>text_string(&format!("city{i}")),"Ff"=>if i==0{1<<17}else{0},
-            "Opt"=>vec![O::Array(vec![text_string("DEN"),text_string("Denver")]),text_string("Dallas")],
+            "Opt"=>vec![O::Array(vec![text_string("DEN"),text_string("Denver")]),text_string("Dallas"),text_string("Aspen")], "DA"=>text_string("/Helv 0 Tf 0 g"),
             "Rect"=>vec![50.into(),30.into(),130.into(),60.into()]});
         fields.push(O::Reference(choice));
         let key=pdf.add_object(dictionary!{"Type"=>"Page","Resources"=>dictionary!{},"Parent"=>pages,"MediaBox"=>vec![0.into(),0.into(),200.into(),200.into()],"Annots"=>vec![radio.into(),choice.into()]});
@@ -482,6 +482,59 @@ fn group_form(xfa: bool) -> (tempfile::TempDir, String) {
     let path = dir.path().join("group.pdf");
     pdf.save(&path).unwrap();
     (dir, path.to_string_lossy().into_owned())
+}
+#[test]
+fn list_box_scrolls_and_paints_visible_rows() {
+    block_on(async {
+        let (_dir, path) = group_form(false);
+        let mut pdf = lopdf::Document::load(&path).unwrap();
+        let page = pdf.get_dictionary(pdf.get_pages()[&2]).unwrap();
+        let choice = page.get(b"Annots").unwrap().as_array().unwrap()[1]
+            .as_reference()
+            .unwrap();
+        pdf.get_dictionary_mut(choice)
+            .unwrap()
+            .set("Rect", vec![50.into(), 30.into(), 130.into(), 70.into()]);
+        pdf.save(&path).unwrap();
+        let id = open(&path).await;
+        engine()
+            .set_form_value(
+                id.clone(),
+                1,
+                fields(&id, 1).await[1].id.clone(),
+                "Aspen".into(),
+            )
+            .await
+            .unwrap();
+        save(engine(), &id, "").await;
+        let pdf = lopdf::Document::load(&path).unwrap();
+        let page = pdf.get_dictionary(pdf.get_pages()[&2]).unwrap();
+        let widget = pdf
+            .get_dictionary(
+                page.get(b"Annots").unwrap().as_array().unwrap()[1]
+                    .as_reference()
+                    .unwrap(),
+            )
+            .unwrap();
+        assert_eq!(widget.get(b"TI").unwrap().as_i64().unwrap(), 1);
+        let ap = widget
+            .get_deref(b"AP", &pdf)
+            .unwrap()
+            .as_dict()
+            .unwrap()
+            .get_deref(b"N", &pdf)
+            .unwrap()
+            .as_stream()
+            .unwrap();
+        let ops = String::from_utf8(ap.get_plain_content().unwrap()).unwrap();
+        let dallas = ops.find("<44616C6C6173>").unwrap();
+        let highlight = ops.find("0.6 0.75 0.86 rg").unwrap();
+        let aspen = ops.find("<417370656E>").unwrap();
+        assert!(dallas < highlight && highlight < aspen);
+        assert!(!ops.contains("<44656E766572>"));
+        assert_eq!(ops.matches("/Helv 12 Tf").count(), 2);
+        engine().close(id).await.unwrap();
+    })
 }
 #[test]
 fn cross_page_radio_choice_values_page_flatten_and_xfa() {

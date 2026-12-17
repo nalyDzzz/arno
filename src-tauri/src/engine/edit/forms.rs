@@ -53,6 +53,8 @@ struct Widget {
     font_size: f32,
     color: [u8; 3],
     alignment: i64,
+    list_font: Option<Object>,
+    top: usize,
 }
 
 fn reference(dict: &Dictionary, key: &[u8]) -> Option<ObjectId> {
@@ -206,8 +208,24 @@ impl Editor {
             .filter(|n| *n > 0);
         let form = self.form()?;
         let inherited = |key: &[u8]| get(key).or_else(|| self.get(form?, key));
-        let (size, rgb) =
-            annotations::default_style(&inherited(b"DA").map(string_value).unwrap_or_default());
+        let da = inherited(b"DA").map(string_value).unwrap_or_default();
+        let (size, rgb) = annotations::default_style(&da);
+        let list_font = (kind == List)
+            .then(|| {
+                let tokens: Vec<_> = da.split_whitespace().collect();
+                let name = tokens.windows(3).rev().find(|t| t[2] == "Tf")?[0].strip_prefix('/')?;
+                let dr = inherited(b"DR")?.as_dict().ok()?;
+                let fonts = self.get(dr, b"Font")?.as_dict().ok()?;
+                let font = fonts.get(name.as_bytes()).ok()?;
+                // Only simple fonts can consume the single-byte WinAnsi encoder.
+                let dict = self.resolve(font)?.as_dict().ok()?;
+                matches!(
+                    self.get(dict, b"Subtype")?.as_name().ok()?,
+                    b"Type1" | b"TrueType"
+                )
+                .then(|| font.clone())
+            })
+            .flatten();
         let font_size = size.filter(|s| (0.0..=500.).contains(s)).unwrap_or(12.);
         let alignment = inherited(b"Q").and_then(|o| o.as_i64().ok()).unwrap_or(0);
         let rect = display
@@ -245,6 +263,10 @@ impl Editor {
             font_size,
             color: rgb.unwrap_or([0; 3]),
             alignment,
+            list_font,
+            top: get(b"TI")
+                .and_then(|o| usize::try_from(o.as_i64().ok()?).ok())
+                .unwrap_or(0),
         })
     }
 }
@@ -369,24 +391,76 @@ impl Widget {
             let mut resources = Dictionary::new();
             appearance::font(&mut resources);
             ops += &format!("{} rg ", appearance::rgb(self.color));
-            let cells = if self.field.kind == FieldKind::Text && self.flags & (1 << 24) != 0 {
-                Some(
-                    self.field
-                        .max_length
-                        .ok_or_else(|| invalid("A comb field needs MaxLen"))?,
-                )
+            if self.field.kind == FieldKind::List {
+                if let Some(font) = &self.list_font {
+                    resources.set("Font", dictionary! {"Helv"=>font.clone()});
+                }
+                let size = if self.font_size == 0. {
+                    12.
+                } else {
+                    self.font_size
+                };
+                let row = size * 1.2;
+                let count = (((h - 2.) / row).floor() as usize).max(1);
+                let options = &self.field.options;
+                let selected = options.iter().position(|o| o.value == value);
+                let mut top = self.top.min(options.len().saturating_sub(count));
+                if let Some(i) = selected {
+                    top = top.clamp((i + 1).saturating_sub(count), i);
+                } else if flatten && !value.is_empty() {
+                    return Err(invalid("Unknown list selection"));
+                }
+                if !flatten {
+                    if self.key == self.owner {
+                        d.set("TI", top as i64);
+                    } else {
+                        let mut owner = change.dict(editor, self.owner)?;
+                        owner.set("TI", top as i64);
+                        change.set(self.owner, owner);
+                    }
+                }
+                ops += &format!("0 0 {w} {h} re W n ");
+                for (i, option) in options.iter().enumerate().skip(top).take(count) {
+                    let y = 1. + (i - top) as f32 * row;
+                    if selected == Some(i) {
+                        if flatten
+                            && (y + row > h
+                                || layout::advance(
+                                    &appearance::encode(&option.label.replace(['\r', '\n'], " "))?,
+                                    size,
+                                ) > w - 4.)
+                        {
+                            return Err(invalid("The selected option must fit before flattening"));
+                        }
+                        ops += &format!("q 0.6 0.75 0.86 rg 1 {y} {} {row} re f Q ", w - 2.);
+                    }
+                    ops += &appearance::text_ops(
+                        &option.label.replace(['\r', '\n'], " "),
+                        size,
+                        y + size * 0.94,
+                    )?;
+                    ops.push(' ');
+                }
             } else {
-                None
-            };
-            ops += &layout::Layout {
-                width: w,
-                height: h,
-                font_size: self.font_size,
-                alignment: self.alignment,
-                multiline: self.field.multiline,
-                cells,
+                let cells = if self.field.kind == FieldKind::Text && self.flags & (1 << 24) != 0 {
+                    Some(
+                        self.field
+                            .max_length
+                            .ok_or_else(|| invalid("A comb field needs MaxLen"))?,
+                    )
+                } else {
+                    None
+                };
+                ops += &layout::Layout {
+                    width: w,
+                    height: h,
+                    font_size: self.font_size,
+                    alignment: self.alignment,
+                    multiline: self.field.multiline,
+                    cells,
+                }
+                .draw(&label, flatten)?;
             }
-            .draw(&label, flatten)?;
             let ap = appearance::store(
                 editor,
                 change,

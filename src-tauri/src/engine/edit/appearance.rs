@@ -108,6 +108,10 @@ pub(super) fn encode(value: &str) -> Result<Vec<u8>> {
 
 pub(super) fn text(resources: &mut Dictionary, value: &str, size: f32, y: f32) -> Result<String> {
     font(resources);
+    text_ops(value, size, y)
+}
+
+pub(super) fn text_ops(value: &str, size: f32, y: f32) -> Result<String> {
     let mut out = format!("BT /Helv {size} Tf 1 0 0 -1 2 {y} Tm {} TL ", size * 1.2);
     for line in value.lines() {
         out.push('<');
