@@ -160,7 +160,8 @@ command since events may arrive before the promise resolves.
 
 - `range` defaults to `"all"`. Pass `"current"` with a zero-based
   `currentPageIndex`, or one-based inclusive ranges like `"1-3, 7"`.
-  Supply the index even for All to enable Current Page. The owned Windows
+  Ranges must be ascending and disjoint, up to 256 intervals. Supply the
+  index even for All to enable Current Page. The owned Windows
   print dialog makes the final selection and delegates copies and collation
   to the driver. Counts refer to selected pages before driver copies.
 - `scaling` is `"fit"` (default), `"actualSize"` (can clip), or `"shrink"`
@@ -175,12 +176,18 @@ command since events may arrive before the promise resolves.
   Done means the spooler accepted the job. `cancelPrint(jobId)` is idempotent.
 - The dialog and StartDoc (which can prompt for an output file) run outside
   the engine. One background slice prints one page. Cancellation and close
-  abort the spool job between pages. A driver call can delay the next slice.
+  abort the spool job between pages. A change to the published revision
+  aborts with `invalidEdit`. A driver call can delay the next slice.
 - Effective PDF permissions are checked before the dialog. Printing disabled
   gives `restricted`. Low-quality-only forces a bitmap capped at 150 dpi.
-  Image mode and pages requiring form widget painting use up to 300 dpi.
-  Other pages use PDFium's GDI print renderer. Microsoft Print to PDF can
-  preserve sharp glyph outlines without preserving searchable text.
+  Image mode, pages requiring form widget painting and destinations above
+  128 Mi pixels use up to 300 dpi with a 16 Mi pixel budget. This bounds
+  the intermediate bitmap even on very large sheets. Other pages use
+  PDFium's GDI print renderer. PDFium 8179 sent glyph outlines to Microsoft
+  Print to PDF. The resulting text was sharp but could not be extracted.
+  Run `cargo test --manifest-path src-tauri/Cargo.toml --lib engine::print -- --nocapture`
+  to repeat the extraction and vector checks. The spool tests use temporary
+  files and skip when that virtual printer is absent.
 
 ## Editing and saving (phases 2 to 4)
 

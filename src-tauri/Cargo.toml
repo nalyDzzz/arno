@@ -29,7 +29,12 @@ tauri-plugin-single-instance = "2"
 
 [target.'cfg(windows)'.dependencies]
 memmap2 = "0.9"
-windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_Storage_FileSystem"] }
+pdfium-render = { version = "0.9.7", default-features = false, features = ["pdfium_use_win32"] }
+windows = { version = "0.62", features = ["Win32_Graphics_Gdi"] }
+windows-sys = { version = "0.61", features = [
+    "Win32_UI_WindowsAndMessaging", "Win32_Storage_FileSystem",
+    "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_UI_Controls_Dialogs",
+] }
 
 [profile.release]
 strip = true

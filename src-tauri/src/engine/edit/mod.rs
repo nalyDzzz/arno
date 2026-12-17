@@ -407,6 +407,10 @@ impl Document {
     pub(super) fn dirty(&self) -> bool {
         self.dirty_revision().is_some()
     }
+    #[cfg(windows)]
+    pub(super) fn print_revision(&self) -> u64 {
+        self.editor.as_ref().map_or(0, |e| e.published)
+    }
     pub(super) fn dirty_revision(&self) -> Option<u64> {
         self.editor
             .as_ref()
