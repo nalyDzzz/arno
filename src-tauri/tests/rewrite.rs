@@ -777,3 +777,41 @@ fn clean_prunes_popup_backlinks_and_warns_about_other_retained_pages() {
         }
     })
 }
+
+#[test]
+fn rewrite_removes_only_ur3_and_reports_it() {
+    block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rights.pdf");
+        let mut pdf = lopdf::Document::load(fixture("classic.pdf")).unwrap();
+        let rights = pdf.add_object(lopdf::dictionary! {"Type"=>"Sig"});
+        let perms = pdf.add_object(lopdf::dictionary! {"UR3"=>rights,"Other"=>42});
+        pdf.catalog_mut().unwrap().set("Perms", perms);
+        pdf.save(&path).unwrap();
+        let doc = engine()
+            .open(path.to_string_lossy().into(), None)
+            .await
+            .unwrap();
+        let result = rewrite(&doc.doc_id, unrestricted()).await.unwrap();
+        assert!(result.rewrite.unwrap().usage_rights_removed);
+        let pdf = lopdf::Document::load_with_password(&path, "read").unwrap();
+        let perms = pdf
+            .catalog()
+            .unwrap()
+            .get_deref(b"Perms", &pdf)
+            .unwrap()
+            .as_dict()
+            .unwrap();
+        assert!(!perms.has(b"UR3"));
+        assert_eq!(perms.get(b"Other").unwrap().as_i64().unwrap(), 42);
+        assert!(
+            !rewrite(&doc.doc_id, json!({"action":"clean"}))
+                .await
+                .unwrap()
+                .rewrite
+                .unwrap()
+                .usage_rights_removed
+        );
+        engine().close(doc.doc_id).await.unwrap();
+    })
+}

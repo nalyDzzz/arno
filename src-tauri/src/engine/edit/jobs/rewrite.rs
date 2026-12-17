@@ -72,6 +72,7 @@ pub struct RewriteResult {
     pub bytes_before: u64,
     pub bytes_after: u64,
     pub kept_original: bool,
+    pub usage_rights_removed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub document: Option<DocumentInfo>,
 }
@@ -131,13 +132,41 @@ fn structure() -> Vec<String> {
         "--compress-streams=y",
         "--recompress-flate",
         "--compression-level=9",
-        "--remove-unreferenced-resources=yes",
     ]
     .map(String::from)
     .into()
 }
 
+// Process the first strict candidate so this also works when the original
+// xref could only be recovered by qpdf. Preserve unrelated /Perms entries.
+fn remove_usage_rights(file: &mut IncrementalDocument) -> Result<bool> {
+    let pdf = file.get_prev_documents();
+    let catalog = pdf.catalog().map_err(save::failed)?;
+    let Ok(perms) = catalog.get_deref(b"Perms", pdf).and_then(Object::as_dict) else {
+        return Ok(false);
+    };
+    if !perms.has(b"UR3") {
+        return Ok(false);
+    }
+    let mut perms = perms.clone();
+    perms.remove(b"UR3");
+    let mut catalog = catalog.clone();
+    if perms.is_empty() {
+        catalog.remove(b"Perms");
+    } else {
+        catalog.set("Perms", perms);
+    }
+    let root = pdf
+        .trailer
+        .get(b"Root")
+        .and_then(Object::as_reference)
+        .map_err(save::failed)?;
+    file.new_document.set_object(root, catalog);
+    Ok(true)
+}
+
 struct Candidate {
+    usage_rights_removed: bool,
     password: Option<String>,
     encrypted: bool,
     editor: Editor,
@@ -246,42 +275,64 @@ impl Rewrite {
             _ => {}
         }
         progress.report(2, 4)?;
-        let out = if self.repair() {
-            NamedTempFile::new()?
-        } else {
-            temporary(target)?
-        };
-        args.extend([file_arg(input.path())?, "-".into()]);
-        qpdf.run(
-            &args,
-            out.as_file(),
-            progress,
-            self.repair(),
-            input.as_file().metadata()?.len(),
-        )?;
-        out.as_file().sync_all().map_err(save::io_error)?;
-        progress.report(3, 4)?;
-        let size = out.as_file().metadata()?.len();
-        if matches!(self.action, Action::Compress { .. }) && size >= bytes_before {
-            return Ok(None);
+        let mut usage_rights_removed = false;
+        loop {
+            let out = if self.repair() {
+                NamedTempFile::new()?
+            } else {
+                temporary(target)?
+            };
+            args.extend([file_arg(input.path())?, "-".into()]);
+            qpdf.run(
+                &args,
+                out.as_file(),
+                progress,
+                self.repair(),
+                input.as_file().metadata()?.len(),
+            )?;
+            out.as_file().sync_all().map_err(save::io_error)?;
+            let size = out.as_file().metadata()?.len();
+            budget(size)?;
+            let temp = out.into_temp_path();
+            let mut lock = locked(
+                temp.to_str()
+                    .ok_or_else(|| invalid("Invalid temporary path"))?,
+            )?;
+            let bytes = read_source(&mut lock)?;
+            let (mut file, pages) =
+                Editor::parse(bytes, password.as_deref(), count).map_err(save::failed)?;
+            if remove_usage_rights(&mut file)? {
+                if usage_rights_removed {
+                    return Err(save::failed("Usage rights survived rewrite"));
+                }
+                usage_rights_removed = true;
+                // Collect the obsolete signature with a second full rewrite,
+                // retaining any security change already applied by the first.
+                input = NamedTempFile::new()?;
+                file.save_to(input.as_file_mut()).map_err(save::failed)?;
+                args = structure();
+                if let Some(p) = &password {
+                    args.push(format!("--password={p}"));
+                }
+                if self.linearize {
+                    args.push("--linearize".into());
+                }
+                continue;
+            }
+            progress.report(3, 4)?;
+            if matches!(self.action, Action::Compress { .. }) && size >= bytes_before {
+                return Ok(None);
+            }
+            let editor = Editor::from_source(file, pages, Some(lock));
+            return Ok(Some(Candidate {
+                usage_rights_removed,
+                temp,
+                password,
+                encrypted: output_encrypted,
+                editor,
+                bytes_before,
+            }));
         }
-        budget(size)?;
-        let temp = out.into_temp_path();
-        let mut lock = locked(
-            temp.to_str()
-                .ok_or_else(|| invalid("Invalid temporary path"))?,
-        )?;
-        let bytes = read_source(&mut lock)?;
-        let (file, pages) =
-            Editor::parse(bytes, password.as_deref(), count).map_err(save::failed)?;
-        let editor = Editor::from_source(file, pages, Some(lock));
-        Ok(Some(Candidate {
-            temp,
-            password,
-            encrypted: output_encrypted,
-            editor,
-            bytes_before,
-        }))
     }
 }
 
@@ -375,6 +426,7 @@ impl Engine {
                         bytes_before,
                         bytes_after: bytes_before,
                         kept_original: true,
+                        usage_rights_removed: false,
                         document: None,
                     }),
                     ..Default::default()
@@ -436,6 +488,7 @@ impl Candidate {
         progress: &Progress,
     ) -> Result<JobResult> {
         let Self {
+            usage_rights_removed,
             temp,
             mut editor,
             encrypted,
@@ -569,6 +622,7 @@ impl Candidate {
                 bytes_before,
                 bytes_after: info.file_size,
                 kept_original: false,
+                usage_rights_removed,
                 document: Some(info),
             }),
         })
@@ -765,6 +819,7 @@ fn changed_repair_candidate_is_reported_and_remains_dirty() {
         let (file, pages) =
             Editor::parse(std::fs::read(out.path()).unwrap(), None, info.page_count).unwrap();
         let candidate = Candidate {
+            usage_rights_removed: false,
             editor: Editor::from_source(file, pages, Some(lock)),
             password: None,
             encrypted: false,

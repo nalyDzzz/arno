@@ -374,6 +374,7 @@ export interface RewriteResult {
   bytesBefore: number;
   bytesAfter: number;
   keptOriginal: boolean;
+  usageRightsRemoved: boolean;
   document?: OpenedDocument;
 }
 export type OrganizeJob =
