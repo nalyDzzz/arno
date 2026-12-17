@@ -125,6 +125,8 @@ pub struct JobProgress {
 pub struct JobResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rewrite: Option<RewriteResult>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repair_report: Option<rewrite::RepairReport>,
     pub paths: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub edit: Option<EditResult>,
@@ -417,7 +419,7 @@ impl Engine {
                     .map_err(source_error)?;
                 let indexes = organize::selection(source.count, pages)?;
                 progress.report(0, indexes.len())?;
-                let editor = source
+                let (editor, repair_report) = source
                     .load_for_merge(self, info, current_size, &progress)
                     .await
                     .map_err(source_error)?;
@@ -447,6 +449,7 @@ impl Engine {
                     .await?;
                 return Ok(JobResult {
                     edit: Some(edit),
+                    repair_report,
                     ..Default::default()
                 });
             }

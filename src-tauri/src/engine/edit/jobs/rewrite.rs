@@ -386,6 +386,46 @@ impl Engine {
     }
 }
 
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepairReport {
+    pub changed_pages: Vec<u32>,
+    pub dropped_annotations: usize,
+    pub outline_changed: bool,
+}
+
+// PDFium handles stay on the engine thread. Compare one pair at a time
+// and treat an unreadable page as a change, never a successful match.
+fn compare_views(before: &Document, after: &Document, progress: &Progress) -> Result<RepairReport> {
+    use sha2::{Digest, Sha256};
+    let mut report = RepairReport {
+        outline_changed: navigation::outline(before) != navigation::outline(after),
+        ..Default::default()
+    };
+    for index in 0..before.pdf.pages().len() as u32 {
+        progress.check()?;
+        let view = |doc: &Document| {
+            let page = doc.page(index).ok()?;
+            let annotations = page.annotations().len();
+            let text = page.text().ok().map(|t| t.all());
+            let hash = page
+                .render(96, 96, None)
+                .ok()
+                .map(|bitmap| Sha256::digest(bitmap.as_raw_bytes()));
+            Some((annotations, text, hash))
+        };
+        let old = view(before);
+        let new = view(after);
+        if let (Some((a, _, _)), Some((b, _, _))) = (&old, &new) {
+            report.dropped_annotations += a.saturating_sub(*b);
+        }
+        if !matches!(&old, Some((_, Some(_), Some(_)))) || old != new {
+            report.changed_pages.push(index);
+        }
+    }
+    Ok(report)
+}
+
 impl Candidate {
     fn install(
         self,
@@ -451,6 +491,9 @@ impl Candidate {
         editor.removed_content_recoverable =
             dictionaries.len() != editor.pages.len() || dictionaries != leaves;
         info.removed_content_recoverable = editor.removed_content_recoverable;
+        let repair_report = repairing
+            .then(|| compare_views(doc, &candidate, progress))
+            .transpose()?;
         let certified = candidate.certified;
         drop(candidate);
         editor
@@ -520,6 +563,7 @@ impl Candidate {
         doc.editor = Some(editor);
         Ok(JobResult {
             paths,
+            repair_report,
             edit: Some(edit),
             rewrite: Some(RewriteResult {
                 bytes_before,
@@ -617,7 +661,7 @@ impl Source {
         info: DocumentInfo,
         current_size: u64,
         progress: &Progress,
-    ) -> Result<Editor> {
+    ) -> Result<(Editor, Option<RepairReport>)> {
         // Retry parser failures only. Never paper over ambiguous page identity,
         // a permission denial or a mismatch between the readers.
         if !info.needs_repair {
@@ -633,9 +677,11 @@ impl Source {
                 Err(e) if matches!(e.code, ErrorCode::SourceInvalid | ErrorCode::NeedsRepair) => {
                     self.file.rewind()?
                 }
-                other => return other,
+                other => return other.map(|e| (e, None)),
             }
         }
+        // Keep the admitted source locked across qpdf and the comparison.
+        let guard = self.file.try_clone()?;
         let qpdf = engine.qpdf.clone();
         let notify = progress.clone();
         let password = self.password.clone();
@@ -659,7 +705,8 @@ impl Source {
         })
         .await?;
         progress.check()?;
-        let (src, temp) = engine
+        let cancel = progress.clone();
+        let (src, temp, report) = engine
             .pdfium_op(move |pdfium| {
                 let (doc, normalized) =
                     document::open(pdfium, String::new(), file_arg(&temp)?, password.as_deref())?;
@@ -672,13 +719,72 @@ impl Source {
                 {
                     return Err(invalid("Normalization changed the source pages"));
                 }
-                Ok((Source::snapshot(&doc, false)?, temp))
+                let (original, _) =
+                    document::open(pdfium, String::new(), info.path, password.as_deref())?;
+                let report = compare_views(&original, &doc, &cancel)?;
+                drop(guard);
+                Ok((Source::snapshot(&doc, false)?, temp, report))
             })
             .await?;
         let mut editor = src.load(engine, progress).await?;
         // Page probes have finished. Release the Windows lock before TempPath.
         editor.lock = None;
         drop(temp);
-        Ok(editor)
+        Ok((editor, Some(report)))
     }
+}
+
+#[cfg(test)]
+#[test]
+fn changed_repair_candidate_is_reported_and_remains_dirty() {
+    crate::engine::tests::with_engine(async |engine, temp| {
+        let path = temp.join("original.pdf");
+        let bytes = include_bytes!("../../../../../fixtures/classic.pdf");
+        let mut original = lopdf::Document::load_mem(bytes).unwrap();
+        let pages = original.get_pages();
+        let annot=original.add_object(dictionary!{"Type"=>"Annot","Subtype"=>"Text","Rect"=>vec![0.into(),0.into(),20.into(),20.into()]});
+        original
+            .get_dictionary_mut(pages[&1])
+            .unwrap()
+            .set("Annots", vec![annot.into()]);
+        original.save(&path).unwrap();
+        let path = path.to_string_lossy().into_owned();
+        let info = engine.open(path.clone(), None).await.unwrap();
+        let id = info.doc_id.clone();
+        // Inject a reconstructed version that lost an annotation and
+        // acquired a painted rectangle, without changing page geometry.
+        let mut changed = lopdf::Document::load_mem(bytes).unwrap();
+        let paint = changed.add_object(Stream::new(dictionary! {}, b"0 0 300 300 re f".to_vec()));
+        changed
+            .get_dictionary_mut(pages[&2])
+            .unwrap()
+            .set("Contents", paint);
+        let mut out = NamedTempFile::new().unwrap();
+        changed.save_to(out.as_file_mut()).unwrap();
+        let lock = File::open(out.path()).unwrap();
+        let (file, pages) =
+            Editor::parse(std::fs::read(out.path()).unwrap(), None, info.page_count).unwrap();
+        let candidate = Candidate {
+            editor: Editor::from_source(file, pages, Some(lock)),
+            password: None,
+            encrypted: false,
+            temp: out.into_temp_path(),
+            bytes_before: info.file_size,
+        };
+        let progress = Progress {
+            cancelled: Arc::default(),
+            send: Arc::new(|_| true),
+        };
+        let result = engine
+            .document(id.clone(), move |doc| {
+                candidate.install(doc, info.doc_id, path, true, &progress)
+            })
+            .await
+            .unwrap();
+        assert!(result.edit.unwrap().dirty);
+        let report = result.repair_report.unwrap();
+        assert_eq!(report.changed_pages, [0, 1]);
+        assert_eq!(report.dropped_annotations, 1);
+        engine.close_document(id, true).await.unwrap();
+    });
 }

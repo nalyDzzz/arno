@@ -417,7 +417,13 @@ export interface JobProgress {
   completed: number;
   total: number;
 }
+export interface RepairReport {
+  changedPages: number[];
+  droppedAnnotations: number;
+  outlineChanged: boolean;
+}
 export interface JobResult {
+  repairReport?: RepairReport;
   rewrite?: RewriteResult;
   paths: string[];
   edit?: EditResult;

@@ -287,6 +287,7 @@ fn repair_remains_dirty_until_explicit_save() {
             let id = &doc.doc_id;
             let result = rewrite(id, json!({"action":"repair"})).await.unwrap();
             let info = result.rewrite.unwrap().document.unwrap();
+            assert!(result.repair_report.is_some());
             assert!(info.dirty && !info.needs_repair);
             assert_eq!(info.path, path);
             assert_eq!(fs::read(&path).unwrap(), bytes);
@@ -408,6 +409,7 @@ fn normalized_merge_and_encrypted_subsets() {
     block_on(async {
         let (dir, doc) = open("classic.pdf").await;
         let result=job(json!({"kind":"insertFile","docId":doc.doc_id,"path":fixture("broken_xref.pdf"),"target":0})).await.unwrap();
+        assert!(result.repair_report.is_some());
         assert_eq!(result.edit.unwrap().pages.unwrap().len(), 6);
         engine().save_document(doc.doc_id.clone()).await.unwrap();
         check(&doc.path, "", false);

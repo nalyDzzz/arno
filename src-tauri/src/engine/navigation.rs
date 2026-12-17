@@ -5,7 +5,7 @@ use pdfium_render::prelude::*;
 use serde::Serialize;
 use std::collections::HashSet;
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Destination {
     pub page_index: u32,
@@ -17,7 +17,7 @@ pub struct Destination {
     pub zoom: Option<f32>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OutlineItem {
     pub title: String,
