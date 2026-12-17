@@ -368,6 +368,49 @@ fn escape(s: &str) -> String {
         .replace('>', "&gt;")
         .replace('"', "&quot;")
 }
+// Reserve room for a marker even when a page happens to end at the limit.
+// Escaped content cannot contain a literal '>' except in the page tags.
+fn append_page(text: &mut String, part: &str, more: bool) -> bool {
+    const MARK: &str = "[truncated]";
+    const END: &str = "</page>\n";
+    let left = 60_000 - text.chars().count();
+    if part.chars().count() + if more { MARK.len() } else { 0 } <= left {
+        text.push_str(part);
+        return true;
+    }
+    let room = left.saturating_sub(MARK.len() + END.len());
+    let mut prefix: String = part
+        .strip_suffix(END)
+        .unwrap_or(part)
+        .chars()
+        .take(room)
+        .collect();
+    if prefix.contains('>') {
+        if let Some(i) = prefix.rfind('&')
+            && !prefix[i..].contains(';')
+        {
+            prefix.truncate(i);
+        }
+        text.push_str(&prefix);
+        text.push_str(MARK);
+        text.push_str(END);
+    } else {
+        text.push_str(MARK);
+    }
+    false
+}
+#[cfg(test)]
+#[test]
+fn page_truncation_keeps_tags_and_entities_intact() {
+    let mut text = String::new();
+    let part = format!("<page>{}</page>\n", "é&amp;".repeat(12000));
+    assert!(!append_page(&mut text, &part, true));
+    assert!(text.chars().count() <= 60_000 && text.ends_with("[truncated]</page>\n"));
+    assert_eq!(text.matches('&').count(), text.matches(';').count());
+    let mut text = "a".repeat(59989);
+    assert!(!append_page(&mut text, &part, false));
+    assert!(text.ends_with("[truncated]"));
+}
 pub struct Document<'a> {
     pub engine: &'a Engine,
     pub id: &'a str,
@@ -505,9 +548,7 @@ impl Document<'_> {
                 let mut text = String::new();
                 for page in from..=to {
                     let part = self.page(page).await?;
-                    let left = 60000 - text.chars().count();
-                    text.extend(part.chars().take(left));
-                    if part.chars().count() >= left {
+                    if !append_page(&mut text, &part, page < to) {
                         break;
                     }
                 }

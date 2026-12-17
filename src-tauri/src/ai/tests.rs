@@ -168,6 +168,14 @@ async fn open(ai: &Assistant) -> (String, String) {
     (doc, id)
 }
 fn send(ai: &Assistant, id: &str, text: &str) -> (String, mpsc::Receiver<Value>) {
+    send_selection(ai, id, text, "selection data")
+}
+fn send_selection(
+    ai: &Assistant,
+    id: &str,
+    text: &str,
+    selection: &str,
+) -> (String, mpsc::Receiver<Value>) {
     let (tx, rx) = mpsc::channel();
     let run = ai
         .send(
@@ -177,7 +185,7 @@ fn send(ai: &Assistant, id: &str, text: &str) -> (String, mpsc::Receiver<Value>)
                 page_index: Some(0),
                 selection: Some(Selection {
                     page_index: 0,
-                    text: "selection data".into(),
+                    text: selection.into(),
                 }),
             },
             Arc::new(move |event| {
@@ -276,7 +284,10 @@ fn native_replay_count_cache_and_refusal() {
                 .unwrap()
                 .contains("selection data")
         );
-        let declined = until(&send(&ai, &id, "declined message").1, "done");
+        let declined = until(
+            &send_selection(&ai, &id, "declined message", "new selection").1,
+            "done",
+        );
         assert!(declined.iter().any(|e| e["kind"] == "refused"));
         assert!(!declined.iter().any(|e| e["kind"] == "toolCall"));
         let b = server.take().body;
@@ -290,6 +301,8 @@ fn native_replay_count_cache_and_refusal() {
         assert_eq!(echo[3]["citations"][0]["page"], 1);
         assert!(b.to_string().matches("cache_control").count() <= 4);
         assert_eq!(b["messages"][2]["role"], "user");
+        assert_eq!(b.to_string().matches("new selection").count(), 1);
+        assert!(b["messages"][2].to_string().contains("new selection"));
         for (i, expected) in [thinking, hidden, unknown].iter().enumerate() {
             assert_eq!(echo[i].to_string(), expected.to_string())
         }
@@ -1497,5 +1510,49 @@ fn normalized_anchors_resolve_before_approval_and_cancel_on_reload() {
             "cancelled"
         );
         engine.close_document(doc, true).await.unwrap();
+    })
+}
+
+#[test]
+fn failed_count_uses_whole_prompt_estimate_and_compatible_default() {
+    with_engine(async |engine, dir| {
+        let server = Mock::new(vec![
+            "HTTP/1.1 400 Bad\r\nContent-Length: 0\r\n\r\n".into(),
+            done(),
+            chat_reply(json!({"content":"ok"}), "stop"),
+            chat_reply(json!({"content":"ok"}), "stop"),
+        ]);
+        let ai = server.service(engine, dir);
+        let (doc, id) = open(&ai).await;
+        let mut s = ai.settings().unwrap();
+        let snapshot = engine.snapshot(doc.clone()).await.unwrap();
+        let pdf = tools::Document {
+            engine,
+            id: &doc,
+            info: snapshot,
+        };
+        let inline = pdf.context(100000).await.unwrap().unwrap();
+        s.inline_tokens = (inline.chars().count() as u32 * 2).div_ceil(7) + 1;
+        s.providers.last_mut().unwrap().base_url = server.url.clone();
+        ai.configure(s.clone()).unwrap();
+        until(&send(&ai, &id, "hi").1, "done");
+        assert!(server.take().request.contains("count_tokens"));
+        assert!(server.take().body.to_string().contains("<outline>"));
+        for budget in [None, Some(100_000)] {
+            s.providers.last_mut().unwrap().inline_tokens = budget;
+            ai.configure(s.clone()).unwrap();
+            let id = ai
+                .start(Some(doc.clone()), "custom".into(), "local".into())
+                .await
+                .unwrap();
+            until(
+                &send_selection(&ai, &id, "hi", &"X".repeat(30_000)).1,
+                "done",
+            );
+            let body = server.take().body.to_string();
+            assert!(body.contains("[truncated]"));
+            assert_eq!(body.contains("<outline>"), budget.is_none());
+        }
+        engine.close(doc).await.unwrap();
     })
 }
