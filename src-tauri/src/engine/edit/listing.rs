@@ -220,7 +220,8 @@ impl Handle<'_> {
             Ok(Annotation {
                 id,
                 rect,
-                color: rgb.unwrap_or(color),
+                color: (subtype != "Text" || api.FPDFAnnot_HasKey(a, "C") != 0)
+                    .then_some(rgb.unwrap_or(color)),
                 stroke_width,
                 line_endings,
                 line,

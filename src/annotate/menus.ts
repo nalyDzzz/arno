@@ -10,6 +10,7 @@ import { changeAnnotation, flattenOne, removeAnnotation } from "./actions";
 import { clientToPage, hitAnnotation } from "./hit";
 import { isLocked, useAnnotate } from "./store";
 import { hexToColor, sameColor, toolForAnnotation, TOOLS } from "./tools";
+import { DEFAULT_STYLES } from "./tools";
 
 /** Opens an annotation's text (note, comment, text box) or its properties. */
 export function openAnnotation(tabId: string, page: number, annotation: Annotation, what: "edit" | "properties") {
@@ -67,7 +68,7 @@ export function annotationMenu(
         label: swatch.name,
         swatch: swatch.hex,
         radio: true,
-        checked: sameColor(annotation.color, color),
+        checked: sameColor(annotation.color ?? DEFAULT_STYLES.note.color, color),
         disabled: !canStyle,
         onSelect: () => {
           if (tool) useAnnotate.getState().setStyle(tool, { color });

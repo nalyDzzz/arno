@@ -317,8 +317,8 @@ interface AnnotationPatch {
   imagePng?: number[] // input only, transparent PNG bytes
 }
 interface NewAnnotation extends AnnotationPatch { role?: "signature" | "initials"; subtype: AnnotationSubtype; rect: Rect }
-interface Annotation extends AnnotationPatch {
-  id: string; subtype: string; readOnly: boolean; rect: Rect; color: Color
+interface Annotation extends Omit<AnnotationPatch, "color"> {
+  id: string; subtype: string; readOnly: boolean; rect: Rect; color: Color | null
   opacity: number; contents: string; author: string; modified: string
 }
 listAnnotations(docId, pageIndex): Annotation[]

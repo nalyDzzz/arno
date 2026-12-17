@@ -34,6 +34,7 @@ import {
   type StyledTool,
   type ToolStyle,
 } from "./tools";
+import { DEFAULT_STYLES } from "./tools";
 import styles from "./AnnotateToolbar.module.css";
 
 function tip(tool: AnnotTool) {
@@ -205,7 +206,7 @@ export function AnnotateToolbar({ tabId, doc }: { tabId: string; doc: DocumentIn
         : "This annotation was made in another app, so Recto can't restyle it."
       : undefined;
   const current: Partial<ToolStyle> | null = selection
-    ? { color: selection.color, opacity: selection.opacity, strokeWidth: selection.strokeWidth, fontSize: selection.fontSize }
+    ? { color: selection.color ?? DEFAULT_STYLES.note.color, opacity: selection.opacity, strokeWidth: selection.strokeWidth, fontSize: selection.fontSize }
     : optionsTool
       ? styleMap[optionsTool]
       : null;

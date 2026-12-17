@@ -11,6 +11,7 @@ import { annotationMenu } from "../annotate/menus";
 import { setMode } from "../annotate/mode";
 import { annotateFor, isLocked, useAnnotate, useTabAnnotate } from "../annotate/store";
 import { colorCss, toolForAnnotation, TOOLS } from "../annotate/tools";
+import { DEFAULT_STYLES } from "../annotate/tools";
 import { openContextMenu } from "../components/ContextMenu";
 import { Button, Icon, IconButton, cx } from "../components/controls";
 import { Menu, useMenu, type MenuEntry } from "../components/Menu";
@@ -329,7 +330,7 @@ export function Comments({ tabId, doc }: SidebarPanelProps) {
                     <span className={styles.head}>
                       <span
                         className={styles.kindIcon}
-                        style={swatch ? { color: colorCss(annotation.color) } : undefined}
+                        style={swatch ? { color: colorCss(annotation.color ?? DEFAULT_STYLES.note.color) } : undefined}
                         aria-hidden="true"
                       >
                         <Icon icon={entryIcon(annotation)} size={14} />

@@ -58,7 +58,7 @@ pub struct Annotation {
     pub subtype: String,
     pub read_only: bool,
     pub rect: Rect,
-    pub color: [u8; 3],
+    pub color: Option<[u8; 3]>,
     pub opacity: f32,
     pub stroke_width: f32,
     pub contents: String,
@@ -182,7 +182,7 @@ impl Editor {
             read_only,
             subtype,
             rect,
-            color: rgb.unwrap_or_else(|| color(&numbers(get(b"C")))),
+            color: Some(rgb.unwrap_or_else(|| color(&numbers(get(b"C"))))),
             opacity: number(b"CA", 1.),
             stroke_width: get(b"BS")
                 .and_then(|o| o.as_dict().ok())
@@ -271,7 +271,7 @@ impl Annotation {
         }
         self.rect = r;
         if let Some(c) = patch.color {
-            self.color = c;
+            self.color = Some(c);
         }
         if let Some(v) = patch.opacity {
             self.opacity = v;
@@ -391,7 +391,10 @@ impl Annotation {
         );
         dict.set(
             "C",
-            self.color.map(|v| Object::Real(v as f64 / 255.)).to_vec(),
+            self.color
+                .unwrap_or_default()
+                .map(|v| Object::Real(v as f64 / 255.))
+                .to_vec(),
         );
         dict.set("CA", self.opacity);
         dict.set(
@@ -441,7 +444,7 @@ impl Annotation {
                     Object::string_literal(format!(
                         "/Helv {} Tf {} rg",
                         self.font_size,
-                        appearance::rgb(self.color)
+                        appearance::rgb(self.color.unwrap_or_default())
                     )),
                 );
             }

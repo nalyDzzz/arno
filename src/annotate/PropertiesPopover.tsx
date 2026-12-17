@@ -11,6 +11,7 @@ import { formatPdfDate } from "./dates";
 import { Swatches } from "./Swatches";
 import { useAnnotate } from "./store";
 import { annotationKind, FONT_SIZES, OPACITIES, STROKE_WIDTHS, toolForAnnotation, TOOLS } from "./tools";
+import { DEFAULT_STYLES } from "./tools";
 import styles from "./Annotate.module.css";
 
 export function formatPoints(value: number) {
@@ -86,7 +87,7 @@ export function PropertiesPopover({
             <Swatches
               label="Color"
               palette={info.palette}
-              value={annotation.color}
+              value={annotation.color ?? DEFAULT_STYLES.note.color}
               disabled={!canStyle}
               onChange={(color) => apply({ color })}
             />

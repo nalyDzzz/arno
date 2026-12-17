@@ -220,7 +220,7 @@ pub(super) fn make(
         x: p.x - r.x,
         y: p.y - r.y,
     };
-    let color = rgb(a.color);
+    let color = rgb(a.color.unwrap_or_default());
     let blend = if a.subtype == "Highlight" {
         "Multiply"
     } else {

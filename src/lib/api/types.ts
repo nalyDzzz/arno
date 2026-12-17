@@ -277,12 +277,12 @@ export interface NewAnnotation extends AnnotationPatch {
   subtype: AnnotationSubtype;
   rect: Rect;
 }
-export interface Annotation extends AnnotationPatch {
+export interface Annotation extends Omit<AnnotationPatch, "color"> {
   id: string;
   subtype: string;
   readOnly: boolean;
   rect: Rect;
-  color: Color;
+  color: Color | null;
   opacity: number;
   contents: string;
   author: string;

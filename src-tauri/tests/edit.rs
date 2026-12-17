@@ -195,7 +195,7 @@ fn every_subtype_crud_history_appearance_and_persistence() {
             e.undo(id.clone()).await.unwrap();
             assert_eq!(
                 annotations(&id, page).await.last().unwrap().color,
-                [50, 80, 240]
+                Some([50, 80, 240])
             );
             e.redo(id.clone()).await.unwrap();
             e.delete_annotation(id.clone(), page, key.clone())
@@ -248,7 +248,7 @@ fn every_subtype_crud_history_appearance_and_persistence() {
             assert_eq!(a.id, key);
             assert_eq!(a.subtype, *kind);
             assert_eq!(a.rect, rect());
-            assert_eq!(a.color, [80, 150, 30]);
+            assert_eq!(a.color, Some([80, 150, 30]));
             assert_eq!(a.opacity, 0.65);
             assert_eq!(a.author, "Recto");
             assert_eq!(a.contents, "Updated");
@@ -358,6 +358,27 @@ fn read_only_error_save_as_and_signature_flatten() {
     });
 }
 
+#[test]
+fn omitted_note_color_is_distinct_from_black() {
+    block_on(async {
+        let (_dir, path) = copy("annotation.pdf");
+        let mut pdf = lopdf::Document::load(&path).unwrap();
+        let key = pdf
+            .get_dictionary(pdf.get_pages()[&1])
+            .unwrap()
+            .get(b"Annots")
+            .unwrap()
+            .as_array()
+            .unwrap()[0]
+            .as_reference()
+            .unwrap();
+        pdf.get_dictionary_mut(key).unwrap().remove(b"C");
+        pdf.save(&path).unwrap();
+        let id = open(&path).await;
+        assert_eq!(annotations(&id, 0).await[0].color, None);
+        engine().close(id).await.unwrap();
+    })
+}
 #[test]
 fn foreign_annotations_replies_and_repeated_incremental_save() {
     block_on(async {
@@ -1055,9 +1076,9 @@ fn imported_styles_appearances_and_thread_removal() {
         let before = lopdf::Document::load(&path).unwrap();
         let id = open(&path).await;
         let list = annotations(&id, 0).await;
-        assert_eq!(list[0].color, [255, 0, 0]);
+        assert_eq!(list[0].color, Some([255, 0, 0]));
         assert_eq!(list[0].font_size, 24.);
-        assert_eq!(list[1].color, [0, 0, 255]);
+        assert_eq!(list[1].color, Some([0, 0, 255]));
         assert_eq!(list[1].stroke_width, 3.);
         for a in list
             .iter()
