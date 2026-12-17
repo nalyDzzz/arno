@@ -192,7 +192,7 @@ fn io_error(e: io::Error) -> AppError {
     }
 }
 
-fn references(obj: &Object, ids: &mut Vec<ObjectId>) {
+pub(super) fn references(obj: &Object, ids: &mut Vec<ObjectId>) {
     match obj {
         Object::Reference(id) => ids.push(*id),
         Object::Array(items) => items.iter().for_each(|o| references(o, ids)),

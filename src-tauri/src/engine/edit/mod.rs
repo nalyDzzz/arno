@@ -9,6 +9,7 @@ mod layout;
 mod listing;
 pub use forms::{FieldKind, FormField, FormOption};
 mod copy;
+mod destinations;
 mod jobs;
 mod labels;
 mod layers;
@@ -74,6 +75,8 @@ pub struct PageRevision {
 #[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EditResult {
+    pub removed_destinations: usize,
+    pub stripped_java_script: usize,
     pub removed_content_recoverable: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pages: Option<Vec<super::PageInfo>>,
@@ -109,6 +112,8 @@ fn object_bytes(o: &Object) -> usize {
 }
 
 struct Change {
+    removed_destinations: usize,
+    stripped_java_script: usize,
     removes_content: bool,
     order: Option<Vec<ObjectId>>,
     bytes: usize,
@@ -277,7 +282,23 @@ impl Editor {
         if pages.len() != count || pdf.is_encrypted() || pdf.max_id > i32::MAX as u32 {
             return Err(unsupported("Cannot safely identify PDF objects"));
         }
-        Ok((IncrementalDocument::create_from(bytes, pdf), pages))
+        // Reserve even missing object numbers. Reusing one for a new stream
+        // would turn an existing null reference into a live, unrelated object.
+        let mut reserved = pdf.max_id;
+        let mut refs = Vec::new();
+        for obj in pdf.objects.values() {
+            refs.clear();
+            save::references(obj, &mut refs);
+            if let Some(&(id, _)) = refs.iter().max() {
+                reserved = reserved.max(id);
+            }
+        }
+        if reserved >= i32::MAX as u32 {
+            return Err(unsupported("PDF object numbers exhausted"));
+        }
+        let mut file = IncrementalDocument::create_from(bytes, pdf);
+        file.new_document.max_id = file.new_document.max_id.max(reserved);
+        Ok((file, pages))
     }
 
     fn new(doc: &Document) -> Result<Self> {
@@ -380,6 +401,8 @@ impl Editor {
     }
     fn change(&self, label: impl Into<String>) -> Change {
         Change {
+            removed_destinations: 0,
+            stripped_java_script: 0,
             removes_content: false,
             bytes: 0,
             order: None,
@@ -436,6 +459,8 @@ impl Editor {
                     revision: self.revisions[&page_index],
                 })
                 .collect(),
+            removed_destinations: 0,
+            stripped_java_script: 0,
             removed_content_recoverable: self.removed_content_recoverable,
             dirty: self.state != self.saved,
             can_undo: !self.undo.is_empty(),
@@ -586,6 +611,11 @@ impl Document {
             self.ocr.invalidate(p);
         }
 
+        let counts = if matches!(step, Step::Undo) {
+            (0, 0)
+        } else {
+            (change.removed_destinations, change.stripped_java_script)
+        };
         match step {
             Step::Edit => {
                 editor.next += 1;
@@ -610,6 +640,7 @@ impl Document {
             total -= oldest.bytes;
         }
         let mut result = editor.status(pages);
+        (result.removed_destinations, result.stripped_java_script) = counts;
         if let Some(pages) = updated {
             self.reset_geometry(&pages);
             result.pages = Some(pages);

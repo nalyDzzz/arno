@@ -128,14 +128,9 @@ fn destinations_follow_pages() {
         edit(&id, json!({"kind":"delete","pages":[1]}))
             .await
             .unwrap();
-        assert_eq!(
-            engine().outline(id.clone()).await.unwrap()[0]
-                .dest
-                .as_ref()
-                .unwrap()
-                .page_index,
-            0
-        );
+        let outline = engine().outline(id.clone()).await.unwrap();
+        assert_eq!(outline[0].title, "North");
+        assert!(outline[0].dest.is_none());
         save(&id).await;
         engine().close(id).await.unwrap();
         let (_dir, doc) = open("links.pdf").await;
@@ -154,13 +149,13 @@ fn destinations_follow_pages() {
         edit(&id, json!({"kind":"delete","pages":[0]}))
             .await
             .unwrap();
-        assert_eq!(
-            engine().page_links(id.clone(), 0, None).await.unwrap()[0]
-                .dest
-                .as_ref()
+        assert!(
+            engine()
+                .page_links(id.clone(), 0, None)
+                .await
                 .unwrap()
-                .page_index,
-            0
+                .iter()
+                .all(|link| link.dest.is_none())
         );
         save(&id).await;
         engine().close(id).await.unwrap();
@@ -661,7 +656,14 @@ fn named_destinations_and_structure_indexes_survive_page_edits() {
         edit(&id, json!({"kind":"delete","pages":[0]}))
             .await
             .unwrap();
-        assert_eq!(target(0).await, 0);
+        assert!(
+            engine()
+                .page_links(id.clone(), 0, None)
+                .await
+                .unwrap()
+                .iter()
+                .all(|link| link.dest.is_none())
+        );
         save(&id).await;
         let pdf = lopdf::Document::load(&path).unwrap();
         let root = pdf.get_dictionary(tree).unwrap();
@@ -672,11 +674,14 @@ fn named_destinations_and_structure_indexes_survive_page_edits() {
             .as_dict()
             .unwrap();
         assert_eq!(parents.get(b"Nums").unwrap().as_array().unwrap().len(), 2);
-        assert_eq!(
-            pdf.get_object(dest).unwrap().as_array().unwrap()[0]
-                .as_reference()
-                .unwrap(),
-            a
+        assert!(
+            !pdf.catalog()
+                .unwrap()
+                .get_deref(b"Names", &pdf)
+                .unwrap()
+                .as_dict()
+                .unwrap()
+                .has(b"Dests")
         );
         engine().undo(id.clone()).await.unwrap();
         assert_eq!(target(1).await, 0);
@@ -988,5 +993,122 @@ fn stamp_escapes_open_graphics_states() {
                 .removed_content_recoverable
         );
         engine().close_document(id, true).await.unwrap();
+    })
+}
+
+#[test]
+fn destination_pruning_and_bead_repair() {
+    block_on(async {
+        let (dir, doc) = open("dests.pdf").await;
+        let id = doc.doc_id;
+        let r = edit(&id, json!({"kind":"delete","pages":[1]}))
+            .await
+            .unwrap();
+        assert_eq!(r.removed_destinations, 4);
+        let items = engine().outline(id.clone()).await.unwrap();
+        assert!(items[1].dest.is_none());
+        assert_eq!(items[1].title, "Chapter 1");
+        edit(&id, json!({"kind":"move","pages":[2],"target":0}))
+            .await
+            .unwrap();
+        let path = save(&id).await;
+        let pdf = lopdf::Document::load(&path).unwrap();
+        let root = pdf.catalog().unwrap();
+        assert!(!root.has(b"OpenAction"));
+        let deref = |obj: &lopdf::Object| pdf.get_dictionary(obj.as_reference().unwrap()).unwrap();
+        let thread = deref(&root.get(b"Threads").unwrap().as_array().unwrap()[0]);
+        let first = deref(thread.get(b"F").unwrap());
+        let second = deref(first.get(b"N").unwrap());
+        assert_eq!(
+            first.get(b"P").unwrap().as_reference().unwrap(),
+            pdf.get_pages()[&3]
+        );
+        assert_eq!(second.get(b"N").unwrap(), thread.get(b"F").unwrap());
+        assert_eq!(second.get(b"V").unwrap(), thread.get(b"F").unwrap());
+        let page = pdf.get_dictionary(pdf.get_pages()[&2]).unwrap();
+        let links = page.get(b"Annots").unwrap().as_array().unwrap();
+        assert_eq!(links.len(), 3);
+        assert_eq!(
+            deref(&links[1]).get(b"Dest").unwrap().as_array().unwrap()[0]
+                .as_reference()
+                .unwrap(),
+            pdf.get_pages()[&1]
+        );
+        let file=job(json!({"kind":"extract","docId":id,"pages":[1,2],"path":dir.path().join("selection.pdf")})).await.unwrap().paths.remove(0);
+        check(&file, "", false);
+        let out = lopdf::Document::load(&file).unwrap();
+        assert!(
+            out.get_dictionary(out.get_pages()[&1])
+                .unwrap()
+                .get(b"Annots")
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        engine().close(id).await.unwrap();
+    })
+}
+
+#[test]
+fn orphan_links_and_missing_references_do_not_block_copy() {
+    block_on(async {
+        for name in ["orphan.pdf", "dangling.pdf"] {
+            let (dir, doc) = open(name).await;
+            let id = doc.doc_id;
+            edit(&id, json!({"kind":"duplicate","pages":[0]}))
+                .await
+                .unwrap();
+            let path = save(&id).await;
+            let file=job(json!({"kind":"extract","docId":id,"pages":[0],"path":dir.path().join("single.pdf")})).await.unwrap().paths.remove(0);
+            check(&file, "", false);
+            let pdf = lopdf::Document::load(&file).unwrap();
+            let leaf = pdf.get_dictionary(pdf.get_pages()[&1]).unwrap();
+            if name == "orphan.pdf" {
+                assert!(leaf.get(b"Annots").unwrap().as_array().unwrap().is_empty());
+            } else {
+                assert!(matches!(
+                    leaf.get(b"Resources")
+                        .unwrap()
+                        .as_dict()
+                        .unwrap()
+                        .get(b"ExtGState")
+                        .unwrap()
+                        .as_dict()
+                        .unwrap()
+                        .get(b"G0")
+                        .unwrap(),
+                    lopdf::Object::Null
+                ));
+            }
+            engine().close(id).await.unwrap();
+            let (_dir, dest) = open("classic.pdf").await;
+            job(json!({"kind":"insertFile","docId":dest.doc_id,"path":path,"target":0}))
+                .await
+                .unwrap();
+            save(&dest.doc_id).await;
+            engine().close(dest.doc_id).await.unwrap();
+        }
+    })
+}
+
+#[test]
+fn merge_discards_scripts_and_preserves_non_script_actions() {
+    block_on(async {
+        let (_dir, doc) = open("merge_dest.pdf").await;
+        let id = doc.doc_id;
+        let result = job(
+            json!({"kind":"insertFile","docId":id,"path":fixture("merge_source.pdf"),"target":0}),
+        )
+        .await
+        .unwrap()
+        .edit
+        .unwrap();
+        assert_eq!(result.stripped_java_script, 5);
+        let path = save(&id).await;
+        let bytes = fs::read(path).unwrap();
+        assert!(!bytes.windows(10).any(|w| w == b"JavaScript"));
+        assert!(bytes.windows(4).any(|w| w == b"/URI"));
+        engine().close(id).await.unwrap();
     })
 }

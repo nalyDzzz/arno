@@ -216,6 +216,8 @@ export interface PageRevision {
   revision: number;
 }
 export interface EditResult {
+  removedDestinations: number;
+  strippedJavaScript: number;
   removedContentRecoverable: boolean;
   pages?: PageInfo[];
   changedPages: PageRevision[];

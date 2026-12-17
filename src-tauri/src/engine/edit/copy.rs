@@ -11,6 +11,8 @@ pub(super) struct Target {
 }
 
 pub(super) struct Copied {
+    pub removed_destinations: usize,
+    pub stripped_java_script: usize,
     pub layers: layers::Layers,
     pub labels: labels::Labels,
     pub objects: BTreeMap<ObjectId, Object>,
@@ -58,6 +60,8 @@ impl Editor {
         let mut order = self.pages.clone();
         order.splice(target..target, bundle.pages);
         c.max_id = bundle.max;
+        c.removed_destinations = bundle.removed_destinations;
+        c.stripped_java_script = bundle.stripped_java_script;
         for (id, obj) in bundle.objects {
             c.set(id, obj);
         }
@@ -75,7 +79,7 @@ impl Editor {
 
     // Resolve source-local destination names to explicit arrays before
     // copying. Separate catalogs can use the same name for unrelated pages.
-    fn destinations(&self) -> Result<BTreeMap<Vec<u8>, Object>> {
+    pub(super) fn destinations(&self) -> Result<destinations::Names> {
         let catalog = self.dict(self.catalog_id()?)?;
         let mut map = BTreeMap::new();
         let mut add = |name: &[u8], value: &Object| {
@@ -91,9 +95,10 @@ impl Editor {
                 map.insert(name.to_vec(), Object::Array(v.clone()));
             }
         };
+        let mut legacy = BTreeMap::new();
         if let Some(Object::Dictionary(d)) = self.get(catalog, b"Dests") {
             for (k, v) in d.iter() {
-                add(k, v);
+                legacy.insert(k.clone(), v.clone());
             }
         }
         if let Some(Object::Dictionary(names)) = self.get(catalog, b"Names")
@@ -120,7 +125,7 @@ impl Editor {
                 }
             }
         }
-        Ok(map)
+        Ok(destinations::Names { legacy, tree: map })
     }
 
     pub(super) fn copy_pages(
@@ -133,13 +138,24 @@ impl Editor {
         let mut copy = Copier {
             src: self,
             duplicate,
-            fallback: None,
             map: BTreeMap::new(),
             queue: Vec::new(),
             max: target.max,
             fields: BTreeSet::new(),
             signatures: BTreeSet::new(),
-            named: self.destinations()?,
+            destinations: destinations::Destinations::new(
+                self,
+                indexes
+                    .iter()
+                    .map(|&i| self.pages[i])
+                    .chain(self.pages.iter().copied().filter(|_| duplicate)),
+                true,
+            )?,
+            scripts: if duplicate {
+                0
+            } else {
+                self.document_scripts()?
+            },
             aliases: Vec::new(),
         };
         let mut pages = vec![];
@@ -188,10 +204,6 @@ impl Editor {
             for &id in &self.pages {
                 copy.map.entry(id).or_insert(id);
             }
-        } else {
-            // A snapshot's initial map contains every source page. Avoid
-            // scanning the entire page tree once per split output.
-            copy.fallback = Some(pages[0]);
         }
         let form = self.form()?;
         let mut fields = target
@@ -301,6 +313,8 @@ impl Editor {
         progress(indexes.len())?;
         let labels = self.labels(indexes.iter().copied().zip(pages.iter().copied()))?;
         Ok(Copied {
+            removed_destinations: copy.destinations.removed,
+            stripped_java_script: copy.scripts,
             layers: if duplicate {
                 Default::default()
             } else {
@@ -318,13 +332,13 @@ impl Editor {
 struct Copier<'a> {
     src: &'a Editor,
     duplicate: bool,
-    fallback: Option<ObjectId>,
     map: BTreeMap<ObjectId, ObjectId>,
     queue: Vec<ObjectId>,
     fields: BTreeSet<ObjectId>,
     signatures: BTreeSet<ObjectId>,
     max: u32,
-    named: BTreeMap<Vec<u8>, Object>,
+    destinations: destinations::Destinations<'a>,
+    scripts: usize,
     aliases: Vec<(Vec<u8>, Vec<u8>)>,
 }
 impl Copier<'_> {
@@ -338,11 +352,6 @@ impl Copier<'_> {
     fn reference(&mut self, id: ObjectId) -> Result<ObjectId> {
         if let Some(&key) = self.map.get(&id) {
             return Ok(key);
-        }
-        if let Some(fallback) = self.fallback
-            && self.src.initial.contains_key(&id)
-        {
-            return Ok(fallback);
         }
         // Preserve layer identity and share read-only resources within a file.
         if self.duplicate
@@ -371,10 +380,27 @@ impl Copier<'_> {
     }
     fn remap(&mut self, obj: &mut Object) -> Result<()> {
         match obj {
-            Object::Reference(key) => *key = self.reference(*key)?,
+            Object::Reference(key) => {
+                let source = self.src.object(*key);
+                let lazy_image = self.duplicate
+                    && matches!(self.src.file.get_prev_documents().reference_table.get(key.0),Some(lopdf::xref::XrefEntry::Normal { generation, .. }) if *generation==key.1);
+                if (source.is_none() && !lazy_image)
+                    || (!self.map.contains_key(key)
+                        && source.is_some_and(|o| o.as_dict().is_ok_and(|d| d.has_type(b"Page"))))
+                {
+                    *obj = Object::Null;
+                } else {
+                    *key = self.reference(*key)?;
+                }
+            }
             Object::Dictionary(d) => self.visit(d)?,
             Object::Stream(s) => self.visit(&mut s.dict)?,
             Object::Array(items) => {
+                if !self.duplicate {
+                    let n = items.len();
+                    items.retain(|o| !self.src.is_script(o));
+                    self.scripts += n - items.len();
+                }
                 for item in items {
                     self.remap(item)?;
                 }
@@ -389,19 +415,16 @@ impl Copier<'_> {
                 d.remove(key.as_bytes());
             }
         }
-        for attr in ["Dest", "D"] {
-            if attr == "D" && self.src.get(d, b"S").and_then(|v| v.as_name().ok()) != Some(b"GoTo")
-            {
-                continue;
-            }
-            if let Some(Object::Name(name) | Object::String(name, _)) =
-                self.src.get(d, attr.as_bytes())
-            {
-                if let Some(dest) = self.named.get(name) {
-                    d.set(attr, dest.clone());
-                } else if !self.duplicate {
-                    d.remove(attr.as_bytes());
-                }
+        self.destinations.rewrite(d);
+        if !self.duplicate {
+            let keys: Vec<_> = d
+                .iter()
+                .filter(|(_, v)| self.src.is_script(v))
+                .map(|(k, _)| k.clone())
+                .collect();
+            self.scripts += keys.len();
+            for key in keys {
+                d.remove(&key);
             }
         }
         for (_, value) in d.iter_mut() {

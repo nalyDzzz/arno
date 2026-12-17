@@ -444,8 +444,10 @@ removes Recto content stamps only.
   to isolate the stamp even across unbalanced content streams.
 - Reordering materializes inherited resources, boxes and rotation before
   reparenting leaves. Explicit destinations in outlines, links, actions and
-  name trees retain their page objects. A deleted destination becomes Fit on
-  the first surviving page. Deletion prunes affected field branches, tagged
+  name trees retain their page objects. Resolve local integer indices against the original order.
+  Remove destinations to deleted or orphaned pages and leave the outline
+  titles inert. Repair surviving article bead rings. EditResult.removedDestinations
+  counts removed links, actions, direct targets and named entries. Deletion prunes affected field branches, tagged
   content and ParentTree and IDTree entries. Surviving tags keep their logical
   reading order. Copies are untagged, with source structure keys removed.
 - Explicit page labels follow each leaf through moves, deletions and copies.
@@ -455,8 +457,10 @@ removes Recto content stamps only.
   referenced layers in the destination default configuration, including
   visibility and display order.
 - Merge and extraction copy the selected pages and their reachable objects,
-  resolving local destination names to explicit arrays. A link outside the
-  selection targets the first copied page. Duplication keeps links to the
+  resolving local destination names to explicit arrays. Remove links outside the selection.
+  Missing references become null. Strip imported JavaScript actions, including
+  page and widget triggers. EditResult.strippedJavaScript counts stripped
+  actions and excluded document scripts on merge. Duplication keeps links to the
   other original pages. The destination keeps its own catalog and bookmarks.
   Copy only selected widgets and their ancestors. Rename colliding field
   roots and default font names. Signature widgets become empty fields. XFA

@@ -162,7 +162,7 @@ impl Document {
                 }
                 let deleted: BTreeSet<_> = indexes.iter().map(|&i| order[i]).collect();
                 order.retain(|key| !deleted.contains(key));
-                editor.detach_pages(&mut c, &indexes, &deleted, order[0])?;
+                editor.detach_pages(&mut c, &indexes, &deleted)?;
             }
             Operation::Stamp { pages, stamp } => {
                 c.label = "Add stamps".into();
@@ -257,6 +257,7 @@ impl Editor {
                 .collect::<Vec<_>>(),
         );
         c.set(root, tree);
+        destinations::Destinations::new(self, order.iter().copied(), false)?.update(c)?;
         c.order = Some(order);
         Ok(())
     }
@@ -282,7 +283,6 @@ impl Editor {
         c: &mut Change,
         indexes: &[usize],
         deleted: &BTreeSet<ObjectId>,
-        fallback: ObjectId,
     ) -> Result<()> {
         if let Some(mut form) = self.form()?.cloned() {
             let mut removed = BTreeSet::new();
@@ -318,68 +318,6 @@ impl Editor {
             }
         }
         self.prune_tags(c, indexes, deleted)?;
-        // Explicit destinations may live in a link, action, outline, name tree,
-        // OpenAction, or an indirect array. They all have the same syntax.
-        let keys: BTreeSet<_> = self
-            .file
-            .get_prev_documents()
-            .objects
-            .keys()
-            .chain(self.file.new_document.objects.keys())
-            .copied()
-            .collect();
-        for key in keys {
-            let Some(obj) = c
-                .objects
-                .get(&key)
-                .and_then(Option::as_ref)
-                .or_else(|| self.object(key))
-            else {
-                continue;
-            };
-            if deleted.contains(&key) {
-                continue;
-            }
-            if let Some(updated) = redirect(obj, deleted, fallback) {
-                c.set(key, updated);
-            }
-        }
-        Ok(())
-    }
-}
-
-fn redirect(obj: &Object, deleted: &BTreeSet<ObjectId>, fallback: ObjectId) -> Option<Object> {
-    match obj {
-        Object::Array(items) => {
-            let mut out = None;
-            if let [Object::Reference(key), Object::Name(mode), ..] = items.as_slice()
-                && deleted.contains(key)
-                && matches!(
-                    mode.as_slice(),
-                    b"XYZ" | b"Fit" | b"FitH" | b"FitV" | b"FitR" | b"FitB" | b"FitBH" | b"FitBV"
-                )
-            {
-                return Some(Object::Array(vec![
-                    fallback.into(),
-                    Object::Name(b"Fit".to_vec()),
-                ]));
-            }
-            for (i, item) in items.iter().enumerate() {
-                if let Some(v) = redirect(item, deleted, fallback) {
-                    out.get_or_insert_with(|| items.clone())[i] = v;
-                }
-            }
-            out.map(Object::Array)
-        }
-        Object::Dictionary(d) => {
-            let mut out = None;
-            for (k, item) in d.iter() {
-                if let Some(v) = redirect(item, deleted, fallback) {
-                    out.get_or_insert_with(|| d.clone()).set(k.clone(), v);
-                }
-            }
-            out.map(Object::Dictionary)
-        }
-        _ => None,
+        self.prune_threads(c, deleted)
     }
 }
