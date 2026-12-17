@@ -83,8 +83,11 @@ export interface PageLink {
   uri?: string;
 }
 
+/** Stretch text.trimEnd() to width. Preserve a trailing space for copying. */
 export interface TextRun extends Rect {
   text: string;
+  /** Distance in points from the local box top to the baseline. */
+  baseline: number;
   fontSize: number;
   angle: number;
   eol: boolean;

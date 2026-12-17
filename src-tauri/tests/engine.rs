@@ -843,3 +843,60 @@ fn translated_widgets_and_last_pixel_match_the_full_page() {
         engine().close(doc.doc_id).await.unwrap();
     });
 }
+
+const HYPHENATED: &str =
+    "BT /F1 12 Tf 40 700 Td 16 TL (This is an exam-) Tj T* (ple of hyphen) Tj ET
+    BT /F1 12 Tf 40 664 Td (separate line) Tj ET";
+
+#[test]
+fn hyphens_and_baseline_shifts_end_lines() {
+    block_on(async {
+        let pdf = TestPdf::pages(1, HYPHENATED, false);
+        let doc = engine().open(pdf.path(), None).await.unwrap();
+        let runs = engine()
+            .page_text(doc.doc_id.clone(), 0)
+            .await
+            .unwrap()
+            .runs;
+        assert_eq!(
+            runs.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(),
+            ["This is an exam-", "ple of hyphen", "separate line"],
+            "{runs:?}"
+        );
+        assert!(runs.iter().all(|r| r.eol && r.height < 15.));
+        engine().close(doc.doc_id).await.unwrap();
+    });
+}
+
+#[test]
+fn line_metrics_are_independent_of_letters_and_spaces() {
+    block_on(async {
+        let pdf = TestPdf::pages(
+            1,
+            "BT /F1 12 Tf 40 700 Td (    aceo   ) Tj 170 0 Td (Typography Q  ) Tj ET
+        BT /F1 12 Tf 40 680 Td (aceo) Tj ET",
+            false,
+        );
+        let doc = engine().open(pdf.path(), None).await.unwrap();
+        let runs = engine()
+            .page_text(doc.doc_id.clone(), 0)
+            .await
+            .unwrap()
+            .runs;
+        assert_eq!(runs.len(), 3, "{runs:?}");
+        assert_eq!(runs[0].text, "aceo ");
+        assert_eq!(runs[1].text, "Typography Q");
+        assert_eq!(runs[2].text, "aceo");
+        assert!(!runs[0].eol && runs[1].eol && runs[2].eol);
+        assert!((runs[0].y - runs[1].y).abs() < 0.01);
+        assert!((runs[0].width - runs[2].width).abs() < 0.01);
+        assert!(runs[0].x > runs[2].x + 10.);
+        for (index, run) in runs.iter().enumerate() {
+            let expected = if index == 2 { 112. } else { 92. };
+            assert!((run.y + run.baseline - expected).abs() < 0.01);
+            assert!(run.baseline > 0. && run.baseline < run.height);
+            assert!((run.height - runs[0].height).abs() < 0.01);
+        }
+        engine().close(doc.doc_id).await.unwrap();
+    });
+}

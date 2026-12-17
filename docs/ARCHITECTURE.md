@@ -76,7 +76,9 @@ All geometry that crosses IPC is in **PDF points with a top-left origin, in the 
 
 For each visible page the UI asks for its text runs (text, bounding box, font size, angle), drawn as transparent, absolutely positioned spans over the page canvas, scaled to match the glyph run width. This gives native selection, Ctrl+C, find highlighting, and screen-reader text. Character-level boxes are fetched on demand when a tool needs exact quads (highlight annotations, redaction).
 
-The engine walks PDFium's character stream in extraction order, including generated spaces and line separators. It unions tight glyph boxes in the run's local axes and splits at changes in effective size, baseline direction, large gaps, and CR/LF. A line's last span has `eol`, including at end of page. For a rotated span, `x,y` is its local top-left **after** rotation, and `width,height` are measured **along** its axes. Use CSS `transform-origin: 0 0` and rotate clockwise by `angle`. Link and search rectangles are axis-aligned in display space.
+The engine follows PDFium extraction order. Run width spans the tight glyph bounds of `text.trimEnd()` along the baseline. Stretch that substring to `width`. Preserve any single trailing space as a word separator for selection and copy, outside that measurement. Whitespace collapses to single spaces and is dropped at both line edges. The perpendicular box uses font ascent/descent from PDFium's loose bounds. `baseline` is the distance in points from the local top to the glyph origin.
+
+A new run starts at a size change or large gap. A change of direction, baseline shift over half a font size, backward jump over one font size, or CR/LF ends the line. PDFium's U+0002 becomes a visible hyphen and ends the line. The last run on each line has `eol`, including at end of page. For a rotated span, `x,y` is its local top-left **after** rotation, and `width,height` are measured **along** its axes. Use CSS `transform-origin: 0 0` and rotate clockwise by `angle`. Link and search rectangles are axis-aligned in display space.
 
 This is a selection overlay. Embedded Unicode maps and PDFium determine ligatures, line breaks and reading order. Complex bidi and vertical writing may need further shaping, and oblique glyph boxes are conservative.
 
@@ -116,7 +118,7 @@ getOutline(docId: DocId): Promise<OutlineItem[]>
   interface Destination { pageIndex: number; x?: number; y?: number; zoom?: number }
 getPageText(docId: DocId, pageIndex: number): Promise<{ runs: TextRun[] }>
   interface TextRun { text: string; x: number; y: number; width: number; height: number;
-                      fontSize: number; angle: number; eol: boolean }
+                      baseline: number; fontSize: number; angle: number; eol: boolean }
   // Runs are in reading order. `angle` is degrees clockwise relative to the displayed page.
   // `eol` marks the last run of a line, so the UI can insert a line break and copied text keeps its lines.
   // Spaces between runs on the same line are kept inside `text`.
