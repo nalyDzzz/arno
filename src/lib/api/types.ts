@@ -54,5 +54,6 @@ export interface RenderRequest {
   pageIndex: number;
   scale: number;
   generation: number;
+  view?: "main" | "thumbs";
   tile?: Tile;
 }

@@ -15,11 +15,20 @@ pub struct Tile {
     pub height: i32,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum View {
+    #[default]
+    Main,
+    Thumbs,
+}
+
 #[derive(Clone, Debug)]
 pub struct RenderRequest {
     pub doc_id: DocId,
     pub page_index: u32,
     pub scale: f64,
+    pub view: View,
     pub generation: u64,
     pub tile: Option<Tile>,
 }

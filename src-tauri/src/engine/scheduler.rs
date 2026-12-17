@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use super::{DocId, RenderRequest, Request};
+use super::{DocId, RenderRequest, Request, View};
 use crate::error::{AppError, ErrorCode};
 use std::{
     collections::{HashMap, VecDeque},
@@ -22,6 +22,12 @@ impl Scheduler {
     fn push(&mut self, request: Request) {
         match request {
             Request::Render {
+                job: RenderRequest {
+                    view: View::Thumbs, ..
+                },
+                ..
+            }
+            | Request::Render {
                 priority: Priority::Background,
                 ..
             } => self.background.push_back(request),
@@ -45,20 +51,20 @@ impl Scheduler {
 // Only generation numbers cross threads. Keep them current even while the
 // engine is blocked in a native render, then discard obsolete results.
 #[derive(Default)]
-pub(super) struct Generations(Mutex<HashMap<DocId, u64>>);
+pub(super) struct Generations(Mutex<HashMap<DocId, [u64; 2]>>);
 
 impl Generations {
     pub fn register(&self, id: DocId) {
-        self.0.lock().unwrap().insert(id, 0);
+        self.0.lock().unwrap().insert(id, [0; 2]);
     }
     pub fn remove(&self, id: &str) {
         self.0.lock().unwrap().remove(id);
     }
     pub fn submit(&self, job: &RenderRequest) -> Result<(), AppError> {
         let mut latest = self.0.lock().unwrap();
-        let generation = latest
+        let generation = &mut latest
             .get_mut(&job.doc_id)
-            .ok_or_else(AppError::missing_document)?;
+            .ok_or_else(AppError::missing_document)?[job.view as usize];
         if job.generation < *generation {
             return Err(cancelled());
         }
@@ -66,7 +72,13 @@ impl Generations {
         Ok(())
     }
     pub fn check(&self, job: &RenderRequest) -> Result<(), AppError> {
-        if self.0.lock().unwrap().get(&job.doc_id) == Some(&job.generation) {
+        if self
+            .0
+            .lock()
+            .unwrap()
+            .get(&job.doc_id)
+            .is_some_and(|g| g[job.view as usize] == job.generation)
+        {
             Ok(())
         } else {
             Err(cancelled())
@@ -91,7 +103,7 @@ mod tests {
         for (page_index, priority) in [
             Priority::Background,
             Priority::Interactive,
-            Priority::Background,
+            Priority::Interactive,
             Priority::Interactive,
         ]
         .into_iter()
@@ -103,6 +115,11 @@ mod tests {
                         doc_id: "1".into(),
                         page_index: page_index as u32,
                         scale: 1.,
+                        view: if page_index == 2 {
+                            View::Thumbs
+                        } else {
+                            View::Main
+                        },
                         generation: 1,
                         tile: None,
                     },
@@ -131,6 +148,7 @@ mod generation_tests {
         let state = Generations::default();
         let job = RenderRequest {
             doc_id: "a".into(),
+            view: View::Main,
             generation: 1,
             page_index: 0,
             scale: 1.,
@@ -152,5 +170,24 @@ mod generation_tests {
             .unwrap();
         assert_eq!(state.check(&job).unwrap_err().code, ErrorCode::Cancelled);
         state.check(&other).unwrap();
+        let thumbs = RenderRequest {
+            view: View::Thumbs,
+            ..job.clone()
+        };
+        state.submit(&thumbs).unwrap();
+        state.check(&thumbs).unwrap();
+        state
+            .submit(&RenderRequest {
+                generation: 9,
+                ..thumbs.clone()
+            })
+            .unwrap();
+        state
+            .check(&RenderRequest {
+                generation: 2,
+                ..job
+            })
+            .unwrap();
+        assert_eq!(state.check(&thumbs).unwrap_err().code, ErrorCode::Cancelled);
     }
 }

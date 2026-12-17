@@ -43,13 +43,13 @@ Page pixels do not go through JSON IPC. A custom URI scheme handler (`recto://`,
 recto://localhost/render/{docId}/{pageIndex}?scale={s}&gen={g}[&view=main|thumbs][&x=&y=&w=&h=]
 ```
 
-- `view` (default `main`) names an independent generation counter per document. The main page view and the thumbnail strip each advance their own generation, so scrolling the page view never cancels thumbnails and vice versa. Thumbnail renders are background work regardless of scale. (Added for phase 1; until it lands, one counter per document.)
+- `view` (default `main`) names an independent generation counter per document. The main page view and the thumbnail strip each advance their own generation, so scrolling the page view never cancels thumbnails and vice versa. Thumbnail renders are background work regardless of scale.
 
 - `scale` is device pixels per PDF point (so DPR is already included by the UI).
 - The optional `x,y,w,h` is a tile in device pixels of the page at that scale. The UI renders whole pages at normal zoom and switches to tiles above a size cap, so 400% zoom stays sharp without allocating a 100 MB bitmap.
 - Whole-page dimensions are rounded to the nearest device pixel. A tile must be entirely inside the result. The engine limits destination bitmaps to 16,777,216 pixels and virtual dimensions to 1,000,000 pixels per axis. It uses a translated page origin and a tile-sized bitmap to preserve form data.
 - Success is a lossless RGBA PNG (`image/png`, `png` crate, `Compression::Fastest`), encoded on a blocking task after PDFium returns owned pixels. The UI passes a Blob to `createImageBitmap`, draws it and closes it. Errors are JSON `AppError` objects, including 409 for superseded renders. Responses use `Cache-Control: no-store`.
-- Scales up to 0.35 are background work (thumbnail heuristic until explicit prefetch scheduling). One open document currently corresponds to one view. Share a generation across its visible pages and tiles, then increment on viewport changes. The engine checks before and after rendering. The UI also aborts old fetches and ignores late decodes.
+- Scales up to 0.35 are background work (thumbnail heuristic until explicit prefetch scheduling). Within a view, share a generation across its visible pages and tiles, then increment on viewport changes. The engine checks before and after rendering. The UI also aborts old fetches and ignores late decodes.
 
 #### WebView2 transport measurement, 2026-12-17
 

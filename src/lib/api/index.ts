@@ -23,12 +23,14 @@ export function renderUrl({
   pageIndex,
   scale,
   generation,
+  view,
   tile,
 }: RenderRequest) {
   const params = new URLSearchParams({
     scale: String(scale),
     gen: String(generation),
   });
+  if (view) params.set("view", view);
   if (tile) {
     params.set("x", String(tile.x));
     params.set("y", String(tile.y));

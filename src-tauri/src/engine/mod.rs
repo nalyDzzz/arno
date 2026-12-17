@@ -2,7 +2,7 @@
 mod document;
 mod render;
 mod scheduler;
-pub use render::{Pixels, RenderRequest, Tile};
+pub use render::{Pixels, RenderRequest, Tile, View};
 pub use scheduler::Priority;
 use scheduler::{Generations, Scheduler};
 use std::sync::Arc;

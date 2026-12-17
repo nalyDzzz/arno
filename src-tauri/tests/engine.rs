@@ -95,7 +95,7 @@ fn open_errors_and_encryption() {
     });
 }
 
-use recto::engine::{Priority, RenderRequest, Tile};
+use recto::engine::{Priority, RenderRequest, Tile, View};
 
 #[test]
 fn renders_page_and_exact_tile_within_generation() {
@@ -105,6 +105,7 @@ fn renders_page_and_exact_tile_within_generation() {
         let mut job = RenderRequest {
             doc_id: doc.doc_id.clone(),
             page_index: 0,
+            view: View::Main,
             generation: 4,
             scale: 2.,
             tile: None,
@@ -165,6 +166,7 @@ fn high_zoom_allocates_only_the_tile_and_rejects_invalid_requests() {
         let mut job = RenderRequest {
             doc_id: doc.doc_id.clone(),
             page_index: 1,
+            view: View::Main,
             generation: 1,
             scale: 50.,
             tile: Some(Tile {
