@@ -38,7 +38,17 @@ interface OrganizeState {
   hydrate(saved: unknown): void;
 }
 
-export const useOrganize = create<OrganizeState>()((set) => ({
+/**
+ * Answers a dialog that someone awaits with "no" when it closes or another
+ * replaces it without an answer, so no flow waits forever. An answer given
+ * first wins: a promise settles once.
+ */
+export function settleDialog(dialog: OrganizeDialog | null) {
+  if (dialog?.kind === "password") dialog.resolve(null);
+  else if (dialog?.kind === "signed") dialog.resolve(false);
+}
+
+export const useOrganize = create<OrganizeState>()((set, get) => ({
   selections: {},
   size: DEFAULT_SIZE,
   dialog: null,
@@ -48,8 +58,14 @@ export const useOrganize = create<OrganizeState>()((set) => ({
       state.selections[tabId] === selection ? state : { selections: { ...state.selections, [tabId]: selection } },
     ),
   setSize: (size) => set({ size: clampSize(size) }),
-  openDialog: (dialog) => set({ dialog }),
-  closeDialog: () => set({ dialog: null }),
+  openDialog: (dialog) => {
+    settleDialog(get().dialog);
+    set({ dialog });
+  },
+  closeDialog: () => {
+    settleDialog(get().dialog);
+    set({ dialog: null });
+  },
   setTurned: (tabId, turned) => set((state) => ({ turned: { ...state.turned, [tabId]: turned } })),
   forgetTab: (tabId) =>
     set((state) => {

@@ -289,6 +289,7 @@ function FileList({
     onChange(next);
   };
   return (
+    // No tooltips in the list: hidden ones still overflow it and add scrollbars.
     <ol className={styles.files}>
       {fixed && (
         <li className={styles.file}>
@@ -305,7 +306,7 @@ function FileList({
             icon={ArrowUp}
             small
             label={`Move ${fileName(file)} up`}
-            tip="Move up"
+            tip={null}
             inert={index === 0}
             onClick={() => move(index, -1)}
           />
@@ -313,7 +314,7 @@ function FileList({
             icon={ArrowDown}
             small
             label={`Move ${fileName(file)} down`}
-            tip="Move down"
+            tip={null}
             inert={index === files.length - 1}
             onClick={() => move(index, 1)}
           />
@@ -321,7 +322,7 @@ function FileList({
             icon={X}
             small
             label={`Remove ${fileName(file)}`}
-            tip="Remove"
+            tip={null}
             onClick={() => onChange(files.filter((_, i) => i !== index))}
           />
         </li>
@@ -334,8 +335,8 @@ function FileList({
 
 function SignedDialog({ dialog }: { dialog: Of<"signed"> }) {
   const answer = (go: boolean) => {
-    close();
     dialog.resolve(go);
+    close();
   };
   return (
     <Dialog
@@ -366,8 +367,8 @@ function PasswordDialog({ dialog }: { dialog: Of<"password"> }) {
   const [password, setPassword] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const answer = (value: string | null) => {
-    close();
     dialog.resolve(value);
+    close();
   };
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
