@@ -9,6 +9,7 @@ import type { Command } from "../shortcuts/bindings";
 import { activeTab, useTabs, type DocTab } from "../stores/tabs";
 import { useViews } from "../stores/views";
 import { controllerFor } from "../viewer/controllers";
+import { selectPageText } from "../viewer/pageText";
 import { requestPageInputFocus } from "./events";
 import { focusRegion } from "./regions";
 import { useUi } from "./ui";
@@ -110,6 +111,13 @@ export function runCommand(command: AppCommand, event: CommandEvent = {}): boole
     case "reserved":
       // Keep WebView2 from printing, reloading or opening its own find bar.
       return true;
+    case "selectAll": {
+      // The current page's text, never the whole window's.
+      const ready = readyTab();
+      const page = ready && useViews.getState().views[ready.id]?.page;
+      if (page !== undefined) selectPageText(page);
+      return true;
+    }
     case "find":
     case "findNext":
     case "findPrevious": {
@@ -151,6 +159,7 @@ export function runCommand(command: AppCommand, event: CommandEvent = {}): boole
     case "goToPage":
       requestPageInputFocus();
       return true;
+
 
     default:
       break;

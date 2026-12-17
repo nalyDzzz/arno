@@ -22,6 +22,7 @@ export type Command =
   | "documentProperties"
   | "goToPage"
   | "find"
+  | "selectAll"
   | "findNext"
   | "findPrevious"
   | "historyBack"
@@ -74,6 +75,7 @@ export const BINDINGS: readonly Binding<Command>[] = [
   { command: "lastTab", keys: ["Ctrl+9"], label: "Go to last tab" },
   { command: "documentProperties", keys: ["Ctrl+D"], label: "Document properties" },
   { command: "find", keys: ["Ctrl+F"], label: "Find" },
+  { command: "selectAll", keys: ["Ctrl+A"], scope: "view", label: "Select all text on the page" },
   { command: "findNext", keys: ["F3"], label: "Next result" },
   { command: "findPrevious", keys: ["Shift+F3"], label: "Previous result" },
   { command: "goToPage", keys: ["Ctrl+G", "Ctrl+Shift+N"], label: "Go to page" },

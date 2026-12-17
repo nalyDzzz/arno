@@ -8,6 +8,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import type { DocumentInfo, PageLink } from "../lib/api/types";
@@ -33,6 +34,9 @@ import { historyFor, type ViewLocation } from "./history";
 import { describeDestination } from "./destinations";
 import { LayerContext, type LayerActions } from "./layerContext";
 import { FindTicks } from "./FindTicks";
+import { openContextMenu } from "../components/ContextMenu";
+import { selectedPageText } from "./pageText";
+import { pageMenu, selectionMenu } from "./viewerMenus";
 import {
   CSS_PX_PER_POINT,
   anchoredScroll,
@@ -419,6 +423,13 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
     moved: boolean;
     link: HTMLElement | null;
   } | null>(null);
+  const onContextMenu = (event: ReactMouseEvent) => {
+    const page = (event.target as HTMLElement).closest<HTMLElement>("[data-page]");
+    const pageIndex = page ? Number(page.dataset.page) : live.current.view.page;
+    if (selectedPageText().trim()) openContextMenu(event, "Selection", selectionMenu(pageIndex));
+    else openContextMenu(event, "Page", pageMenu(tabId, pageIndex, live.current.view));
+  };
+
   const onPointerDown = (event: ReactPointerEvent) => {
     const hand = live.current.view.tool === "hand" || space.current.held;
     if (!hand || event.button !== 0) return;
@@ -666,7 +677,8 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
           scheduleSync();
           if (linkTip) setLinkTip(null);
         }}
-        onPointerDown={onPointerDown}
+        onContextMenu={onContextMenu}
+      onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={endDrag}
         onPointerCancel={endDrag}

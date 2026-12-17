@@ -18,6 +18,8 @@ import { isPageBroken, useBrokenPages } from "../viewer/brokenPages";
 import type { DocumentInfo } from "../lib/api/types";
 import type { ViewState } from "../stores/views";
 import { controllerFor } from "../viewer/controllers";
+import { runCommand } from "../app/commands";
+import { openContextMenu } from "../components/ContextMenu";
 import { visibleRange, type Rotation } from "../viewer/layout";
 import { ThumbRenderer } from "../viewer/renderers";
 import { surfaceTransform } from "../viewer/tiles";
@@ -260,6 +262,28 @@ export function Thumbnails({ tabId, doc, view }: { tabId: string; doc: DocumentI
       }}
       onScroll={onScroll}
       onKeyDown={onKeyDown}
+      onContextMenu={(event) => {
+        const item = (event.target as HTMLElement).closest<HTMLElement>("[data-index]");
+        const index = item ? Number(item.dataset.index) : focusIndex;
+        if (item) setFocusIndex(index);
+        openContextMenu(event, "Page", [
+          { id: "go", label: "Go to page", onSelect: () => goTo(index) },
+          { type: "separator", id: "s1" },
+          { type: "header", id: "rotate", label: "Rotate view" },
+          {
+            id: "rotate-cw",
+            label: "Clockwise",
+            shortcut: "Ctrl+Shift+Plus",
+            onSelect: () => runCommand("rotateClockwise"),
+          },
+          {
+            id: "rotate-ccw",
+            label: "Counterclockwise",
+            shortcut: "Ctrl+Shift+Minus",
+            onSelect: () => runCommand("rotateCounterclockwise"),
+          },
+        ]);
+      }}
     >
       <div className={styles.spacer} style={{ height: layout.total }}>
         {items}

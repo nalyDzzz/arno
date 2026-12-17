@@ -25,8 +25,15 @@ export type MenuEntry =
   | { type: "separator"; id: string }
   | { type: "header"; id: string; label: string };
 
+/** A point in client coordinates: a context menu opens there. */
+export interface MenuPoint {
+  x: number;
+  y: number;
+}
+
 interface MenuProps {
-  anchor: HTMLElement;
+  /** The button the menu drops from, or the point a context menu opens at. */
+  anchor: HTMLElement | MenuPoint;
   items: MenuEntry[];
   label: string;
   align?: "start" | "end";
@@ -55,12 +62,21 @@ export function Menu({ anchor, items, label, align = "start", startOnChecked, on
   useLayoutEffect(() => {
     const element = menu.current;
     if (!element) return;
-    const anchorRect = anchor.getBoundingClientRect();
     const { width, height } = element.getBoundingClientRect();
-    let left = align === "end" ? anchorRect.right - width : anchorRect.left;
+    let left: number;
+    let top: number;
+    if (anchor instanceof HTMLElement) {
+      const anchorRect = anchor.getBoundingClientRect();
+      left = align === "end" ? anchorRect.right - width : anchorRect.left;
+      top = anchorRect.bottom + 4;
+      if (top + height > window.innerHeight - 4) top = anchorRect.top - height - 4;
+    } else {
+      // Context menu: down and right of the point, flipped where it would not fit.
+      left = anchor.x + width > window.innerWidth - 4 ? anchor.x - width : anchor.x;
+      top = anchor.y + height > window.innerHeight - 4 ? anchor.y - height : anchor.y;
+    }
     left = Math.max(4, Math.min(left, window.innerWidth - width - 4));
-    let top = anchorRect.bottom + 4;
-    if (top + height > window.innerHeight - 4) top = Math.max(4, anchorRect.top - height - 4);
+    top = Math.max(4, top);
     setPosition({ left, top });
     element.focus();
   }, [anchor, align]);
@@ -68,7 +84,7 @@ export function Menu({ anchor, items, label, align = "start", startOnChecked, on
   useLayoutEffect(() => {
     const dismiss = (event: PointerEvent) => {
       if (menu.current?.contains(event.target as Node)) return;
-      if (anchor.contains(event.target as Node)) return;
+      if (anchor instanceof HTMLElement && anchor.contains(event.target as Node)) return;
       onClose("dismiss");
     };
     const blur = () => onClose("dismiss");

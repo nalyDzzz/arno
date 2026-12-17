@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Window layout: title bar with tabs, then the active tab's content.
 import { cx, Spinner } from "../components/controls";
+import { ContextMenuHost } from "../components/ContextMenu";
 import { Toasts } from "../components/Toasts";
 import { TitleBar } from "../chrome/TitleBar";
 import { Toolbar } from "../chrome/Toolbar";
@@ -76,6 +77,7 @@ export function App() {
         <Toasts />
       </div>
       <AppDialogs />
+      <ContextMenuHost />
       {dropCount > 0 && <DropOverlay count={dropCount} />}
     </div>
   );

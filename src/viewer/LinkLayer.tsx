@@ -2,8 +2,12 @@
 // Clickable link areas over a page (DESIGN.md 2.7): pointer cursor, a
 // tooltip with the target, keyboard reachable.
 import { memo, useContext } from "react";
+import { openContextMenu } from "../components/ContextMenu";
+import type { MenuEntry } from "../components/Menu";
+import { externalUrl } from "../lib/api/links";
 import type { PageLink } from "../lib/api/types";
-import { LayerContext } from "./layerContext";
+import { showToast } from "../stores/toasts";
+import { LayerContext, type LayerActions } from "./layerContext";
 import { rectStyle } from "./textLayout";
 import styles from "./PageLayers.module.css";
 
@@ -35,6 +39,10 @@ export const LinkLayer = memo(function LinkLayer({ links }: { links: PageLink[] 
                 actions.activateLink(link);
               }
             }}
+            onContextMenu={(event) => {
+              actions.hoverLink(null);
+              openContextMenu(event, "Link", linkMenu(link, label, actions));
+            }}
             onPointerEnter={(event) => actions.hoverLink(link, event.currentTarget)}
             onPointerLeave={() => actions.hoverLink(null)}
             onFocus={(event) => actions.hoverLink(link, event.currentTarget)}
@@ -45,3 +53,22 @@ export const LinkLayer = memo(function LinkLayer({ links }: { links: PageLink[] 
     </div>
   );
 });
+
+/** Link: Open link / Go to page N, and Copy link address for web and email links. */
+function linkMenu(link: PageLink, label: string, actions: LayerActions): MenuEntry[] {
+  if (link.dest) return [{ id: "go", label, onSelect: () => actions.activateLink(link) }];
+  const url = link.uri ? externalUrl(link.uri) : null;
+  return [
+    { id: "open", label: "Open link", disabled: !url, onSelect: () => actions.activateLink(link) },
+    {
+      id: "copy",
+      label: url?.startsWith("mailto:") ? "Copy email address" : "Copy link address",
+      disabled: !url,
+      onSelect: () =>
+        void navigator.clipboard.writeText(url!.startsWith("mailto:") ? url!.slice(7) : url!).then(
+          () => showToast({ kind: "success", text: "Link address copied" }),
+          () => showToast({ kind: "error", text: "Recto couldn't copy the link." }),
+        ),
+    },
+  ];
+}

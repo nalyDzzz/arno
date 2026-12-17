@@ -6,6 +6,7 @@ import { ChevronRight } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { handleDocumentError } from "../app/documentErrors";
 import { useUi } from "../app/ui";
+import { openContextMenu } from "../components/ContextMenu";
 import { Icon, cx } from "../components/controls";
 import { getOutline } from "../lib/api";
 import type { OutlineItem } from "../lib/api/types";
@@ -15,6 +16,7 @@ import type { SidebarPanelProps } from "./Sidebar";
 import {
   buildTree,
   currentEntry,
+  expandAll,
   initialExpanded,
   treeKey,
   visibleRows,
@@ -165,6 +167,15 @@ function OutlineTreeView({ tabId, items, page }: { tabId: string; items: Outline
               openOutlineEntry(tabId, node.item);
             }}
             onPointerEnter={onPointerEnter}
+            onContextMenu={(event) => {
+              focusRow(node.id);
+              openContextMenu(event, "Outline entry", [
+                { id: "go", label: "Go to", onSelect: () => openOutlineEntry(tabId, node.item) },
+                { type: "separator", id: "s1" },
+                { id: "expand", label: "Expand all", onSelect: () => setExpanded(expandAll(tree, true)) },
+                { id: "collapse", label: "Collapse all", onSelect: () => setExpanded(expandAll(tree, false)) },
+              ]);
+            }}
           >
             <span
               className={cx(styles.chevron, open && styles.open)}

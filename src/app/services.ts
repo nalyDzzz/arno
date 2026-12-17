@@ -21,6 +21,7 @@ import { useViews } from "../stores/views";
 import { forgetDocument, generationFor } from "../viewer/engine";
 import { forgetHistory } from "../viewer/history";
 import { forgetFind } from "../find/findSession";
+import { suppressSystemContextMenu } from "../components/ContextMenu";
 import { forgetOutline } from "../sidebar/Outline";
 import { isCancelled } from "../viewer/renderQueue";
 import { runCommand } from "./commands";
@@ -43,7 +44,10 @@ function debounce(fn: () => void, ms: number) {
   return run;
 }
 
-/** The mouse's back and forward buttons walk the active tab's jump history. */
+/**
+ * The mouse's back and forward buttons walk the active tab's jump history;
+ * the right button opens Recto's menus only.
+ */
 function mouseButtons(): Cleanup {
   const onMouseUp = (event: MouseEvent) => {
     if (event.button !== 3 && event.button !== 4) return;
@@ -57,10 +61,13 @@ function mouseButtons(): Cleanup {
   window.addEventListener("mouseup", onMouseUp);
   window.addEventListener("mousedown", swallow);
   window.addEventListener("auxclick", swallow);
+  // Recto's own context menus replace WebView2's (DESIGN.md 2.11).
+  window.addEventListener("contextmenu", suppressSystemContextMenu);
   return () => {
     window.removeEventListener("mouseup", onMouseUp);
     window.removeEventListener("mousedown", swallow);
     window.removeEventListener("auxclick", swallow);
+    window.removeEventListener("contextmenu", suppressSystemContextMenu);
   };
 }
 
