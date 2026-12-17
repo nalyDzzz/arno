@@ -5,12 +5,27 @@ mod commands;
 
 use recto::engine::Engine;
 use tauri::Manager;
+use tauri_plugin_frame::WebviewWindowExt;
 
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_store::Builder::new().build())
+        // Native hit-test window over the HTML maximize button, for Snap Layouts.
+        // Sizes match --size-titlebar and --size-caption-button-width.
+        .plugin(
+            tauri_plugin_frame::FramePluginBuilder::new()
+                .titlebar_height(40)
+                .button_width(46)
+                .build(),
+        )
         .setup(|app| {
             app.manage(Engine::start(app.path().resource_dir()?)?);
+            if let Some(window) = app.get_webview_window("main") {
+                window.create_overlay_titlebar()?;
+            }
             Ok(())
         })
         .register_asynchronous_uri_scheme_protocol("recto", commands::render::handle)

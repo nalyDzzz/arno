@@ -1,10 +1,29 @@
 {
   "identifier": "main",
-  "description": "Allow choosing a local PDF from the main window.",
+  "description": "Main window: open and remember PDFs, window chrome, settings.",
   "windows": [
     "main"
   ],
   "permissions": [
-    "dialog:allow-open"
+    "core:default",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-internal-toggle-maximize",
+    "core:window:allow-start-dragging",
+    "core:window:allow-close",
+    "core:window:allow-set-theme",
+    "core:window:allow-set-fullscreen",
+    "core:window:allow-set-title",
+    "dialog:allow-open",
+    "store:default",
+    "opener:allow-reveal-item-in-dir",
+    {
+      "identifier": "fs:allow-exists",
+      "allow": [
+        {
+          "path": "**"
+        }
+      ]
+    }
   ]
 }
