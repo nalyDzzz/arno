@@ -5,6 +5,7 @@
 // and Shift+Tab move through fields in reading order across pages; every
 // committed value is one undoable engine edit.
 import { useState, type CSSProperties, type KeyboardEvent } from "react";
+import { focusQuietly } from "../app/focus";
 import { cx } from "../components/controls";
 import { pageEdits } from "../document/pageEdits";
 import type { DocumentInfo, FormField } from "../lib/api/types";
@@ -125,7 +126,7 @@ function TextField(props: FieldProps) {
       } else if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
-        event.currentTarget.closest<HTMLElement>("[data-viewer]")?.focus({ preventScroll: true });
+        focusQuietly(event.currentTarget.closest<HTMLElement>("[data-viewer]"));
       } else if (event.key === "Enter" && (!field.multiline || event.ctrlKey)) {
         event.preventDefault();
         commit();

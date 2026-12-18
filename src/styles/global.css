@@ -44,6 +44,22 @@ button {
   box-shadow: 0 0 0 1px var(--color-focus-inner);
 }
 
+/* Large regions (the canvas, the page grid, the thumbnail list): a light
+   1px ring inside the edge. --color-focus keeps at least 3:1 against the
+   desk and the page in both themes (WCAG 2.4.7, 1.4.11). */
+[data-focus-region]:focus-visible {
+  outline: 1px solid var(--color-focus);
+  outline-offset: -1px;
+  box-shadow: none;
+}
+
+/* Focus Arno moved itself (a page jump, Esc back to the page): no ring
+   until focus leaves (app/focus.ts). */
+[data-focus-quiet]:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
 /* Hidden but announced (aria-live regions, labels). */
 .visually-hidden {
   position: absolute;

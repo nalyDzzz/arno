@@ -4,6 +4,7 @@
 // Strikeout and Add note. It closes when the selection clears; Tab moves in.
 import { ChevronDown, Copy, Highlighter, MessageSquarePlus, Strikethrough, Underline } from "lucide-react";
 import { useEffect, useRef, useState, type RefObject } from "react";
+import { focusQuietly } from "../app/focus";
 import { useContextMenuOpen } from "../components/ContextMenu";
 import { IconButton } from "../components/controls";
 import { Menu, useMenu, type MenuEntry } from "../components/Menu";
@@ -102,7 +103,7 @@ export function QuickAnnotateBar({
   const refocus = () => {
     const active = document.activeElement;
     if (!active || active === document.body || bar.current?.contains(active)) {
-      scroller.current?.focus({ preventScroll: true });
+      focusQuietly(scroller.current);
     }
   };
   const markup = (tool: MarkupTool) =>

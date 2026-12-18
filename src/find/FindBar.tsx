@@ -10,6 +10,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useRef, type KeyboardEvent } from "react";
+import { focusQuietly } from "../app/focus";
 import { Icon, IconButton, cx } from "../components/controls";
 import { announcement, countLabel } from "./findState";
 import {
@@ -30,7 +31,7 @@ const focusHandled = new Map<string, number>();
 export function dismissFind(tabId: string) {
   const viewer = document.querySelector<HTMLElement>("[data-viewer]");
   if (viewer) {
-    viewer.focus({ preventScroll: true });
+    focusQuietly(viewer);
     selectCurrentHit(viewer);
   }
   closeFind(tabId);

@@ -18,13 +18,6 @@
   touch-action: pan-x pan-y;
 }
 
-/* The canvas is focusable; its ring sits 2px inside. */
-.scroller:focus-visible {
-  outline: 2px solid var(--color-focus);
-  outline-offset: -2px;
-  box-shadow: none;
-}
-
 .hand {
   cursor: grab;
 }
