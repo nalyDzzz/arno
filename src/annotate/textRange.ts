@@ -1,26 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// From a text selection on screen to the page points the engine's
-// getSelection takes. Each page the selection touches gets the middle of its
-// first and last selected character; the engine returns exact quads for the
-// characters between them.
-import type { Point, TextRun } from "../lib/api/types";
+// Pass DOM boundaries directly. Estimating page points from run width
+// shifts selections on proportional text and counts trailing separators.
+import type { SelectionEndpoint, TextRun } from "../lib/api/types";
 import { textLayerInfo } from "../viewer/textSelection";
 
 /** A character in a page's runs. */
 export interface CharRef {
   run: number;
   char: number;
-}
-
-/** The middle of a character, from the run's box (the text layer's estimate). */
-export function charPoint(run: TextRun, char: number): Point {
-  const length = Math.max(1, run.text.length);
-  const u = (run.width * (Math.min(char, length - 1) + 0.5)) / length;
-  const v = run.height / 2;
-  const radians = (run.angle * Math.PI) / 180;
-  const cos = Math.cos(radians);
-  const sin = Math.sin(radians);
-  return { x: run.x + u * cos - v * sin, y: run.y + u * sin + v * cos };
 }
 
 function visible(run: TextRun) {
@@ -50,15 +37,15 @@ export function lastChar(runs: readonly TextRun[], ref: CharRef): CharRef | null
   return null;
 }
 
-/** The selected span of one page: from and to are inclusive characters. */
+/** Each end is a pointer position or a caret between characters. */
 export interface PageRange {
   pageIndex: number;
-  from: Point;
-  to: Point;
+  from: SelectionEndpoint;
+  to: SelectionEndpoint;
 }
 
 /**
- * The page-point ends of a selection on one page, given where it starts and
+ * The trimmed boundaries of a selection on one page, given where it starts and
  * ends among the page's runs (`end` exclusive). Null when nothing but blanks
  * is selected.
  */
@@ -74,8 +61,8 @@ export function pageRange(
   if (last.run < first.run || (last.run === first.run && last.char < first.char)) return null;
   return {
     pageIndex,
-    from: charPoint(runs[first.run]!, first.char),
-    to: charPoint(runs[last.run]!, last.char),
+    from: { run: first.run, offset: first.char },
+    to: { run: last.run, offset: last.char + 1 },
   };
 }
 

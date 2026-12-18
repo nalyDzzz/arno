@@ -12,6 +12,28 @@ function line(y: number, text: string, patch: Partial<TextRun> = {}): TextRun {
 const runs = [line(100, "First line of text"), line(120, "Second line here"), line(140, "Third and last")];
 
 describe("text hit testing", () => {
+  test("native glyph midpoints give UTF-16 carets, even beside spaces", () => {
+    const run = line(0, "Wi 𝄞x", { x: 0, width: 40, glyphCenters: [8, 18, 30, 38] });
+    const offset = (x: number) => nearestRun([run], x, 5)?.offset;
+    expect(offset(7)).toBe(0);
+    expect(offset(9)).toBe(1);
+    expect(offset(24)).toBe(2);
+    expect(offset(29)).toBe(3);
+    expect(offset(31)).toBe(5);
+    expect(offset(80)).toBe(6);
+  });
+
+  test("a column gap maps to the near edge in the pointed line", () => {
+    const runs = [
+      line(0, "ab", { x: 0, width: 20, glyphCenters: [5, 15] }),
+      line(20, "cd", { x: 0, width: 20, glyphCenters: [5, 15] }),
+      line(0, "ef", { x: 100, width: 20, glyphCenters: [5, 15] }),
+    ];
+    expect(nearestRun(runs, 35, 7)).toEqual({ run: 0, offset: 2 });
+    expect(nearestRun(runs, 85, 7)).toEqual({ run: 2, offset: 0 });
+    expect(nearestRun(runs, 85, 27)).toEqual({ run: 1, offset: 2 });
+  });
+
   test("a point in the left margin of a line starts at that line", () => {
     expect(nearestRun(runs, 20, 125)).toEqual({ run: 1, offset: 0 });
   });

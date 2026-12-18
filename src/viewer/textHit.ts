@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Pure hit testing for the text layer: which run and character a point
-// nearest to, in page points. Used when a selection starts or moves over
-// empty page space, where the browser cannot place a caret itself.
+// Hit testing in page points for the native text selection overlay.
 import type { TextRun } from "../lib/api/types";
 import type { Rotation } from "./layout";
 
@@ -76,6 +74,29 @@ export function nearestRun(runs: readonly TextRun[], x: number, y: number): RunH
   if (!best) return null;
   const { index, u } = best as { index: number; u: number };
   const run = runs[index]!;
+  // PDFium supplies one center per non-space Unicode scalar. DOM offsets
+  // count UTF-16 units. A synthetic separator has no box, so divide
+  // its gap halfway between the adjacent centers. Neither side includes
+  // the next letter and the final range trims the separator.
+  if (run.glyphCenters) {
+    let glyph = 0;
+    let units = 0;
+    let offset = 0;
+    for (const ch of run.text) {
+      units += ch.length;
+      if (!ch.trim()) continue;
+      const center = run.glyphCenters[glyph]!;
+      if (center > u) {
+        const previous = run.glyphCenters[glyph - 1];
+        if (previous !== undefined && u > (previous + center) / 2) offset = units - ch.length;
+        break;
+      }
+      glyph++;
+      offset = units;
+    }
+    return { run: index, offset };
+  }
+  // OCR exposes only a word box.
   const visible = run.text.trimEnd().length;
   let offset: number;
   if (u <= 0) offset = 0;

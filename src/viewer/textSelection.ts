@@ -6,9 +6,8 @@
 //    PDF.js, an "end of content" element covers the layer behind the spans
 //    while selecting, and is moved right after (or before) the span being
 //    selected, so the jump is limited to that span.
-// 2. Starting: a press on empty page space has no text under it, so the
-//    browser picks an arbitrary caret. Arno places the caret at the nearest
-//    run (textHit.ts) and extends the selection itself until release.
+// 2. Single-click drags use PDF glyph centers even over text. Browser
+//    carets reflect the substitute CSS font. Multi-clicks stay native.
 import { boxToPage, nearestRun } from "./textHit";
 import type { Rotation } from "./layout";
 import type { PreparedText } from "./textMeasure";
@@ -50,14 +49,6 @@ interface Caret {
 
 /** The caret nearest to a screen point among the mounted text layers. */
 function caretNear(scroller: HTMLElement, clientX: number, clientY: number): Caret | null {
-  // Over a character the browser knows best.
-  const under = document.elementFromPoint(clientX, clientY);
-  if (isOverText(under) && typeof document.caretPositionFromPoint === "function") {
-    const position = document.caretPositionFromPoint(clientX, clientY);
-    if (position && under!.contains(position.offsetNode)) {
-      return { node: position.offsetNode, offset: position.offset };
-    }
-  }
   const rotation = Number(scroller.dataset.rotation ?? 0) as Rotation;
   let best: { layer: HTMLElement; distance: number } | null = null;
   for (const layer of mountedLayers(scroller)) {
@@ -92,6 +83,33 @@ function caretNear(scroller: HTMLElement, clientX: number, clientY: number): Car
   return { node, offset: Math.min(hit.offset, node.textContent?.length ?? 0) };
 }
 
+// Keep the anchor fixed during the gesture. At release drop outer spaces,
+// including separators and line breaks at a run or page boundary.
+function trimDrag(selection: Selection, scroller: HTMLElement) {
+  if (selection.isCollapsed) return;
+  const range = selection.getRangeAt(0);
+  const spans = scroller.querySelectorAll("[data-text-layer] > span");
+  let first: Caret | undefined;
+  let last: Caret | undefined;
+  for (const span of spans) {
+    const node = span.firstChild;
+    if (!node || !range.intersectsNode(node)) continue;
+    const start = range.startContainer === node ? range.startOffset : 0;
+    const end = range.endContainer === node ? range.endOffset : undefined;
+    const text = node.textContent?.slice(start, end);
+    if (!text?.trim()) continue;
+    first ??= { node, offset: start + text.length - text.trimStart().length };
+    last = { node, offset: start + text.trimEnd().length };
+  }
+  if (!first || !last) {
+    selection.collapseToStart();
+    return;
+  }
+  const backwards = selection.anchorNode === range.endContainer && selection.anchorOffset === range.endOffset;
+  const [anchor, focus] = backwards ? [last, first] : [first, last];
+  selection.setBaseAndExtent(anchor.node, anchor.offset, focus.node, focus.offset);
+}
+
 function isOverText(target: EventTarget | null) {
   return target instanceof HTMLElement && target.parentElement?.hasAttribute("data-text-layer") === true &&
     target.tagName === "SPAN";
@@ -114,12 +132,11 @@ export function installTextSelection(scroller: HTMLElement): () => void {
     // Annotation targets, handles and drawing surfaces own their presses.
     if ((event.target as HTMLElement | null)?.closest("[data-no-text-select]")) return;
     const layer = (event.target as HTMLElement | null)?.closest<HTMLElement>("[data-text-layer]");
-    if (layer && isOverText(event.target)) {
+    if (event.detail >= 2 && layer && isOverText(event.target)) {
       layer.classList.add(SELECTING);
       return;
     }
-    // Empty page space, or a link over text (a drag from it selects; a click
-    // still follows it, LinkLayer.tsx): place the caret ourselves.
+    // Includes empty page space and links (a click still follows a link).
     if (!(event.target as HTMLElement | null)?.closest("[data-page]")) return;
     const caret = caretNear(scroller, event.clientX, event.clientY);
     if (!caret) return;
@@ -143,7 +160,15 @@ export function installTextSelection(scroller: HTMLElement): () => void {
     if (caret && selection && selection.rangeCount > 0) selection.extend(caret.node, caret.offset);
   };
 
-  const onMouseUp = () => {
+  const onMouseUp = (event: MouseEvent) => {
+    if (dragging && event.button === 0) {
+      const caret = caretNear(scroller, event.clientX, event.clientY);
+      const selection = document.getSelection();
+      if (caret && selection?.rangeCount) {
+        selection.extend(caret.node, caret.offset);
+        trimDrag(selection, scroller);
+      }
+    }
     pointerDown = false;
     dragging = false;
     resetAll();

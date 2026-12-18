@@ -79,7 +79,7 @@ All geometry that crosses IPC is in **PDF points with a top-left origin, in the 
 
 ### Text layer
 
-For each visible page the UI asks for its text runs (text, bounding box, font size, angle), drawn as transparent, absolutely positioned spans over the page canvas, scaled to match the glyph run width. This gives native selection, Ctrl+C, find highlighting, and screen-reader text. Character-level boxes are fetched on demand when a tool needs exact quads (highlight annotations, redaction).
+For each visible page the UI asks for its text runs (text, bounding box, font size, angle), drawn as transparent, absolutely positioned spans over the page canvas, scaled to match the glyph run width. This gives native selection, Ctrl+C, find highlighting, and screen-reader text. Native runs include one baseline midpoint per non-space Unicode scalar, relative to the run origin. Full selection quads are computed on demand.
 
 The engine follows PDFium extraction order. Run width spans the tight glyph bounds of `text.trimEnd()` along the baseline. Stretch that substring to `width`. Preserve any single trailing space as a word separator for selection and copy, outside that measurement. Whitespace collapses to single spaces and is dropped at both line edges. The perpendicular box uses font ascent/descent from PDFium's loose bounds. `baseline` is the distance in points from the local top to the glyph origin.
 
@@ -89,7 +89,7 @@ This is a selection overlay. Embedded Unicode maps and PDFium determine ligature
 
 In the UI (`src/viewer/TextLayer.tsx`, `textLayout.ts`, `textMeasure.ts`), text and links are fetched only for mounted pages, with the main view's generation, and cached per page (200 pages, least recently used first). Every length is written as `calc(var(--s) * Npx)`, with `--s` (CSS pixels per point) set once per page, so zooming changes one custom property instead of every span. Each run is measured once on an `OffscreenCanvas` in three faces (Arial, Times New Roman, Courier New), and the face that needs the least stretch is used, so selection edges stay close to the glyphs. The ink of `text.trimEnd()` is scaled to `width`, and the CSS baseline is moved onto `baseline`. A `<br>` follows every `eol` run: Chromium's copy serializer emits line breaks for `<br>` but not for positioned blocks.
 
-Native selection over absolutely positioned spans needs two helpers (`textSelection.ts`). While selecting, an "end of content" element covers the layer behind the spans, as in PDF.js, so moving over empty space does not jump the selection to the start or end of the page. A press on empty page space, or on a link lying over text, puts the caret at the nearest run (`textHit.ts`) and extends the selection by hand until release. A link is followed only by a click that did not move.
+Native selection over absolutely positioned spans needs two helpers (`textSelection.ts`). While selecting, an "end of content" element covers the layer behind the spans, as in PDF.js, so moving over empty space does not jump the selection to the start or end of the page. For single-click drags the viewer places both carets using the PDF glyph midpoints (`textHit.ts`) and trims outside whitespace on release so Copy and markup agree. Multi-click selection stays native. A link is followed only by a click that did not move.
 
 ## IPC contract (phase 1)
 
@@ -127,7 +127,7 @@ getOutline(docId: DocId): Promise<OutlineItem[]>
   interface Destination { pageIndex: number; x?: number; y?: number; zoom?: number }
 getPageText(docId: DocId, pageIndex: number, view?: "main" | "thumbs", generation?: number): Promise<{ source: "native" | "ocr", runs: TextRun[] }>
   interface TextRun { text: string; x: number; y: number; width: number; height: number;
-                      baseline: number; fontSize: number; angle: number; eol: boolean }
+                      baseline: number; fontSize: number; angle: number; eol: boolean; glyphCenters?: number[] }
   // Runs are in reading order. `angle` is degrees clockwise relative to the displayed page.
   // `eol` marks the last run of a line, so the UI can insert a line break and copied text keeps its lines.
   // Spaces between runs on the same line are kept inside `text`.
@@ -387,7 +387,8 @@ IDs are opaque strings scoped to a document. Page revisions start at zero.
 interface Point { x: number; y: number }
 type Quad = [Point, Point, Point, Point] // text-local TL, TR, BL, BR (Z order)
 interface Selection { text: string; quads: Quad[] }
-getSelection(docId, pageIndex, from: Point, to: Point): Selection
+type SelectionEndpoint = Point | { run: number; offset: number } // UTF-16 caret within a run
+getSelection(docId, pageIndex, from: SelectionEndpoint, to: SelectionEndpoint): Selection
 
 interface EditResult {
   changedPages: { pageIndex: number; revision: number }[]
@@ -446,7 +447,7 @@ resetForm(docId): EditResult
 flattenForm(docId, pageIndex?: number): EditResult
 ```
 
-- Selection is inclusive, in extraction order in either drag direction. Empty pages return empty text and quads.
+- For native text, getSelection snaps each point to a boundary before or after a glyph at its midpoint along the baseline. It prefers the closest run in the line band, then the nearest run elsewhere. Quick markup passes DOM carets directly to avoid estimating positions from average character widths. Both paths count non-space glyphs before each boundary and take the half-open interval in extraction order, in either direction. This trims outer whitespace and preserves internal spaces and line breaks. An empty interval returns no quads. Live OCR has only word boxes and still snaps to whole words, excluding adjacent words in gaps.
 - New annotations omit the optional PDF title entry /T unless an author is supplied. The UI uses only the name typed in Settings. Older settings cannot distinguish a typed name from an automatically populated Windows name, so users must enter it again. Unrelated edits preserve existing /T entries. The first successful anonymous annotation shows a Settings tip once per profile.
 - New markup accepts selection quads. Ink needs paths, a Line accepts endpoints and None/OpenArrow/ClosedArrow endings, a Stamp needs an image. Opacity is 0–1. A rect-only patch transforms existing points with the rect. Imported annotations retain their appearance. Unsupported style or rich-content changes return unsupportedAnnotation. Deleting or flattening the parent removes its popups and reply tree. Create returns the new annotationId. Use flattenAnnotation on a signature Stamp to paint it permanently into page content. This does not sign with a certificate.
 - Unchecked checkboxes and radio buttons report checked=false and value="Off". Set button states by exportValue or "Off", choices by option value. A group update, reset or flatten is one undo step even across pages. Flatten only the requested widgets, keeping other annotations interactive.

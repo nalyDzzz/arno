@@ -35,7 +35,7 @@ import type {
   OutlineItem,
   PageLink,
   PageText,
-  Point,
+  SelectionEndpoint,
   PrintEvent,
   PrintJobId,
   PrintOptions,
@@ -284,8 +284,8 @@ export function startSearch(
 export function getSelection(
   docId: DocId,
   pageIndex: number,
-  from: Point,
-  to: Point,
+  from: SelectionEndpoint,
+  to: SelectionEndpoint,
 ) {
   return invoke<Selection>("getSelection", { docId, pageIndex, from, to });
 }
