@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Independent checks for Recto saves. Run with python -I."""
+"""Independent checks for Arno saves. Run with python -I."""
 import argparse
 from contextlib import closing
 import sys

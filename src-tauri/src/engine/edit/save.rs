@@ -7,7 +7,7 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
-const PREFIX: &str = ".recto-save-";
+const PREFIX: &str = ".arno-save-";
 const EXT: &str = ".tmp";
 
 pub(super) fn temporary(target: &Path) -> Result<NamedTempFile> {
@@ -353,7 +353,7 @@ impl Document {
             .take(60)
             .collect::<String>();
         let mut tmp = tempfile::Builder::new()
-            .prefix(&format!("Recto-recovery-{name}-"))
+            .prefix(&format!("Arno-recovery-{name}-"))
             .rand_bytes(16)
             .suffix(".tmp")
             .tempfile_in(dir)

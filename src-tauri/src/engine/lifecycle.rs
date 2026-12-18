@@ -22,7 +22,7 @@ pub struct RecoveryFile {
 }
 
 fn recovery_name(name: &str) -> bool {
-    name.starts_with("Recto-recovery-") && name.ends_with(".pdf") && !name.contains(':')
+    name.starts_with("Arno-recovery-") && name.ends_with(".pdf") && !name.contains(':')
 }
 
 impl Engine {

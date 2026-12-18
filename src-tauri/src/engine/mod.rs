@@ -114,7 +114,7 @@ impl Engine {
         let dir = std::env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
             .unwrap_or_else(std::env::temp_dir)
-            .join("Recto/recovery");
+            .join("Arno/recovery");
         Self::start_with_recovery(resources, dir)
     }
     pub fn start_with_recovery(resources: PathBuf, recovery: PathBuf) -> Result<Self, AppError> {
@@ -130,7 +130,7 @@ impl Engine {
         let (sender, receiver) = mpsc::channel();
         let (started, ready) = mpsc::sync_channel(1);
         thread::Builder::new()
-            .name("recto-pdfium".into())
+            .name("arno-pdfium".into())
             .spawn(move || {
                 let bindings = match Pdfium::bind_to_library(&library) {
                     Ok(bindings) => bindings,
@@ -753,7 +753,7 @@ pub(crate) mod tests {
                     .unwrap()
                     .ends_with("text.pdf")
             );
-            let outside = temp.join("Recto-recovery-outside.pdf");
+            let outside = temp.join("Arno-recovery-outside.pdf");
             std::fs::write(&outside, b"keep").unwrap();
             for bad in [&outside, &dir] {
                 assert_eq!(

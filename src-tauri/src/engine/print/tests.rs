@@ -301,7 +301,7 @@ struct FakePrinter {
 }
 impl PrintSink for FakePrinter {
     fn start(&mut self, _: &Arc<Control>) -> Result<layout::Paper, AppError> {
-        assert_eq!(std::thread::current().name(), Some("recto-print"));
+        assert_eq!(std::thread::current().name(), Some("arno-print"));
         Ok(layout::Paper {
             printable: [100, 100],
             physical: [100, 100],

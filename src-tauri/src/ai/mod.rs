@@ -294,7 +294,7 @@ impl Assistant {
         let (tx, rx) = oneshot::channel();
         app.dialog()
             .message(consent_notice(&url))
-            .title("Recto — Allow document sharing?")
+            .title("Arno — Allow document sharing?")
             .buttons(MessageDialogButtons::YesNo)
             .show(move |yes| {
                 let _ = tx.send(yes);
@@ -524,7 +524,7 @@ struct Turn {
 }
 fn consent_notice(url: &reqwest::Url) -> String {
     format!(
-        "Allow Recto to send data to {}?\n\nEndpoint: {url}\n\nThis includes your messages, file title or name, page text within the inline budget, page images when viewed, outline, annotations, comments, form names and values (including personal data), selection and current page. Restricted PDFs send no document content.\n\nThe provider’s retention terms apply. Changing this URL resets consent. Revoke it in assistant settings. Loopback servers are exempt but can forward data elsewhere.",
+        "Allow Arno to send data to {}?\n\nEndpoint: {url}\n\nThis includes your messages, file title or name, page text within the inline budget, page images when viewed, outline, annotations, comments, form names and values (including personal data), selection and current page. Restricted PDFs send no document content.\n\nThe provider’s retention terms apply. Changing this URL resets consent. Revoke it in assistant settings. Loopback servers are exempt but can forward data elsewhere.",
         url.host_str().unwrap_or_default()
     )
 }

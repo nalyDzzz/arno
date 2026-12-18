@@ -49,7 +49,7 @@ pub(super) async fn run<T: Send + 'static>(
             let (tx, rx) = mpsc::channel::<Task>();
             let (ready, started) = mpsc::sync_channel(1);
             std::thread::Builder::new()
-                .name("recto-ocr".into())
+                .name("arno-ocr".into())
                 .spawn(move || {
                     let _apartment = match Apartment::enter() {
                         Ok(guard) => guard,

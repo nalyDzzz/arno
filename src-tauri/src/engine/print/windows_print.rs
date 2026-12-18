@@ -17,7 +17,7 @@ thread_local! {
 }
 
 // StartDoc has no owner argument. Reparent the driver's top-level prompt
-// when it activates, after modal setup, keeping Recto enabled for scrolling.
+// when it activates, after modal setup, keeping Arno enabled for scrolling.
 unsafe extern "system" fn activation(code: i32, w: usize, l: isize) -> isize {
     // SAFETY: WH_CBT is installed only on this spool thread. HCBT_ACTIVATE
     // supplies the activating HWND. Leave nested confirmations with their owner.
@@ -35,7 +35,7 @@ unsafe extern "system" fn activation(code: i32, w: usize, l: isize) -> isize {
                 if owner as isize != main {
                     SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, main);
                 }
-                // The virtual PDF printer may pick Recto itself as its modal
+                // The virtual PDF printer may pick Arno itself as its modal
                 // owner. Only restore input when it was enabled before StartDoc.
                 if was_enabled && IsWindowEnabled(main as HWND) == 0 {
                     EnableWindow(main as HWND, 1);
@@ -180,7 +180,7 @@ fn output_path(owner: isize) -> Result<Vec<u16>, AppError> {
 }
 
 impl Ticket {
-    /// Run on the STA thread that owns Recto's main window.
+    /// Run on the STA thread that owns Arno's main window.
     pub fn show(
         mut self,
         owner: windows::Win32::Foundation::HWND,
@@ -308,7 +308,7 @@ impl PrintSink for Printer {
         let info = DOCINFOW {
             lpszOutput: path.as_ref().map_or(std::ptr::null(), |p| p.as_ptr()),
             cbSize: size_of::<DOCINFOW>() as i32,
-            lpszDocName: w!("Recto"),
+            lpszDocName: w!("Arno"),
             ..Default::default()
         };
         #[cfg(test)]
