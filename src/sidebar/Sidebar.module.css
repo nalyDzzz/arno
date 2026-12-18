@@ -39,11 +39,6 @@
   scrollbar-width: thin;
 }
 
-.list:focus-visible {
-  outline: 2px solid var(--color-focus);
-  outline-offset: -2px;
-}
-
 .spacer {
   position: relative;
 }

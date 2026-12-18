@@ -265,6 +265,7 @@ export function Thumbnails({ tabId, doc, view }: { tabId: string; doc: DocumentI
       className={styles.list}
       role="listbox"
       aria-label="Pages"
+      data-focus-region
       // Keeps the list reachable with Tab when the focusable item scrolled away.
       tabIndex={focusIndex >= range[0] && focusIndex <= last ? -1 : 0}
       onFocus={(event) => {

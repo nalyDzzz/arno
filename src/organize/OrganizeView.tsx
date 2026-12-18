@@ -13,6 +13,7 @@ import type {
 } from "react";
 import { Check, FileWarning, RotateCcw, RotateCw, Trash2 } from "lucide-react";
 import { handleDocumentError } from "../app/documentErrors";
+import { focusQuietly } from "../app/focus";
 import { Icon, IconButton, cx } from "../components/controls";
 import { openContextMenu } from "../components/ContextMenu";
 import type { MenuEntry } from "../components/Menu";
@@ -377,7 +378,7 @@ export function OrganizeView({ tabId, doc, view }: { tabId: string; doc: Documen
     if (!active || active === document.body) {
       const id = selectionFor(tabId).focus;
       if (id) pendingFocus.current = id;
-      else scroller.current?.focus({ preventScroll: true });
+      else focusQuietly(scroller.current);
     }
   }, [tabId]);
 
@@ -658,6 +659,7 @@ export function OrganizeView({ tabId, doc, view }: { tabId: string; doc: Documen
       aria-rowcount={layout.rows}
       aria-colcount={layout.columns}
       data-region="organize"
+      data-focus-region
       tabIndex={focusMounted ? -1 : 0}
       onFocus={(event) => {
         if (event.target !== event.currentTarget) return;

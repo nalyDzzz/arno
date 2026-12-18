@@ -12,6 +12,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import type { DocumentInfo, PageLink } from "../lib/api/types";
+import { focusQuietly } from "../app/focus";
 import { useUi } from "../app/ui";
 import { useRecents } from "../stores/recents";
 import { useSettings } from "../stores/settings";
@@ -706,7 +707,7 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
         space.current = { held: true, shift, panned: false };
         setSpaceHeld(true);
       },
-      focus: () => element().focus({ preventScroll: true }),
+      focus: () => focusQuietly(element()),
     };
     return registerController(tabId, controller);
   }, [patch, tabId, pages]);
@@ -730,6 +731,7 @@ export function Viewer({ tabId, doc, view }: ViewerProps) {
         tabIndex={0}
         aria-label={doc.fileName}
         data-viewer
+        data-focus-region
         data-tool={handTool ? "hand" : "select"}
         data-mode={view.mode}
         data-rotation={view.rotation}
