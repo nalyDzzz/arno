@@ -8,7 +8,7 @@ import {
   sanitizeRecents,
   useRecents,
 } from "./recents";
-import { clampSidebarWidth, sanitizeSettings } from "./settings";
+import { clampSidebarWidth, sanitizeSettings, settingsSnapshot, useSettings } from "./settings";
 import { rotate } from "./views";
 
 beforeEach(() => useRecents.setState({ files: [], missing: {} }));
@@ -90,20 +90,37 @@ describe("settings and view helpers", () => {
     expect(
       sanitizeSettings({ theme: "dark", sidebarWidth: 9999, darkPages: true, highlightFields: true }),
     ).toEqual({
+      commentAuthor: "",
+      authorTipShown: false,
       theme: "dark",
       sidebarWidth: 400,
       darkPages: true,
       highlightFields: true,
     });
     expect(sanitizeSettings(null)).toEqual({
+      commentAuthor: "",
+      authorTipShown: false,
       theme: "system",
       sidebarWidth: 216,
       darkPages: false,
       highlightFields: false,
     });
-    expect(sanitizeSettings({ commentAuthor: "" }).commentAuthor).toBe("");
-    expect(sanitizeSettings(null).commentAuthor).toBeUndefined();
+    expect(sanitizeSettings({ commentAuthor: "Legacy Windows Name" }).commentAuthor).toBe("");
     expect(clampSidebarWidth(100)).toBe(168);
+  });
+
+  test("only typed names persist and the anonymous comment tip is claimed once", () => {
+    const { hydrate, claimAuthorTip, setCommentAuthor } = useSettings.getState();
+    hydrate(null);
+    expect(useSettings.getState().commentAuthor).toBe("");
+    setCommentAuthor("Sam");
+    expect(claimAuthorTip()).toBe(false);
+    expect(sanitizeSettings(settingsSnapshot(useSettings.getState())).commentAuthor).toBe("Sam");
+    setCommentAuthor("  ");
+    expect(claimAuthorTip()).toBe(true);
+    expect(claimAuthorTip()).toBe(false);
+    hydrate(settingsSnapshot(useSettings.getState()));
+    expect(claimAuthorTip()).toBe(false);
   });
 
   test("rotation wraps in both directions", () => {

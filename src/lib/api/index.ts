@@ -35,7 +35,7 @@ import type {
   OutlineItem,
   PageLink,
   PageText,
-  Point,
+  SelectionEndpoint,
   PrintEvent,
   PrintJobId,
   PrintOptions,
@@ -98,10 +98,6 @@ export function onCloseRequested(handle: (request: CloseRequest) => void) {
 
 export function confirmWindowClose(requestId: string) {
   return invoke<void>("confirmWindowClose", { requestId });
-}
-
-export function defaultCommentAuthor() {
-  return invoke<string>("defaultCommentAuthor", {});
 }
 
 /** Open a selected recovery copy via openDocument, then Save As. */
@@ -288,8 +284,8 @@ export function startSearch(
 export function getSelection(
   docId: DocId,
   pageIndex: number,
-  from: Point,
-  to: Point,
+  from: SelectionEndpoint,
+  to: SelectionEndpoint,
 ) {
   return invoke<Selection>("getSelection", { docId, pageIndex, from, to });
 }

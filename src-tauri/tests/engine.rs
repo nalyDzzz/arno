@@ -1029,7 +1029,62 @@ fn line_metrics_are_independent_of_letters_and_spaces() {
 }
 
 #[test]
-fn inclusive_selection_across_lines_and_rotations() {
+fn selection_edges_match_dom_carets_and_trim_separators() {
+    use arno::engine::{Point, SelectionEndpoint};
+    block_on(async {
+        let id = engine()
+            .open(fixture("text.pdf"), None)
+            .await
+            .unwrap()
+            .doc_id;
+        let page = engine().page_text(id.clone(), 0, None).await.unwrap();
+        let heading = &page.runs[0];
+        let at = |u| Point {
+            x: heading.x + u,
+            y: heading.y + heading.height * 0.5,
+        };
+        let centers = &heading.glyph_centers;
+        // Finish on the far side of the space, closer to the n than the d.
+        let gap = at(centers[4] + (centers[5] - centers[4]) * 0.62);
+        let left = at(centers[1] - 0.5);
+        let right = at(centers[1] + 0.5);
+        let e = engine();
+        let forward = e.selection(id.clone(), 0, left, gap).await.unwrap();
+        assert_eq!(forward.text, "ield");
+        assert_eq!(
+            e.selection(id.clone(), 0, gap, left).await.unwrap().quads,
+            forward.quads
+        );
+        assert_eq!(
+            e.selection(id.clone(), 0, right, gap).await.unwrap().text,
+            "eld"
+        );
+        assert!(
+            e.selection(id.clone(), 0, gap, at(centers[5] - 1.))
+                .await
+                .unwrap()
+                .quads
+                .is_empty()
+        );
+        let caret = |offset| SelectionEndpoint::Caret { run: 0, offset };
+        let dom = e
+            .selection(id.clone(), 0, caret(1), caret(6))
+            .await
+            .unwrap();
+        assert_eq!(dom.quads, forward.quads);
+        assert_eq!(
+            e.selection(id.clone(), 0, gap, at(500.))
+                .await
+                .unwrap()
+                .text,
+            "notes / Station 1"
+        );
+        e.close(id).await.unwrap();
+    });
+}
+
+#[test]
+fn selection_across_lines_and_rotations() {
     use arno::engine::Point;
     block_on(async {
         let id = engine()

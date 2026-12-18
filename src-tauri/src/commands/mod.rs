@@ -112,8 +112,8 @@ pub async fn get_selection(
     engine: State<'_, Engine>,
     doc_id: DocId,
     page_index: u32,
-    from: arno::engine::Point,
-    to: arno::engine::Point,
+    from: arno::engine::SelectionEndpoint,
+    to: arno::engine::SelectionEndpoint,
 ) -> Result<arno::engine::Selection, AppError> {
     engine.selection(doc_id, page_index, from, to).await
 }

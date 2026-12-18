@@ -28,7 +28,7 @@ pub use navigation::{Destination, OutlineItem, PageLink};
 pub use render::{Pixels, RenderRequest, Tile, View};
 pub use scheduler::ViewGeneration;
 pub use search::{SearchEvent, SearchHit, SearchId, SearchOptions};
-pub use text::{PageText, Selection, TextRun, TextSource};
+pub use text::{PageText, Selection, SelectionEndpoint, TextRun, TextSource};
 
 use crate::error::AppError;
 use pdfium_render::prelude::Pdfium;
@@ -205,9 +205,10 @@ impl Engine {
         &self,
         id: DocId,
         index: u32,
-        from: Point,
-        to: Point,
+        from: impl Into<SelectionEndpoint>,
+        to: impl Into<SelectionEndpoint>,
     ) -> Result<Selection, AppError> {
+        let (from, to) = (from.into(), to.into());
         self.document(id, move |doc| text::selection(doc, index, from, to))
             .await
     }

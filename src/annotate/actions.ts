@@ -10,6 +10,8 @@ import {
   updateAnnotation,
 } from "../lib/api";
 import type { Annotation, AnnotationPatch, DocId, NewAnnotation, Quad, Rect } from "../lib/api/types";
+import { useUi } from "../app/ui";
+import { showToast } from "../stores/toasts";
 import { useSettings } from "../stores/settings";
 import { runEdit } from "../document/edit";
 import { existingPageEdits } from "../document/pageEdits";
@@ -58,8 +60,15 @@ export async function addAnnotation(
   annotation: NewAnnotation,
   select?: { tabId: string; properties?: boolean },
 ) {
-  const author = useSettings.getState().commentAuthor ?? "";
+  const author = useSettings.getState().commentAuthor.trim() || undefined;
   const result = await runEdit(docId, () => createAnnotation(docId, page, { ...annotation, author }), { action: "annotate" });
+  if (result && !author && useSettings.getState().claimAuthorTip()) {
+    showToast({
+      kind: "info",
+      text: "Comments are saved without your name. You can add one in Settings.",
+      action: { label: "Settings", run: () => useUi.getState().openDialog("settings") },
+    });
+  }
   if (result?.annotationId && select) {
     await selectWhenListed(select.tabId, { docId, page, id: result.annotationId }, select.properties);
   }

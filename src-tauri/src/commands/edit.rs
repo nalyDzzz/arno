@@ -169,23 +169,6 @@ pub async fn delete_recovery_file(engine: State<'_, Engine>, path: String) -> Re
     engine.delete_recovery_file(path).await
 }
 
-#[tauri::command(rename = "defaultCommentAuthor")]
-pub async fn default_comment_author() -> String {
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::Security::Authentication::Identity::{GetUserNameExW, NameDisplay};
-        let mut buf = [0u16; 1024];
-        let mut length = buf.len() as u32;
-        // SAFETY: length is in WCHARs. On success it excludes the terminator.
-        if unsafe { GetUserNameExW(NameDisplay, buf.as_mut_ptr(), &mut length) } && length > 0 {
-            return String::from_utf16_lossy(&buf[..length as usize]);
-        }
-    }
-    std::env::var("USERNAME")
-        .or_else(|_| std::env::var("USER"))
-        .unwrap_or_default()
-}
-
 #[tauri::command(rename = "saveFlattenedCopy")]
 pub async fn save_flattened_copy(
     engine: State<'_, Engine>,

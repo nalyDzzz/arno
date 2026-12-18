@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use super::{OcrPage, OcrWord};
-use crate::engine::{Point, SearchHit, SearchOptions, Selection, TextRun};
+use crate::engine::{Point, SearchHit, SearchOptions, Selection, SelectionEndpoint, TextRun};
 
 impl OcrWord {
     fn run(&self, eol: bool) -> TextRun {
@@ -12,6 +12,7 @@ impl OcrWord {
         }
         TextRun {
             text,
+            glyph_centers: Vec::new(),
             x: a.x,
             y: a.y,
             width: (b.x - a.x).hypot(b.y - a.y),
@@ -42,20 +43,45 @@ impl OcrPage {
     pub(in crate::engine) fn runs(&self) -> Vec<TextRun> {
         self.words().map(|(word, eol)| word.run(eol)).collect()
     }
-    pub(in crate::engine) fn selection(&self, from: Point, to: Point) -> Selection {
-        let nearest = |p| {
-            self.words()
+    pub(in crate::engine) fn selection(
+        &self,
+        from: SelectionEndpoint,
+        to: SelectionEndpoint,
+    ) -> Selection {
+        // OCR deliberately snaps to whole words. In a gap, use the
+        // boundary beside the nearest word without including that word.
+        let span = |endpoint| {
+            let p = match endpoint {
+                SelectionEndpoint::Caret { run, offset } => {
+                    return (run, run.saturating_add(usize::from(offset > 0)));
+                }
+                SelectionEndpoint::Point(p) => p,
+            };
+            let Some((i, (word, _))) = self
+                .words()
                 .enumerate()
                 .min_by(|(_, (a, _)), (_, (b, _))| a.distance(p).total_cmp(&b.distance(p)))
-                .map(|(i, _)| i)
-                .unwrap_or_default()
+            else {
+                return (0, 0);
+            };
+            let [a, b, ..] = word.quad;
+            let (dx, dy) = (b.x - a.x, b.y - a.y);
+            let u = (p.x - a.x) * dx + (p.y - a.y) * dy;
+            if u < 0. {
+                (i, i)
+            } else if u > dx * dx + dy * dy {
+                (i + 1, i + 1)
+            } else {
+                (i, i + 1)
+            }
         };
-        let (a, b) = (nearest(from), nearest(to));
+        let (a, b) = (span(from), span(to));
+        let (start, end) = (a.0.min(b.0), a.1.max(b.1));
         let mut result = Selection::default();
-        for (i, (word, eol)) in self.words().enumerate().take(a.max(b) + 1).skip(a.min(b)) {
+        for (i, (word, eol)) in self.words().enumerate().take(end).skip(start) {
             result.quads.push(word.quad);
             result.text.push_str(&word.text);
-            if i < a.max(b) {
+            if i + 1 < end {
                 result.text.push(if eol { '\n' } else { ' ' });
             }
         }
@@ -139,6 +165,33 @@ impl OcrPage {
 mod tests {
     use super::*;
     use crate::engine::{Rect, ocr::OcrLine};
+    #[test]
+    fn drag_in_word_gaps_omits_outer_words() {
+        let point = |x| Point { x, y: 0. };
+        let word = |x| OcrWord {
+            text: format!("{x}"),
+            quad: [point(x), point(x + 10.), point(x), point(x + 10.)],
+            rect: Rect {
+                x,
+                y: 0.,
+                width: 10.,
+                height: 5.,
+            },
+        };
+        let page = OcrPage {
+            page_index: 0,
+            revision: 0,
+            language: "en-US".into(),
+            text_angle: None,
+            lines: vec![OcrLine::new(vec![word(0.), word(20.), word(40.)])],
+        };
+        let select = |a, b| page.selection(point(a).into(), point(b).into()).text;
+        assert_eq!(select(11., 39.), "20");
+        assert_eq!(select(39., 11.), "20");
+        assert_eq!(select(11., 19.), "");
+        assert_eq!(select(21., 22.), "20");
+    }
+
     #[test]
     fn search_keeps_unicode_offsets_boundaries_case_and_caps() {
         let word = |text: &str, x: f32| OcrWord {

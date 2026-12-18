@@ -58,7 +58,6 @@ fn main() {
             commands::edit::set_form_value,
             commands::edit::reset_form,
             commands::edit::flatten_form,
-            commands::edit::default_comment_author,
             commands::edit::get_edit_state,
             commands::edit::undo,
             commands::edit::redo,

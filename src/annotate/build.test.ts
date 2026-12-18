@@ -14,7 +14,8 @@ import {
 } from "./build";
 import { formatPdfDate, parsePdfDate } from "./dates";
 import { hitAnnotation } from "./hit";
-import { charPoint, firstChar, lastChar, pageRange } from "./textRange";
+import { nearestRun } from "../viewer/textHit";
+import { firstChar, lastChar, pageRange } from "./textRange";
 import {
   DEFAULT_STYLES,
   HIGHLIGHT_COLORS,
@@ -149,12 +150,26 @@ describe("text ranges", () => {
     eol: false,
   });
 
-  test("a character's middle within its run", () => {
-    expect(charPoint(run("abcd", 100), 1)).toEqual({ x: 115, y: 6 });
-    const rotated = { ...run("ab", 0), angle: 90 };
-    const point = charPoint(rotated, 0);
-    expect(point.x).toBeCloseTo(-6);
-    expect(point.y).toBeCloseTo(5);
+  test("proportional text keeps exact DOM boundaries across a space", () => {
+    const runs = [run("Wi   next", 0)];
+    expect(pageRange(0, runs, { run: 0, char: 0 }, { run: 0, char: 5 })?.to).toEqual({ run: 0, offset: 2 });
+    expect(pageRange(0, runs, { run: 0, char: 2 }, { run: 0, char: 7 })?.from).toEqual({ run: 0, offset: 5 });
+  });
+
+  test("either side of a column gap stops before the next column", () => {
+    const runs = [
+      { ...run("Wi ", 0), width: 20, glyphCenters: [8, 18] },
+      { ...run("ab", 100), glyphCenters: [5, 15] },
+    ];
+    const caret = (x: number) => {
+      const hit = nearestRun(runs, x, 5)!;
+      return { run: hit.run, char: hit.offset };
+    };
+    for (const x of [25, 95]) {
+      expect(pageRange(0, runs, caret(0), caret(x))?.to).toEqual({ run: 0, offset: 2 });
+      expect(pageRange(0, runs, caret(x), caret(120))?.from).toEqual({ run: 1, offset: 0 });
+    }
+    expect(pageRange(0, runs, caret(25), caret(95))).toBeNull();
   });
 
   test("blank ends are skipped", () => {
@@ -166,7 +181,7 @@ describe("text ranges", () => {
   test("a page range runs from the first to the last selected character", () => {
     const runs = [run("hello ", 0), run("world", 60, 20)];
     const range = pageRange(4, runs, { run: 0, char: 1 }, { run: 1, char: 3 });
-    expect(range).toEqual({ pageIndex: 4, from: { x: 15, y: 6 }, to: { x: 85, y: 26 } });
+    expect(range).toEqual({ pageIndex: 4, from: { run: 0, offset: 1 }, to: { run: 1, offset: 3 } });
     expect(pageRange(0, runs, { run: 0, char: 5 }, { run: 0, char: 6 })).toBeNull();
   });
 });

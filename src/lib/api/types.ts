@@ -164,6 +164,8 @@ export interface PageLink {
 /** Stretch text.trimEnd() to width. Preserve a trailing space for copying. */
 export interface TextRun extends Rect {
   text: string;
+  /** Positions along the baseline, one per non-space scalar. Absent for word-only OCR. */
+  glyphCenters?: number[];
   /** Distance in points from the local box top to the baseline. */
   baseline: number;
   fontSize: number;
@@ -273,6 +275,9 @@ export interface Point {
 }
 /** Top left, top right, bottom left, bottom right in text-local axes. */
 export type Quad = [Point, Point, Point, Point];
+/** A point on the page or a DOM caret (UTF-16 offset in a text run). */
+export type SelectionEndpoint = Point | { run: number; offset: number };
+
 export interface Selection {
   text: string;
   quads: Quad[];

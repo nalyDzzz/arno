@@ -22,6 +22,9 @@ pub enum TextSource {
 #[serde(rename_all = "camelCase")]
 pub struct TextRun {
     pub text: String,
+    /// Baseline positions relative to the run, one per non-space scalar.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub glyph_centers: Vec<f32>,
     pub x: f32,
     pub y: f32,
     pub width: f32,
@@ -36,6 +39,7 @@ pub struct TextRun {
 // finished run's top-left corner needs rotating back to display space.
 struct Span {
     text: String,
+    centers: Vec<f32>,
     font_size: f32,
     angle: f32,
     left: f32,
@@ -56,6 +60,7 @@ impl Span {
         let h = (loose.height * cos.abs() + loose.width * sin.abs()) / 2.;
         Self {
             text: String::new(),
+            centers: Vec::new(),
             font_size,
             angle,
             left: u - w,
@@ -80,8 +85,12 @@ impl Span {
             self.text.pop();
         }
         let (sin, cos) = self.angle.to_radians().sin_cos();
+        for center in &mut self.centers {
+            *center -= self.left;
+        }
         TextRun {
             text: self.text,
+            glyph_centers: self.centers,
             x: self.left * cos - self.top * sin,
             y: self.left * sin + self.top * cos,
             width: self.right - self.left,
@@ -118,46 +127,87 @@ pub struct Selection {
     pub quads: Vec<Quad>,
 }
 
+// A DOM selection already identifies its boundaries. Do not turn those
+// back into approximate page coordinates, especially for proportional text.
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(untagged, rename_all = "camelCase")]
+pub enum SelectionEndpoint {
+    Point(Point),
+    Caret { run: usize, offset: usize },
+}
+
+impl From<Point> for SelectionEndpoint {
+    fn from(point: Point) -> Self {
+        Self::Point(point)
+    }
+}
+
+// Count visible glyphs before the caret. Spaces have no reliable PDFium
+// boxes and never bound a selection. The extraction map keeps interior ones.
+fn boundary(runs: &[TextRun], endpoint: SelectionEndpoint) -> usize {
+    let mut before = 0;
+    let mut best = None;
+    for (index, run) in runs.iter().enumerate() {
+        match endpoint {
+            SelectionEndpoint::Caret {
+                run: target,
+                offset,
+            } if target == index => {
+                let mut units = 0;
+                for ch in run.text.chars() {
+                    units += ch.len_utf16();
+                    if units > offset {
+                        break;
+                    }
+                    before += usize::from(!ch.is_whitespace());
+                }
+                return before;
+            }
+            SelectionEndpoint::Caret { .. } => {}
+            SelectionEndpoint::Point(p) => {
+                // Match textHit.ts: prefer the line under the pointer,
+                // then the closest run in that band (including columns).
+                let (sin, cos) = run.angle.to_radians().sin_cos();
+                let u = (p.x - run.x) * cos + (p.y - run.y) * sin;
+                let v = (p.y - run.y) * cos - (p.x - run.x) * sin;
+                let du = (-u).max(u - run.width).max(0.);
+                let dv = (-v).max(v - run.height).max(0.);
+                let score = (dv > 0., du * du + dv * dv);
+                if best.is_none_or(|(prior, _)| score < prior) {
+                    let offset = run.glyph_centers.iter().take_while(|&&x| x <= u).count();
+                    best = Some((score, before + offset));
+                }
+            }
+        }
+        before += run.glyph_centers.len();
+    }
+    best.map_or(before, |(_, offset)| offset)
+}
+
 pub(super) fn selection(
     doc: &super::document::Document,
     index: u32,
-    from: Point,
-    to: Point,
+    from: SelectionEndpoint,
+    to: SelectionEndpoint,
 ) -> Result<Selection, AppError> {
     let page = doc.page(index)?;
     let display = doc.display(index, &page)?;
     let text = page.text().map_err(AppError::internal)?;
-    let mut nearest = [(f32::INFINITY, 0); 2];
-    for (index, glyph) in text.chars().iter().enumerate() {
-        if glyph
-            .unicode_char()
-            .is_none_or(|c| c.is_whitespace() || c == '\0')
-        {
-            continue;
-        }
-        let Ok(bounds) = glyph.tight_bounds().or_else(|_| glyph.loose_bounds()) else {
-            continue;
-        };
-        let r = display.rect(bounds);
-        for (slot, p) in nearest.iter_mut().zip([from, to]) {
-            let dx = (r.x - p.x).max(p.x - r.x - r.width).max(0.);
-            let dy = (r.y - p.y).max(p.y - r.y - r.height).max(0.);
-            let distance = dx * dx + dy * dy;
-            if distance < slot.0 {
-                *slot = (distance, index);
-            }
-        }
+    let mut offsets = Vec::new();
+    let native = mapped_runs(&text, display, 0..=usize::MAX, false, Some(&mut offsets));
+    #[cfg(windows)]
+    if offsets.is_empty()
+        && let Some(page) = doc.recognized(index)
+    {
+        return Ok(page.selection(from, to));
     }
-    let result = Selection::default();
-    if nearest[0].0.is_infinite() {
-        #[cfg(windows)]
-        if let Some(page) = doc.recognized(index) {
-            return Ok(page.selection(from, to));
-        }
-        return Ok(result);
-    }
-    let [(_, a), (_, b)] = nearest;
-    Ok(selected(runs(&text, display, a.min(b)..=a.max(b), true)))
+    let a = boundary(&native.runs, from);
+    let b = boundary(&native.runs, to);
+    let selected_indices = &offsets[a.min(b)..a.max(b)];
+    let (Some(&first), Some(&last)) = (selected_indices.first(), selected_indices.last()) else {
+        return Ok(Selection::default());
+    };
+    Ok(selected(runs(&text, display, first..=last, true)))
 }
 
 #[derive(Clone, PartialEq, Serialize)]
@@ -235,7 +285,7 @@ pub(super) fn quote(
                 x: r.x + r.width / 2.,
                 y: r.y + r.height / 2.,
             };
-            let selection = page.selection(center(a), center(b));
+            let selection = page.selection(center(a).into(), center(b).into());
             if selection.text == quote {
                 return Ok(found(selection.quads, hit.snippet.clone()));
             }
@@ -352,6 +402,7 @@ fn mapped_runs(
             next.top = next.origin - size * 0.8;
             next.bottom = next.origin + size * 0.2;
         }
+        let center = (next.left + next.right) * 0.5;
         let hyphen = ch == '\u{2}';
         let ch = if hyphen { '-' } else { ch };
         if let Some(mut line) = span.take() {
@@ -374,6 +425,9 @@ fn mapped_runs(
         if let Some(map) = &mut offsets {
             map.push(index);
         }
+        if !merge_sizes {
+            next.centers.push(center);
+        }
         next.text.push(ch);
         if hyphen {
             runs.push(next.finish(true));
@@ -393,6 +447,33 @@ fn mapped_runs(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn nearest_edges_in_lines_and_column_gaps() {
+        let run = |x, y| TextRun {
+            text: "Wi Z".into(),
+            glyph_centers: vec![8., 18., 30.],
+            x,
+            y,
+            width: 35.,
+            height: 10.,
+            baseline: 8.,
+            font_size: 10.,
+            angle: 0.,
+            eol: true,
+        };
+        let runs = [run(0., 0.), run(0., 14.), run(100., 0.)];
+        let hit = |x, y| boundary(&runs, Point { x, y }.into());
+        assert_eq!(hit(7., 4.), 0);
+        assert_eq!(hit(9., 4.), 1);
+        assert_eq!(hit(24., 4.), 2);
+        assert_eq!(hit(28., 4.), 2);
+        assert_eq!(hit(500., 18.), 6);
+        // Reading order continues down the left column, then down the right.
+        assert_eq!(hit(41., 4.), 3);
+        assert_eq!(hit(95., 4.), 6);
+        assert_eq!(hit(110., 4.), 7);
+    }
+
     #[test]
     fn breaks_without_explicit_separators() {
         let span = |x, y| {
