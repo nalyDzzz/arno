@@ -78,9 +78,9 @@ describe("opening", () => {
     expect(useTabs.getState().tabs[0]).toMatchObject({ status: "password", passwordError: false });
     await useTabs.getState().load(id, "wrong");
     expect(useTabs.getState().tabs[0]).toMatchObject({ status: "password", passwordError: true });
-    await useTabs.getState().load(id, "recto");
+    await useTabs.getState().load(id, "arno");
     expect(useTabs.getState().tabs[0]).toMatchObject({ status: "ready", passwordError: false });
-    expect(api.openDocument).toHaveBeenLastCalledWith("C:\\p.pdf", "recto");
+    expect(api.openDocument).toHaveBeenLastCalledWith("C:\\p.pdf", "arno");
   });
 
   test("other failures show in the tab", async () => {
@@ -219,7 +219,7 @@ describe("unsaved changes and recovery copies", () => {
 
   test("a recovery copy opens in its own tab under its original's name", async () => {
     api.openDocument.mockImplementation((path: string) => Promise.resolve(doc(path, "9")));
-    const info = { recoveryPath: "C:\\data\\Recto-recovery-Lease-abcdefghijklmnop.pdf", originalPath: "D:\\Lease.pdf" };
+    const info = { recoveryPath: "C:\\data\\Arno-recovery-Lease-abcdefghijklmnop.pdf", originalPath: "D:\\Lease.pdf" };
     useTabs.getState().openRecovered(info, "Lease");
     await flush();
     const tab = useTabs.getState().tabs.find((item) => item.kind === "doc")!;

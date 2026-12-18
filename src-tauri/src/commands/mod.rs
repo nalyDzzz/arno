@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use recto::{
+use arno::{
     engine::{
         DocId, DocumentInfo, Engine, OutlineItem, PageLink, PageText, SearchEvent, SearchId,
         SearchOptions, View, ViewGeneration,
@@ -112,8 +112,8 @@ pub async fn get_selection(
     engine: State<'_, Engine>,
     doc_id: DocId,
     page_index: u32,
-    from: recto::engine::Point,
-    to: recto::engine::Point,
-) -> Result<recto::engine::Selection, AppError> {
+    from: arno::engine::Point,
+    to: arno::engine::Point,
+) -> Result<arno::engine::Selection, AppError> {
     engine.selection(doc_id, page_index, from, to).await
 }

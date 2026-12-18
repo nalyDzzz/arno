@@ -748,7 +748,7 @@ fn publish(files: Vec<Staged>, progress: &Progress) -> Result<JobResult> {
 fn encrypted_staging_needs_no_plaintext_temp_file() {
     // Isolate TEMP in a child test process so even a short-lived system
     // temporary would fail, without changing other tests' environment.
-    const DIR: &str = "RECTO_ENCRYPTED_STAGE_TEST";
+    const DIR: &str = "ARNO_ENCRYPTED_STAGE_TEST";
     let Some(dir) = std::env::var_os(DIR) else {
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("missing");

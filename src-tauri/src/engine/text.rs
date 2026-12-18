@@ -340,13 +340,10 @@ fn mapped_runs(
             angle,
         );
         // Projecting axis-aligned glyph boxes twice inflates skewed text.
-        // Recto's invisible CID font has known half-em advances and 80/20
+        // Arno's invisible CID font has known half-em advances and 80/20
         // metrics, so recover its cell directly from the baseline matrix.
         if glyph.unscaled_font_size().value == 1.
-            && matches!(
-                glyph.font_name().as_str(),
-                "RectoOCR" | "RectoOCR-Identity-H"
-            )
+            && matches!(glyph.font_name().as_str(), "ArnoOCR" | "ArnoOCR-Identity-H")
             && let Ok(m) = glyph.matrix()
         {
             let (sin, cos) = angle.to_radians().sin_cos();

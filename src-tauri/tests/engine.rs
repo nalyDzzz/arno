@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use recto::{engine::Engine, error::ErrorCode};
+use arno::{engine::Engine, error::ErrorCode};
 use std::{path::Path, sync::OnceLock};
 use tauri::async_runtime::block_on;
 
@@ -109,7 +109,7 @@ fn open_errors_and_encryption() {
     });
 }
 
-use recto::engine::{RenderRequest, Tile, View, ViewGeneration};
+use arno::engine::{RenderRequest, Tile, View, ViewGeneration};
 
 #[test]
 fn renders_page_and_exact_tile_within_generation() {
@@ -362,7 +362,7 @@ fn font_changes_preserve_spaces_without_inserting_line_breaks() {
 
 mod search {
     use super::*;
-    use recto::engine::{SearchEvent, SearchOptions};
+    use arno::engine::{SearchEvent, SearchOptions};
     use std::{
         sync::mpsc,
         task::{Context, Waker},
@@ -1030,7 +1030,7 @@ fn line_metrics_are_independent_of_letters_and_spaces() {
 
 #[test]
 fn inclusive_selection_across_lines_and_rotations() {
-    use recto::engine::Point;
+    use arno::engine::Point;
     block_on(async {
         let id = engine()
             .open(fixture("text.pdf"), None)

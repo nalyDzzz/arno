@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Regenerate Recto's original invisible TrueType font with fonttools 4.69.1."""
+"""Regenerate Arno's original invisible TrueType font with fonttools 4.69.1."""
 from pathlib import Path
 
 from fontTools.fontBuilder import FontBuilder
@@ -21,10 +21,10 @@ pen.closePath()
 font.setupGlyf({".notdef": TTGlyphPen(None).glyph(), "blank": pen.glyph()})
 font.setupHorizontalMetrics({g: (500, 0) for g in glyphs})
 font.setupHorizontalHeader(ascent=800, descent=-200)
-font.setupNameTable(dict(familyName="RectoOCR", styleName="Regular",
-                         fullName="RectoOCR", psName="RectoOCR"))
+font.setupNameTable(dict(familyName="ArnoOCR", styleName="Regular",
+                         fullName="ArnoOCR", psName="ArnoOCR"))
 font.setupOS2(sTypoAscender=800, sTypoDescender=-200, usWinAscent=800,
               usWinDescent=200, fsType=0, fsSelection=0x40)
 font.setupPost()
 font.setupMaxp()
-font.save(Path(__file__).resolve().parents[1] / "src-tauri/src/engine/edit/RectoOCR.ttf")
+font.save(Path(__file__).resolve().parents[1] / "src-tauri/src/engine/edit/ArnoOCR.ttf")

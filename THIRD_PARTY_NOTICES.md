@@ -2,7 +2,7 @@
 
 ## PDFium
 
-Recto ships PDFium 160.0.8179.0 for Windows x64, copyright 2014 The PDFium Authors
+Arno ships PDFium 160.0.8179.0 for Windows x64, copyright 2014 The PDFium Authors
 (BSD-3-Clause), from [bblanchon/pdfium-binaries, chromium/8179](https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F8179/pdfium-win-x64.tgz).
 The SHA-256 pin was established on the first download (trust on first use).
 
@@ -17,7 +17,7 @@ For source builds these files are in `src-tauri/vendor/pdfium/` after `pnpm fetc
 
 ## qpdf
 
-Recto ships [qpdf 12.4.3 for Windows x64](https://github.com/qpdf/qpdf/releases/tag/v12.4.3)
+Arno ships [qpdf 12.4.3 for Windows x64](https://github.com/qpdf/qpdf/releases/tag/v12.4.3)
 under the Apache License, Version 2.0. Copyright (c) 2005–2021 Jay Berkenbilt
 and (c) 2022–2026 Jay Berkenbilt and Manfred Holger. The installer includes
 the full license in `qpdf/LICENSE.txt`. The executable and qpdf30.dll come

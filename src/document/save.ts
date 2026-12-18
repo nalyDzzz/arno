@@ -113,7 +113,7 @@ export async function saveTab(tabId: string, { as = false }: { as?: boolean } = 
 }
 
 /**
- * Saving over a file that is open in another tab: Recto holds that file
+ * Saving over a file that is open in another tab: Arno holds that file
  * open, so the other tab closes first. One with unsaved changes stays, and
  * the save does not happen.
  */

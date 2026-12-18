@@ -82,7 +82,7 @@ export function countCategories(byPage: ReadonlyMap<number, readonly Annotation[
   return counts;
 }
 
-/** The entry's title: its kind, with Recto's signatures named as such. */
+/** The entry's title: its kind, with Arno's signatures named as such. */
 export function commentTitle(annotation: Pick<Annotation, "subtype" | "contents" | "lineEndings">) {
   if (annotation.subtype === "Stamp" && (annotation.contents === "Signature" || annotation.contents === "Initials")) {
     return annotation.contents;

@@ -199,32 +199,34 @@ impl Engine {
                 });
                 worker.prints.insert(id.clone(), control.clone());
                 let active = control.clone();
-                let started = std::thread::Builder::new()
-                    .name("recto-print".into())
-                    .spawn(move || {
-                        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            spool(&engine, &active, ticket, &mut sink, &send)
-                        }))
-                        .unwrap_or_else(|_| Err(AppError::internal("Printer failed")));
-                        active.cancelled.store(true, Ordering::Release);
-                        let event = match result {
-                            Ok(()) => PrintEvent::Done,
-                            Err(error) => {
-                                let error = sink.abort().err().unwrap_or(error);
-                                if error.code == ErrorCode::Cancelled {
-                                    PrintEvent::Cancelled
-                                } else {
-                                    PrintEvent::Error { error }
+                let started =
+                    std::thread::Builder::new()
+                        .name("arno-print".into())
+                        .spawn(move || {
+                            let result =
+                                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                    spool(&engine, &active, ticket, &mut sink, &send)
+                                }))
+                                .unwrap_or_else(|_| Err(AppError::internal("Printer failed")));
+                            active.cancelled.store(true, Ordering::Release);
+                            let event = match result {
+                                Ok(()) => PrintEvent::Done,
+                                Err(error) => {
+                                    let error = sink.abort().err().unwrap_or(error);
+                                    if error.code == ErrorCode::Cancelled {
+                                        PrintEvent::Cancelled
+                                    } else {
+                                        PrintEvent::Error { error }
+                                    }
                                 }
-                            }
-                        };
-                        active.thread.store(0, Ordering::Release);
-                        drop(sink);
-                        let _ = engine.send(Request::Document(Box::new(move |worker| {
-                            worker.prints.remove(&job_id);
-                        })));
-                        send(event);
-                    });
+                            };
+                            active.thread.store(0, Ordering::Release);
+                            drop(sink);
+                            let _ = engine.send(Request::Document(Box::new(move |worker| {
+                                worker.prints.remove(&job_id);
+                            })));
+                            send(event);
+                        });
                 if let Err(e) = started {
                     worker.prints.remove(&id);
                     let _ = reply.send(Err(e.into()));

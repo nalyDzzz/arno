@@ -75,7 +75,7 @@ export function Outline({ tabId, doc, view }: SidebarPanelProps) {
 
   const items = loaded?.docId === doc.docId && "items" in loaded ? loaded.items : undefined;
   const failed = loaded?.docId === doc.docId && "failed" in loaded;
-  if (failed) return <p className={styles.empty}>Recto couldn't read this outline.</p>;
+  if (failed) return <p className={styles.empty}>Arno couldn't read this outline.</p>;
   if (!items) return <div className={styles.list} />;
   if (items.length === 0) return <p className={styles.empty}>This document's outline is empty.</p>;
   return <OutlineTreeView tabId={tabId} items={items} page={view.page} />;

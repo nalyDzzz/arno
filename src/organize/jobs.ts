@@ -118,7 +118,7 @@ export function stopJob(): never {
 function failureText(kind: JobKind, error: AppError) {
   // These jobs read other files too, so a missing file may be one of them.
   if (error.code === "fileNotFound" && (kind === "merge" || kind === "imagesToPdf" || kind === "insertImages")) {
-    return "Recto couldn't find one of the files. Check that they are still there and try again.";
+    return "Arno couldn't find one of the files. Check that they are still there and try again.";
   }
   const action = kind === "insertFile" || kind === "insertImages" ? "import" : "output";
   return editErrorText(error, action);
@@ -344,7 +344,7 @@ async function insertFileStep(
       }
       // The file being added is checked first, so a missing file is it.
       if (appError.code === "fileNotFound") {
-        throw new JobFailure(`Recto couldn't find ${fileName(source.path)}. Check that it is still there and try again.`);
+        throw new JobFailure(`Arno couldn't find ${fileName(source.path)}. Check that it is still there and try again.`);
       }
       throw appError;
     }
@@ -416,7 +416,7 @@ export async function mergeFiles(tabId: string, files: string[], output: string)
     const extracted = await job.run({ kind: "extract", docId: doc.docId, pages: all, path: output });
     const path = extracted.paths[0] ?? output;
     const merged = await openAndWait(path);
-    if (!merged) throw asAppError({ code: "io", message: `Recto couldn't open ${fileName(path)}.` });
+    if (!merged) throw asAppError({ code: "io", message: `Arno couldn't open ${fileName(path)}.` });
     if (job.signal.aborted) stopJob();
     job.attach(merged.doc.docId);
     for (const [index, file] of files.entries()) {

@@ -106,8 +106,8 @@ describe("form values", () => {
   });
 
   it("cuts text to the field's maximum length by characters", () => {
-    expect(fitText("Recto", 3)).toBe("Rec");
-    expect(fitText("Recto")).toBe("Recto");
+    expect(fitText("Arno", 3)).toBe("Arn");
+    expect(fitText("Arno")).toBe("Arno");
     expect(fitText("ab😀cd", 3)).toBe("ab😀");
   });
 

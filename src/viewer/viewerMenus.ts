@@ -27,7 +27,7 @@ export interface SelectionTarget {
 
 function markup(docId: DocId, tool: MarkupTool) {
   void markupSelection(docId, tool).then((made) => {
-    if (made.length === 0) showToast({ kind: "error", text: "Recto couldn't find text to mark up in the selection." });
+    if (made.length === 0) showToast({ kind: "error", text: "Arno couldn't find text to mark up in the selection." });
   });
 }
 
@@ -66,7 +66,7 @@ export function selectionMenu(pageIndex: number, target?: SelectionTarget): Menu
       label: "Copy",
       shortcut: "Ctrl+C",
       onSelect: () =>
-        void copySelection().catch(() => showToast({ kind: "error", text: "Recto couldn't copy the text." })),
+        void copySelection().catch(() => showToast({ kind: "error", text: "Arno couldn't copy the text." })),
     },
     ...(target ? [{ type: "separator", id: "s0" } as const, ...annotationItems(target)] : []),
     { type: "separator", id: "s1" },

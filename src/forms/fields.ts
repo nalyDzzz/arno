@@ -10,7 +10,7 @@ export interface FieldRef {
   id: string;
 }
 
-/** Fields the user fills in Recto (buttons and certificate fields are the engine's read-only kinds). */
+/** Fields the user fills in Arno (buttons and certificate fields are the engine's read-only kinds). */
 export function isFillable(field: Pick<FormField, "kind" | "readOnly">) {
   if (field.readOnly) return false;
   return (

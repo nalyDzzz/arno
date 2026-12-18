@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use recto::{
+use arno::{
     engine::{Engine, Pixels, RenderRequest, Tile, View},
     error::{AppError, ErrorCode},
 };
@@ -238,7 +238,7 @@ mod tests {
     }
 
     fn request(path: &str) -> Request<Vec<u8>> {
-        Request::get(format!("recto://localhost{path}"))
+        Request::get(format!("arno://localhost{path}"))
             .body(vec![])
             .unwrap()
     }

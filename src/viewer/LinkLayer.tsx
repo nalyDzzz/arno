@@ -81,7 +81,7 @@ function linkMenu(link: PageLink, label: string, actions: LayerActions): MenuEnt
       onSelect: () =>
         void navigator.clipboard.writeText(url!.startsWith("mailto:") ? url!.slice(7) : url!).then(
           () => showToast({ kind: "success", text: "Link address copied" }),
-          () => showToast({ kind: "error", text: "Recto couldn't copy the link." }),
+          () => showToast({ kind: "error", text: "Arno couldn't copy the link." }),
         ),
     },
   ];

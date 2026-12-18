@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Recto",
+  "productName": "Arno",
   "version": "0.1.0",
-  "identifier": "dev.recto.desktop",
+  "identifier": "dev.arno.desktop",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:1420",
@@ -14,7 +14,7 @@
       {
         "label": "main",
         "create": false,
-        "title": "Recto",
+        "title": "Arno",
         "width": 1280,
         "height": 840,
         "minWidth": 640,
@@ -30,8 +30,8 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost recto: http://recto.localhost; style-src 'self' 'unsafe-inline'",
-      "devCsp": "default-src 'self'; img-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost recto: http://recto.localhost ws://localhost:1420; style-src 'self' 'unsafe-inline'"
+      "csp": "default-src 'self'; img-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost arno: http://arno.localhost; style-src 'self' 'unsafe-inline'",
+      "devCsp": "default-src 'self'; img-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost arno: http://arno.localhost ws://localhost:1420; style-src 'self' 'unsafe-inline'"
     },
     "withGlobalTauri": true
   },
@@ -43,7 +43,7 @@
     "fileAssociations": [
       {
         "ext": ["pdf"],
-        "name": "Recto.PDF",
+        "name": "Arno.PDF",
         "description": "PDF document",
         "mimeType": "application/pdf",
         "role": "Viewer"

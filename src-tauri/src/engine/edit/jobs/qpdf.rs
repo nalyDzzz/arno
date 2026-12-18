@@ -108,7 +108,7 @@ impl Qpdf {
             AppError::new(
                 ErrorCode::QpdfUnavailable,
                 format!(
-                    "Cannot start bundled qpdf. Repair the Recto installation or run pnpm fetch-qpdf in development. {e}"
+                    "Cannot start bundled qpdf. Repair the Arno installation or run pnpm fetch-qpdf in development. {e}"
                 ),
             )
         };
@@ -292,7 +292,7 @@ mod tests {
                     !std::fs::read_dir(temp)
                         .unwrap()
                         .flatten()
-                        .any(|f| f.file_name().to_string_lossy().starts_with(".recto-save-"))
+                        .any(|f| f.file_name().to_string_lossy().starts_with(".arno-save-"))
                 );
                 engine.close(id).await.unwrap();
             }
@@ -337,7 +337,7 @@ mod tests {
                     !std::fs::read_dir(temp)
                         .unwrap()
                         .flatten()
-                        .any(|f| f.file_name().to_string_lossy().starts_with(".recto-save-"))
+                        .any(|f| f.file_name().to_string_lossy().starts_with(".arno-save-"))
                 );
             }
             engine.close(id).await.unwrap();

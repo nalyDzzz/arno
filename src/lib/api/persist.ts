@@ -3,7 +3,7 @@
 // file is created by the Rust side (main.rs); the UI only opens it.
 import { getStore, type Store } from "@tauri-apps/plugin-store";
 
-const STORE_FILE = "recto.json";
+const STORE_FILE = "arno.json";
 
 let storePromise: Promise<Store | null> | undefined;
 

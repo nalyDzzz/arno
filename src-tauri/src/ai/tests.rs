@@ -415,7 +415,7 @@ fn approve_decline_cancel_and_undo() {
                 tool(
                     "edit",
                     "add_highlight",
-                    json!({"page":1,"quote":"morning survey","occurrence":2,"color":[255,0,0],"note":"Paid\n\u{202e}\u{200b}Recto"}),
+                    json!({"page":1,"quote":"morning survey","occurrence":2,"color":[255,0,0],"note":"Paid\n\u{202e}\u{200b}Arno"}),
                 ),
             )],
             "tool_use",
@@ -439,7 +439,7 @@ fn approve_decline_cancel_and_undo() {
             let target = &event["target"];
             assert_eq!(target["kind"], "highlight");
             assert_eq!(target["color"], json!([255, 0, 0]));
-            assert_eq!(target["note"], "Paid\n\u{202e}\u{200b}Recto");
+            assert_eq!(target["note"], "Paid\n\u{202e}\u{200b}Arno");
             assert_eq!(target["anchor"]["occurrence"], 2);
             assert!(
                 target["anchor"]["context"]
@@ -452,7 +452,7 @@ fn approve_decline_cancel_and_undo() {
                 event["description"]
                     .as_str()
                     .unwrap()
-                    .contains(r"Paid\u{a}\u{202e}\u{200b}Recto")
+                    .contains(r"Paid\u{a}\u{202e}\u{200b}Arno")
             );
             assert!(ai.resolve(&last, "edit", true).is_err());
             last = run.clone();
@@ -1297,11 +1297,11 @@ fn consent_cannot_be_forged_or_transferred() {
 #[test]
 fn empty_vault_ignores_environment() {
     // Isolate the fake environment from parallel tests and the parent process.
-    if std::env::var_os("RECTO_MOCK_CHILD").is_none() {
+    if std::env::var_os("ARNO_MOCK_CHILD").is_none() {
         assert!(
             std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "ai::tests::empty_vault_ignores_environment"])
-                .env("RECTO_MOCK_CHILD", "1")
+                .env("ARNO_MOCK_CHILD", "1")
                 .env("ANTHROPIC_API_KEY", "fake")
                 .status()
                 .unwrap()

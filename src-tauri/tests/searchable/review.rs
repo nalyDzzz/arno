@@ -182,7 +182,7 @@ pub(super) async fn review(engine: &Engine, temp: &Path) {
     }
     for name in ["aes4", "aes6"] {
         let id = engine
-            .open(path(name), Some("recto".into()))
+            .open(path(name), Some("arno".into()))
             .await
             .unwrap()
             .doc_id;
@@ -190,7 +190,7 @@ pub(super) async fn review(engine: &Engine, temp: &Path) {
         engine.save_document(id.clone()).await.unwrap();
         engine.close(id).await.unwrap();
         let id = engine
-            .open(path(name), Some("recto".into()))
+            .open(path(name), Some("arno".into()))
             .await
             .unwrap()
             .doc_id;

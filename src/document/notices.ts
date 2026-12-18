@@ -45,7 +45,7 @@ export function documentNotices({
     notices.push({
       id: "repair",
       tone: "warning",
-      text: "This file is damaged, so Recto opens it view-only. Repairing files comes in a later version.",
+      text: "This file is damaged, so Arno opens it view-only. Repairing files comes in a later version.",
     });
   } else {
     const { annotate, fillForms, modify, assemble } = doc.permissions;
@@ -72,7 +72,7 @@ export function documentNotices({
     notices.push({
       id: "removedContent",
       tone: "warning",
-      text: "What you removed can still be recovered from the saved file: Recto saves changes after the original, which stays inside. Don't share it if the removed content is private.",
+      text: "What you removed can still be recovered from the saved file: Arno saves changes after the original, which stays inside. Don't share it if the removed content is private.",
     });
   }
   if (signatureFields > 0) {
@@ -80,8 +80,8 @@ export function documentNotices({
       id: "signed",
       tone: "info",
       text: doc.permissions.modify
-        ? "This document has signature fields. Recto saves changes as a new revision after any signature, and never flattens signature fields; some changes can still make a signature report that the document was modified."
-        : "This document is certified with a signature that limits changes. Recto saves allowed changes as a new revision and never flattens signature fields.",
+        ? "This document has signature fields. Arno saves changes as a new revision after any signature, and never flattens signature fields; some changes can still make a signature report that the document was modified."
+        : "This document is certified with a signature that limits changes. Arno saves allowed changes as a new revision and never flattens signature fields.",
     });
   }
   return notices;

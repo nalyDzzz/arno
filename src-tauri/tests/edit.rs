@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use recto::{engine::*, error::ErrorCode};
+use arno::{engine::*, error::ErrorCode};
 use std::{fs, path::Path, sync::OnceLock};
 use tauri::async_runtime::block_on;
 
@@ -68,7 +68,7 @@ fn annotation(subtype: &str) -> NewAnnotation {
             width: 70.,
             height: 30.,
         }),
-        author: Some("Recto".into()),
+        author: Some("Arno".into()),
         contents: Some("A (test)".into()),
         color: Some([50, 80, 240]),
         opacity: Some(0.8),
@@ -250,7 +250,7 @@ fn every_subtype_crud_history_appearance_and_persistence() {
             assert_eq!(a.rect, rect());
             assert_eq!(a.color, Some([80, 150, 30]));
             assert_eq!(a.opacity, 0.65);
-            assert_eq!(a.author, "Recto");
+            assert_eq!(a.author, "Arno");
             assert_eq!(a.contents, "Updated");
             assert!(a.modified.starts_with("D:"));
             match *kind {
@@ -711,7 +711,11 @@ fn encrypted_incremental_keeps_password_and_prior_bytes() {
             e.close(id).await.unwrap();
             let saved = fs::read(&path).unwrap();
             assert!(saved.starts_with(&original));
-            assert!(!saved[original.len()..].windows(5).any(|w| w == b"Recto"));
+            assert!(
+                !saved[original.len()..]
+                    .windows(b"Arno".len())
+                    .any(|w| w == b"Arno")
+            );
             if password.is_some() {
                 assert_eq!(
                     e.open(path.clone(), None).await.unwrap_err().code,
@@ -720,7 +724,7 @@ fn encrypted_incremental_keeps_password_and_prior_bytes() {
             }
             let doc = e.open(path, password).await.unwrap();
             assert!(doc.is_encrypted);
-            assert_eq!(annotations(&doc.doc_id, 0).await[0].author, "Recto");
+            assert_eq!(annotations(&doc.doc_id, 0).await[0].author, "Arno");
             e.close(doc.doc_id).await.unwrap();
         }
     });
@@ -900,7 +904,7 @@ fn updating_an_imported_stamp_keeps_its_image() {
             .unwrap()
             .as_dict_mut()
             .unwrap();
-        obj.remove(b"RectoImage");
+        obj.remove(b"ArnoImage");
         file.trailer.remove(b"Prev");
         file.save(&path).unwrap();
         let id = open(&path).await;

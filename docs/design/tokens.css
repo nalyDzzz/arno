@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /*
- * Recto design tokens.
+ * Arno design tokens.
  *
  * Copy this file into src/styles/ unchanged. See docs/design/DESIGN.md for how each
  * role is meant to be used.
@@ -82,7 +82,7 @@
   --color-border-overlay: light-dark(rgb(26 27 30 / 0.12), rgb(0 0 0 / 0.4));
 
   /* ------------------------------------------------------------------ */
-  /* Color: accent ("Recto ink", a deep blue-green)                     */
+  /* Color: accent ("Arno ink", a deep blue-green)                     */
   /* ------------------------------------------------------------------ */
 
   --color-accent: light-dark(#136a78, #5fc3d1); /* fills, active indicators */

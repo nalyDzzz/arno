@@ -13,12 +13,12 @@ export function promptCopy(docs: PromptDoc[], kind: PromptKind) {
   if (single?.recovered) {
     return {
       title: `Keep the recovered copy of “${single.title}”?`,
-      body: "It holds changes that weren't saved when this document last closed. If you discard it, Recto won't offer it again.",
+      body: "It holds changes that weren't saved when this document last closed. If you discard it, Arno won't offer it again.",
       save: "Save as…",
       discard: "Discard",
     };
   }
-  const closing = kind === "window" ? "Recto closes" : docs.length === 1 ? "the tab closes" : "the tabs close";
+  const closing = kind === "window" ? "Arno closes" : docs.length === 1 ? "the tab closes" : "the tabs close";
   if (single) {
     return {
       title: `Save changes to “${single.title}”?`,

@@ -71,7 +71,7 @@ impl Document {
             if ch
                 .unicode_char()
                 .is_none_or(|c| c.is_whitespace() || c == '\0')
-                || (layer && matches!(ch.font_name().as_str(), "RectoOCR" | "RectoOCR-Identity-H"))
+                || (layer && matches!(ch.font_name().as_str(), "ArnoOCR" | "ArnoOCR-Identity-H"))
             {
                 continue;
             }

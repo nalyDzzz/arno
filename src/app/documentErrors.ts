@@ -13,7 +13,7 @@ import { useUi } from "./ui";
 export function reportEngineDown() {
   if (useUi.getState().engineDown) return;
   useUi.getState().setEngineDown();
-  showToast({ kind: "error", key: "engine", text: "Recto's PDF engine stopped. Restart Recto to keep reading." });
+  showToast({ kind: "error", key: "engine", text: "Arno's PDF engine stopped. Restart Arno to keep reading." });
 }
 
 /**

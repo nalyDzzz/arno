@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 $ErrorActionPreference = 'Stop'
-$priorFixture = $env:VITE_RECTO_BENCH
+$priorFixture = $env:VITE_ARNO_BENCH
 Push-Location (Join-Path $PSScriptRoot '..')
 try {
-    $env:VITE_RECTO_BENCH = (Resolve-Path fixtures/text.pdf).Path
+    $env:VITE_ARNO_BENCH = (Resolve-Path fixtures/text.pdf).Path
     pnpm tauri build --no-bundle --features transport-bench
     if ($LASTEXITCODE) { throw 'Benchmark build failed.' }
     $started = [DateTime]::UtcNow
-    $process = Start-Process -FilePath src-tauri/target/release/recto.exe -WindowStyle Hidden -PassThru
+    $process = Start-Process -FilePath src-tauri/target/release/arno.exe -WindowStyle Hidden -PassThru
     if (-not $process.WaitForExit(60000)) { throw 'Benchmark timed out.' }
     if ((Get-Item src-tauri/target/transport.json).LastWriteTimeUtc -lt $started) {
         throw "No new samples were recorded."
@@ -34,6 +34,6 @@ try {
     } | Format-Table
     if ($process.ExitCode) { throw 'Benchmark failed.' }
 } finally {
-    $env:VITE_RECTO_BENCH = $priorFixture
+    $env:VITE_ARNO_BENCH = $priorFixture
     Pop-Location
 }

@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!--
-  Recto reader mockup. Static and self-contained: no network requests. Uses ./tokens.css.
+  Arno reader mockup. Static and self-contained: no network requests. Uses ./tokens.css.
   Open directly from disk. The floating "Mockup" panel (bottom right) switches theme and state;
   it is not part of the product UI.
 -->
@@ -10,7 +10,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>Retrofit study 2026 – Recto (mockup)</title>
+<title>Retrofit study 2026 – Arno (mockup)</title>
 <link rel="stylesheet" href="./tokens.css">
 <style>
 *, *::before, *::after { box-sizing: border-box; }
@@ -613,7 +613,7 @@ mark.hit.cur { background: var(--color-find-hit-current); box-shadow: 0 0 0 1px 
     <symbol id="i-whole-word" viewBox="0 0 24 24"><circle cx="7" cy="12" r="3"/><path d="M10 9v6"/><circle cx="17" cy="12" r="3"/><path d="M14 7v8"/><path d="M22 17v1c0 .5-.5 1-1 1H3c-.5 0-1-.5-1-1v-1"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
     <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21"/></symbol>
-    <symbol id="i-recto" viewBox="0 0 24 24"><path d="M11 5.5 4.6 4.1A1 1 0 0 0 3.4 5.1v13.2a1 1 0 0 0 .8 1l6.8 1.5"/><path d="M13 5.5l6.4-1.4a1 1 0 0 1 1.2 1v13.2a1 1 0 0 1-.8 1L13 20.8z" fill="currentColor"/></symbol>
+    <symbol id="i-arno" viewBox="0 0 24 24"><path d="M11 5.5 4.6 4.1A1 1 0 0 0 3.4 5.1v13.2a1 1 0 0 0 .8 1l6.8 1.5"/><path d="M13 5.5l6.4-1.4a1 1 0 0 1 1.2 1v13.2a1 1 0 0 1-.8 1L13 20.8z" fill="currentColor"/></symbol>
   </defs>
 </svg>
 
@@ -767,7 +767,7 @@ mark.hit.cur { background: var(--color-find-hit-current); box-shadow: 0 0 0 1px 
 
     <section class="start" aria-label="Start">
       <div class="start-inner">
-        <div class="brand"><svg class="i" style="width:28px;height:28px;stroke-width:1.6;color:var(--color-accent)"><use href="#i-recto"/></svg>Recto</div>
+        <div class="brand"><svg class="i" style="width:28px;height:28px;stroke-width:1.6;color:var(--color-accent)"><use href="#i-arno"/></svg>Arno</div>
         <div class="open-row">
           <button class="btn primary lg"><svg class="i i20"><use href="#i-folder-open"/></svg>Open file…</button>
           <span>Or drop PDFs anywhere in this window.</span>
@@ -966,7 +966,7 @@ function renderTabs(view) {
     <button class="tab" role="tab" aria-selected="false" aria-label="Lease agreement Unit 4B, unsaved changes" title="C:\\Users\\Maryam\\Documents\\Flat\\Lease agreement Unit 4B.pdf"><i class="sep"></i><span class="tab-label">Lease agreement Unit 4B</span><span class="tab-dot" aria-hidden="true"></span><span class="tab-close" aria-label="Close tab"><svg class="i i16"><use href="#i-x"/></svg></span></button>`;
   const startTab = `<button class="tab" role="tab" aria-selected="true"><i class="sep"></i><span class="tab-label">Start</span><span class="tab-close" aria-label="Close tab"><svg class="i i16"><use href="#i-x"/></svg></span></button>`;
   $("tabs").innerHTML = view === "start" ? startTab : docTabs;
-  document.title = (view === "start" ? "Start" : "Retrofit study 2026") + " – Recto (mockup)";
+  document.title = (view === "start" ? "Start" : "Retrofit study 2026") + " – Arno (mockup)";
 }
 
 /* ---------------------------------------------------------- Find markers */

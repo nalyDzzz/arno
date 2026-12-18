@@ -55,7 +55,7 @@
       "identifier": "fs:allow-remove",
       "allow": [
         {
-          "path": "$TEMP/recto-insert-*.pdf"
+          "path": "$TEMP/arno-insert-*.pdf"
         }
       ]
     }

@@ -3,8 +3,8 @@
 mod common;
 #[path = "searchable/review.rs"]
 mod review;
-use recto::engine::{ocr::*, *};
-use recto::error::ErrorCode;
+use arno::engine::{ocr::*, *};
+use arno::error::ErrorCode;
 use std::{
     path::Path,
     process::{Command, Stdio},
@@ -196,7 +196,7 @@ async fn native_checks(engine: &Engine, id: &str, pages: &[Option<Arc<OcrPage>>]
             }
         }
         eprintln!(
-            "Recto selection page {} max corner error {max_error:.4} pt",
+            "Arno selection page {} max corner error {max_error:.4} pt",
             page.page_index
         );
         assert!(max_error < 0.5);

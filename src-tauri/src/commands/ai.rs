@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use recto::{ai::*, error::AppError};
+use arno::{ai::*, error::AppError};
 use std::sync::Arc;
 use tauri::{State, ipc::Channel};
 

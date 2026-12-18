@@ -8,8 +8,8 @@ vi.mock("../lib/api/dialogs", () => ({ chooseSavePath: vi.fn() }));
 const { recoveryOffers } = await import("./recovery");
 const { recoveredStem } = await import("../lib/api/recovery");
 
-const dir = "C:\\Users\\me\\AppData\\Roaming\\dev.recto.desktop\\recovery\\";
-const copy = (stem: string) => `${dir}Recto-recovery-${stem}-AbCdEfGhIjKlMnOp.pdf`;
+const dir = "C:\\Users\\me\\AppData\\Roaming\\dev.arno.desktop\\recovery\\";
+const copy = (stem: string) => `${dir}Arno-recovery-${stem}-AbCdEfGhIjKlMnOp.pdf`;
 
 const file = (path: string) => ({ path, fileName: path.slice(dir.length), size: 100, modified: "2026-12-17T20:00:00Z" });
 

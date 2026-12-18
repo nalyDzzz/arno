@@ -56,7 +56,7 @@ function debounce(fn: () => void, ms: number) {
 
 /**
  * The mouse's back and forward buttons walk the active tab's jump history;
- * the right button opens Recto's menus only.
+ * the right button opens Arno's menus only.
  */
 function mouseButtons(): Cleanup {
   const onMouseUp = (event: MouseEvent) => {
@@ -71,7 +71,7 @@ function mouseButtons(): Cleanup {
   window.addEventListener("mouseup", onMouseUp);
   window.addEventListener("mousedown", swallow);
   window.addEventListener("auxclick", swallow);
-  // Recto's own context menus replace WebView2's (DESIGN.md 2.11).
+  // Arno's own context menus replace WebView2's (DESIGN.md 2.11).
   window.addEventListener("contextmenu", suppressSystemContextMenu);
   return () => {
     window.removeEventListener("mouseup", onMouseUp);
@@ -85,7 +85,7 @@ function keyboard(): Cleanup {
   const onKeyDown = (event: KeyboardEvent) => {
     // A lone Alt would reach the frameless window as SC_KEYMENU and put it in
     // Windows' keyboard menu mode, which stalls the web view until the next
-    // key. Recto has no menu bar for Alt to open.
+    // key. Arno has no menu bar for Alt to open.
     if (event.key === "Alt") {
       event.preventDefault();
       return;
@@ -191,8 +191,8 @@ function theme(): Cleanup {
 
 /** The window title: the active document, with a dot while it has unsaved changes. */
 export function windowTitleFor(tab: ReturnType<typeof activeTab>, dirty: boolean) {
-  if (tab?.kind !== "doc") return "Recto";
-  return `${dirty || tab.recovered ? "● " : ""}${tab.title} – Recto`;
+  if (tab?.kind !== "doc") return "Arno";
+  return `${dirty || tab.recovered ? "● " : ""}${tab.title} – Arno`;
 }
 
 function windowTitle(): Cleanup {
@@ -238,7 +238,7 @@ function launchPaths(): Cleanup {
   };
 }
 
-const SESSION_KEY = "recto.session";
+const SESSION_KEY = "arno.session";
 
 /**
  * The engine closes every document when the web view loads, so a reload

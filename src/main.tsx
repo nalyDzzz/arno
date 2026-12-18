@@ -6,7 +6,7 @@ import { startServices } from "./app/services";
 import "./styles/tokens.css";
 import "./styles/global.css";
 
-if (import.meta.env.VITE_RECTO_BENCH) void import("./lib/api/benchmark");
+if (import.meta.env.VITE_ARNO_BENCH) void import("./lib/api/benchmark");
 
 const stop = startServices();
 import.meta.hot?.dispose(stop);

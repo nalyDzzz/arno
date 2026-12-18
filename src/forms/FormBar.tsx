@@ -72,7 +72,7 @@ function useFillable(doc: DocumentInfo) {
 }
 
 export function formFlattenBlocked(doc: Pick<DocumentInfo, "permissions" | "needsRepair">) {
-  if (doc.needsRepair) return "Recto opened this file in view-only mode, so it can't flatten the form.";
+  if (doc.needsRepair) return "Arno opened this file in view-only mode, so it can't flatten the form.";
   if (!doc.permissions.modify) return "The document's permissions don't allow flattening its form.";
   return null;
 }
@@ -159,7 +159,7 @@ export function FlattenFormDialog({ doc, onClose }: { doc: DocumentInfo; onClose
         The fields' current values become part of the page, so they can't be filled or changed as a form any more.
       </p>
       <p className={styles.dialogText}>
-        Signature fields are left as they are, signed or not. Recto doesn't flatten them.
+        Signature fields are left as they are, signed or not. Arno doesn't flatten them.
       </p>
       <p className={styles.dialogText}>You can undo this with Ctrl+Z until you close the document.</p>
     </Dialog>

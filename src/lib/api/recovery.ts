@@ -5,7 +5,7 @@
 // with every path the user picks, so a remove permission would reach those
 // files too. Only deleteRecoveryFile can discard a recovery copy.
 
-const PREFIX = "Recto-recovery-";
+const PREFIX = "Arno-recovery-";
 
 /** The file name part of a recovery copy's path. */
 export function recoveryFileName(path: string) {
@@ -20,7 +20,7 @@ export function isRecoveryPath(path: string) {
 
 /**
  * The original's name, as the engine wrote it into the copy's name
- * ("Recto-recovery-<name>-<16 random characters>.pdf", name cut at 60).
+ * ("Arno-recovery-<name>-<16 random characters>.pdf", name cut at 60).
  */
 export function recoveredStem(path: string) {
   return recoveryFileName(path)

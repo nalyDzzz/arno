@@ -14,7 +14,7 @@ import type { SearchEvent } from "../src/lib/api/types";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
-  convertFileSrc: () => "http://recto.localhost/render",
+  convertFileSrc: () => "http://arno.localhost/render",
   Channel: class {
     constructor(public onmessage: (event: SearchEvent) => void) {}
   },

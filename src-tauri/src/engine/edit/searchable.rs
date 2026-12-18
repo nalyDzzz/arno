@@ -21,8 +21,8 @@ fn compressed(change: &mut Change, dict: Dictionary, bytes: Vec<u8>) -> Result<O
 
 fn marker<'a>(editor: &'a Editor, obj: &'a Object) -> Option<(&'a [u8], &'a Stream)> {
     let stream = editor.resolve(obj)?.as_stream().ok()?;
-    let name = stream.dict.get(b"RectoOCR").ok()?.as_name().ok()?;
-    name.starts_with(b"RectoOCR").then_some((name, stream))
+    let name = stream.dict.get(b"ArnoOCR").ok()?.as_name().ok()?;
+    name.starts_with(b"ArnoOCR").then_some((name, stream))
 }
 
 // Some PDF editors concatenate contents but retain the first stream's
@@ -40,7 +40,7 @@ fn verify_stream(stream: &Stream) -> Result<()> {
     };
     let digest = stream
         .dict
-        .get(b"RectoOCRHash")
+        .get(b"ArnoOCRHash")
         .and_then(Object::as_str)
         .map_err(|_| changed())?;
     if digest != Sha256::digest(data).as_slice() {
@@ -53,8 +53,8 @@ fn is_stamp(editor: &Editor, item: &Object) -> bool {
     editor
         .resolve(item)
         .and_then(|o| o.as_stream().ok())
-        .and_then(|s| s.dict.get(b"RectoStamp").ok()?.as_name().ok())
-        .is_some_and(|n| n.starts_with(b"RectoStamp"))
+        .and_then(|s| s.dict.get(b"ArnoStamp").ok()?.as_name().ok())
+        .is_some_and(|n| n.starts_with(b"ArnoStamp"))
 }
 
 fn has_layer(editor: &Editor, key: ObjectId) -> Result<bool> {
@@ -179,7 +179,7 @@ fn replace(
         if editor
             .get(&fonts, &name)
             .and_then(|f| f.as_dict().ok())
-            .is_none_or(|font| !font.has(b"RectoAlphabet"))
+            .is_none_or(|font| !font.has(b"ArnoAlphabet"))
         {
             return Err(invalid("Missing OCR font resource"));
         }
@@ -187,15 +187,15 @@ fn replace(
         fonts.remove(&name);
     }
     if let Some((display, ocr, font)) = new {
-        let mut name = format!("RectoOCR{}", font.id.0);
+        let mut name = format!("ArnoOCR{}", font.id.0);
         while fonts.has(name.as_bytes()) {
             name.push('_');
         }
         fonts.set(name.as_bytes(), font.id);
         let data = layer(display, ocr, font, &name);
         let marker = dictionary! {
-            "RectoOCR"=>Object::Name(name.as_bytes().to_vec()),
-            "RectoOCRHash"=>Object::String(Sha256::digest(&data).to_vec(),lopdf::StringFormat::Hexadecimal)
+            "ArnoOCR"=>Object::Name(name.as_bytes().to_vec()),
+            "ArnoOCRHash"=>Object::String(Sha256::digest(&data).to_vec(),lopdf::StringFormat::Hexadecimal)
         };
         // Start in default graphics state, even on unbalanced originals.
         items.insert(0, compressed(change, marker, data)?.into());
@@ -301,7 +301,7 @@ impl Document {
                     || fonts
                         .and_then(|fonts| editor.get(fonts, name))
                         .and_then(|o| o.as_dict().ok())
-                        .is_none_or(|font| !font.has(b"RectoAlphabet"))
+                        .is_none_or(|font| !font.has(b"ArnoAlphabet"))
                 {
                     return Ok(None);
                 }
@@ -511,7 +511,7 @@ mod tests {
         let original = b"q BT 3 Tr ET Q";
         let mut stream = Stream::new(
             dictionary! {
-                "RectoOCRHash"=>Object::string_literal(Sha256::digest(original).to_vec())
+                "ArnoOCRHash"=>Object::string_literal(Sha256::digest(original).to_vec())
             },
             original.to_vec(),
         );

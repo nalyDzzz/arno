@@ -244,7 +244,7 @@ impl Provider {
             .map_err(|_| invalid())?;
         use base64::Engine as _;
         Ok(format!(
-            "Recto/AI/{}",
+            "Arno/AI/{}",
             base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(bytes))
         ))
     }

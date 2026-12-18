@@ -13,7 +13,7 @@ export function OpenError({ tab }: { tab: DocTab }) {
       <span className={styles.openErrorIcon}>
         <Icon icon={FileWarning} size={32} />
       </span>
-      <h2 className={styles.openErrorTitle}>Recto couldn't open this file</h2>
+      <h2 className={styles.openErrorTitle}>Arno couldn't open this file</h2>
       <p className={styles.openErrorReason}>{openErrorReason(tab.error)}</p>
       <p className={styles.openErrorPath} title={tab.path}>
         {tab.path}
