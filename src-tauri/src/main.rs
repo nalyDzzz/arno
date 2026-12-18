@@ -26,8 +26,8 @@ fn main() {
         .plugin(startup::main_webview())
         .setup(|app| {
             startup::initialize(app).unwrap_or_else(|message| startup::fatal(&message));
-            app.manage(recto::ai::Assistant::new(
-                app.state::<recto::engine::Engine>().inner().clone(),
+            app.manage(arno::ai::Assistant::new(
+                app.state::<arno::engine::Engine>().inner().clone(),
                 app.path().app_config_dir()?.join("ai.json"),
             ));
             Ok(())

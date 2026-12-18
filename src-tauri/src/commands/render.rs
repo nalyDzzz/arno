@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use recto::{
+use arno::{
     engine::{Engine, Pixels, RenderRequest, Tile, View},
     error::{AppError, ErrorCode},
 };

@@ -10,7 +10,7 @@ async function decodeRgba(response: Response) {
 }
 
 async function benchmark() {
-  const doc = await openDocument(import.meta.env.VITE_RECTO_BENCH);
+  const doc = await openDocument(import.meta.env.VITE_ARNO_BENCH);
   const canvas = document.createElement("canvas");
   document.body.replaceChildren(canvas);
   const ctx = canvas.getContext("2d")!;

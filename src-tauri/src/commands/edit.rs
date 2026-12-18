@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use recto::{engine::*, error::AppError};
+use arno::{engine::*, error::AppError};
 use tauri::State;
 
 #[tauri::command(rename = "getEditState")]

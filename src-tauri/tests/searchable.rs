@@ -3,8 +3,8 @@
 mod common;
 #[path = "searchable/review.rs"]
 mod review;
-use recto::engine::{ocr::*, *};
-use recto::error::ErrorCode;
+use arno::engine::{ocr::*, *};
+use arno::error::ErrorCode;
 use std::{
     path::Path,
     process::{Command, Stdio},

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #![cfg(windows)]
 use lopdf::{Document, Stream, dictionary};
-use recto::engine::{ocr::*, *};
+use arno::engine::{ocr::*, *};
 use std::{
     path::PathBuf,
     sync::{Arc, mpsc},

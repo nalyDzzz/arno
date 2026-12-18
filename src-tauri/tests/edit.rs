@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use recto::{engine::*, error::ErrorCode};
+use arno::{engine::*, error::ErrorCode};
 use std::{fs, path::Path, sync::OnceLock};
 use tauri::async_runtime::block_on;
 

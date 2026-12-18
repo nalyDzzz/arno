@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use recto::error::AppError;
+use arno::error::AppError;
 use serde::Serialize;
 use std::{path::Path, sync::Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -78,14 +78,14 @@ mod tests {
 
     #[test]
     fn paths_use_the_launching_directory_and_preserve_order() {
-        let cwd = std::env::temp_dir().join(format!("recto-launch-{}", std::process::id()));
+        let cwd = std::env::temp_dir().join(format!("arno-launch-{}", std::process::id()));
         std::fs::create_dir(&cwd).unwrap();
         let names = ["one file.PDF", "-download", "two.pdf.part", "other.txt"];
         for name in names {
             std::fs::write(cwd.join(name), b"test").unwrap();
         }
         let args = [
-            "recto.exe",
+            "arno.exe",
             "one file.PDF",
             "--flag=bad.pdf",
             "-download",
