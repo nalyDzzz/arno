@@ -24,7 +24,10 @@ export interface PopoverProps {
   keepOpenFor?: (target: Element) => boolean;
 }
 
-const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])';
+// Roving groups (swatches, segmented controls) mark all but their tab stop
+// with tabindex -1; focus goes to the stop, the checked choice.
+const FOCUSABLE =
+  'button:not([disabled]):not([tabindex="-1"]), input:not([disabled]):not([tabindex="-1"]), select:not([disabled]), textarea, [tabindex]:not([tabindex="-1"])';
 const GAP = 8;
 
 export function Popover({
