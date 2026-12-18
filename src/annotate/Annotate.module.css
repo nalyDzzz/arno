@@ -192,6 +192,12 @@
   padding: var(--space-3);
 }
 
+/* The toolbar's style popover (AnnotateToolbar): the property grid alone. */
+.stylePopover {
+  --swatch-gap: var(--color-overlay);
+  padding: var(--space-3);
+}
+
 .popoverHeader {
   display: flex;
   flex-wrap: wrap;

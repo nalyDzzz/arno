@@ -57,51 +57,37 @@
   box-shadow: inset 1px 0 0 var(--color-border);
 }
 
-.options {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-}
-
-.colorButton,
-.optionButton {
+/* The style of the active tool or the selected annotation: its color as a
+   swatch, with a chevron for the popover (color, opacity, width, size). */
+.styleButton {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 2px;
   height: var(--size-control);
-  padding: 0 var(--space-1);
+  padding: 0 var(--space-1) 0 6px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--color-text);
-  font: inherit;
-  white-space: nowrap;
+  color: var(--color-icon-secondary);
   transition: background var(--duration-fast) linear;
-  font-variant-numeric: tabular-nums;
 }
 
-.colorButton {
-  width: var(--size-control);
-}
-
-.colorButton:hover,
-.optionButton:hover {
+.styleButton:hover {
   background: var(--color-fill-hover);
 }
 
-.colorButton:active,
-.optionButton:active {
+.styleButton:active,
+.styleButton[aria-expanded="true"] {
   background: var(--color-fill-pressed);
 }
 
-.colorButton[aria-disabled="true"],
-.optionButton[aria-disabled="true"] {
+.styleButton[aria-disabled="true"] {
   color: var(--color-text-disabled);
   background: transparent;
 }
 
-.colorButton i {
+.styleButton i {
   width: 20px;
   height: 20px;
   border-radius: var(--radius-full);
@@ -109,26 +95,8 @@
   forced-color-adjust: none;
 }
 
-.colorButton[aria-disabled="true"] i {
+.styleButton[aria-disabled="true"] i {
   opacity: 0.4;
-}
-
-.optionButton svg {
-  color: var(--color-icon-secondary);
-}
-
-/* Wide windows show every swatch; narrower ones a color button and menu. */
-.wideSwatches {
-  display: none;
-}
-
-@media (min-width: 1440px) {
-  .wideSwatches {
-    display: block;
-  }
-  .colorButton {
-    display: none;
-  }
 }
 
 /* Quick annotate (DESIGN.md 2.3): a compact toolbar above selected text. */

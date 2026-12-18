@@ -1,8 +1,11 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+/* One row at every width: nothing in it shrinks or wraps. Items give way
+   to the ⋯ menu instead (fit.ts). */
 .toolbar {
   position: relative;
   z-index: var(--z-toolbar);
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
   gap: var(--space-1);
   min-width: 0;
@@ -12,15 +15,31 @@
   border-bottom: 1px solid var(--color-border-subtle);
 }
 
+.toolbar > * {
+  flex: none;
+}
+
 .group {
   display: flex;
   align-items: center;
   gap: var(--space-1);
 }
 
-.spacer {
-  flex: 1;
+.toolbar > .spacer {
+  flex: 1 1 0;
   min-width: var(--space-2);
+}
+
+/* A part of the row that can collapse (FitItem). */
+.fit {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.fit[hidden] {
+  display: none;
 }
 
 .pageInput {
@@ -54,25 +73,6 @@
   color: var(--color-icon-secondary);
 }
 
-/* Below 1000px the mode labels would crowd the tools; keep the toolbar
-   usable by letting the left group shrink first. */
-@media (max-width: 760px) {
-  .of {
-    display: none;
-  }
-}
-
 .save {
   margin-right: var(--space-1);
-}
-
-.pageArrows {
-  display: contents;
-}
-
-/* Annotate tools need the room: PgUp and PgDn still turn pages. */
-@media (max-width: 1399px) {
-  .toolbar[data-mode="annotate"] .pageArrows {
-    display: none;
-  }
 }

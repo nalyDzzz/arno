@@ -4,19 +4,22 @@
 import {
   ArrowDown,
   ArrowUp,
+  BookOpen,
   ChevronDown,
   Ellipsis,
   Hand,
+  LayoutGrid,
   Minus,
   Moon,
   PanelLeft,
+  PencilLine,
   Plus,
   RotateCw,
   Search,
   TextCursor,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { Button, Divider, IconButton, Segmented, cx } from "../components/controls";
+import { Button, Divider, IconButton, Segmented, cx, type SegmentItem } from "../components/controls";
 import { undoText, useEdits } from "../stores/edits";
 import { Menu, useMenu, type MenuEntry } from "../components/Menu";
 import type { DocumentInfo } from "../lib/api/types";
@@ -28,14 +31,16 @@ import { runCommand } from "../app/commands";
 import { dismissFind } from "../find/FindBar";
 import { openFind, useFind } from "../find/findSession";
 import { FOCUS_PAGE_INPUT } from "../app/events";
-import { AnnotateToolbar } from "../annotate/AnnotateToolbar";
+import { AnnotateToolbar, useAnnotateOverflow } from "../annotate/AnnotateToolbar";
 import { setMode } from "../annotate/mode";
 import { useUi } from "../app/ui";
 import { resetFields } from "../forms/actions";
 import { formFlattenBlocked } from "../forms/FormBar";
-import { OrganizeStatus, OrganizeToolbar } from "../organize/OrganizeToolbar";
+import { OrganizeStatus, OrganizeToolbar, useOrganizeOverflow } from "../organize/OrganizeToolbar";
 import { organizeMenuItems } from "../organize/menu";
 import controls from "../components/controls.module.css";
+import { FIT_PRIORITY, useToolbarFit } from "./fit";
+import { CollapsedContext, FitItem, useCollapsed } from "./FitItem";
 import styles from "./Toolbar.module.css";
 
 /** Finds the page a typed value means: a page label first, then a number. */
@@ -105,9 +110,11 @@ function PageIndicator({ tabId, doc, page }: { tabId: string; doc: DocumentInfo;
   };
 
   const of = hasLabels ? `(${page + 1} of ${doc.pageCount})` : `of ${doc.pageCount}`;
+  // With "of 24" collapsed, the tooltip still gives the count.
+  const countHidden = useCollapsed().has("page-count");
   return (
     <>
-      <span className={styles.pageArrows}>
+      <FitItem id="page-arrows" priority={FIT_PRIORITY.pageArrows}>
         <IconButton
           icon={ArrowUp}
           label="Previous page"
@@ -122,11 +129,11 @@ function PageIndicator({ tabId, doc, page }: { tabId: string; doc: DocumentInfo;
           inert={page >= doc.pageCount - 1}
           onClick={() => controllerFor(tabId)?.nextPage()}
         />
-      </span>
+      </FitItem>
       <label
         className={cx(controls.field, styles.pageInput)}
         style={{ width: `max(48px, calc(${chars + 1}ch + 2 * var(--space-2) + 2px))` }}
-        data-tip={"Go to page  Ctrl+G"}
+        data-tip={countHidden ? `Go to page, ${of}  Ctrl+G` : "Go to page  Ctrl+G"}
       >
         <input
           ref={input}
@@ -139,7 +146,9 @@ function PageIndicator({ tabId, doc, page }: { tabId: string; doc: DocumentInfo;
           onKeyDown={onKeyDown}
         />
       </label>
-      <span className={styles.of}>{of}</span>
+      <FitItem id="page-count" priority={FIT_PRIORITY.pageCount}>
+        <span className={styles.of}>{of}</span>
+      </FitItem>
     </>
   );
 }
@@ -158,6 +167,85 @@ function ZoomControl({ tabId, view }: { tabId: string; view: ViewState }) {
   };
 
   const items: MenuEntry[] = [
+    ...fitItems(tabId, view),
+    { type: "separator", id: "s" },
+    ...ZOOM_PRESETS.map(
+      (preset): MenuEntry => ({
+        id: `z${preset}`,
+        label: formatZoom(preset),
+        checked: !view.fit && preset !== 1 && Math.abs(view.zoom - preset) < 1e-6,
+        onSelect: () => controller()?.zoomTo(preset),
+      }),
+    ),
+  ];
+
+  return (
+    <>
+      <FitItem id="zoom-steps" priority={FIT_PRIORITY.zoomSteps}>
+        <IconButton
+          icon={Minus}
+          label="Zoom out"
+          tip={"Zoom out  Ctrl+Minus"}
+          onClick={() => controller()?.zoomStep(-1)}
+        />
+      </FitItem>
+      <FitItem id="zoom-box" priority={FIT_PRIORITY.zoomBox}>
+        <div className={cx(controls.field, styles.zoomBox)}>
+          <input
+            value={text}
+            aria-label="Zoom"
+            role="combobox"
+            aria-expanded={Boolean(menu.anchor)}
+            aria-haspopup="menu"
+            onChange={(event) => setDraft(event.target.value)}
+            onFocus={(event) => event.target.select()}
+            onBlur={() => setDraft(null)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                commit();
+              } else if (event.key === "Escape") {
+                event.preventDefault();
+                setDraft(null);
+                controller()?.focus();
+              } else if (event.key === "ArrowDown" && event.altKey) {
+                event.preventDefault();
+                menu.open(chevron.current!);
+              }
+            }}
+          />
+          <IconButton
+            ref={chevron}
+            icon={ChevronDown}
+            small
+            label="Zoom options"
+            tip={null}
+            tabIndex={-1}
+            aria-expanded={Boolean(menu.anchor)}
+            className={styles.zoomChevron}
+            onClick={(event) => menu.toggle(event.currentTarget)}
+          />
+        </div>
+      </FitItem>
+      <FitItem id="zoom-steps" priority={FIT_PRIORITY.zoomSteps}>
+        <IconButton
+          icon={Plus}
+          label="Zoom in"
+          tip={"Zoom in  Ctrl+Plus"}
+          onClick={() => controller()?.zoomStep(1)}
+        />
+      </FitItem>
+      {menu.anchor && (
+        <Menu anchor={menu.anchor} label="Zoom" items={items} startOnChecked onClose={menu.close} />
+      )}
+    </>
+  );
+}
+
+/** Fit width, Fit page and Actual size: in the zoom menu, and in ⋯ when the zoom box has collapsed. */
+function fitItems(tabId: string, view: ViewState): MenuEntry[] {
+  const controller = () => controllerFor(tabId);
+  return [
     {
       id: "fit-width",
       label: "Fit width",
@@ -176,72 +264,87 @@ function ZoomControl({ tabId, view }: { tabId: string; view: ViewState }) {
       checked: !view.fit && Math.abs(view.zoom - 1) < 1e-6,
       onSelect: () => controller()?.zoomTo(1),
     },
-    { type: "separator", id: "s" },
-    ...ZOOM_PRESETS.map(
-      (preset): MenuEntry => ({
-        id: `z${preset}`,
-        label: formatZoom(preset),
-        checked: !view.fit && preset !== 1 && Math.abs(view.zoom - preset) < 1e-6,
-        onSelect: () => controller()?.zoomTo(preset),
-      }),
-    ),
   ];
+}
 
-  return (
-    <>
-      <IconButton
-        icon={Minus}
-        label="Zoom out"
-        tip={"Zoom out  Ctrl+Minus"}
-        onClick={() => controller()?.zoomStep(-1)}
-      />
-      <div className={cx(controls.field, styles.zoomBox)}>
-        <input
-          value={text}
-          aria-label="Zoom"
-          role="combobox"
-          aria-expanded={Boolean(menu.anchor)}
-          aria-haspopup="menu"
-          onChange={(event) => setDraft(event.target.value)}
-          onFocus={(event) => event.target.select()}
-          onBlur={() => setDraft(null)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              event.preventDefault();
-              commit();
-            } else if (event.key === "Escape") {
-              event.preventDefault();
-              setDraft(null);
-              controller()?.focus();
-            } else if (event.key === "ArrowDown" && event.altKey) {
-              event.preventDefault();
-              menu.open(chevron.current!);
-            }
-          }}
-        />
-        <IconButton
-          ref={chevron}
-          icon={ChevronDown}
-          small
-          label="Zoom options"
-          tip={null}
-          tabIndex={-1}
-          aria-expanded={Boolean(menu.anchor)}
-          className={styles.zoomChevron}
-          onClick={(event) => menu.toggle(event.currentTarget)}
-        />
-      </div>
-      <IconButton
-        icon={Plus}
-        label="Zoom in"
-        tip={"Zoom in  Ctrl+Plus"}
-        onClick={() => controller()?.zoomStep(1)}
-      />
-      {menu.anchor && (
-        <Menu anchor={menu.anchor} label="Zoom" items={items} startOnChecked onClose={menu.close} />
-      )}
-    </>
-  );
+/** Read tools that collapsed into ⋯ (fit.ts). Dark pages is always there. */
+function readOverflow(tabId: string, view: ViewState | undefined, collapsed: ReadonlySet<string>): MenuEntry[] {
+  if (view?.mode !== "read") return [];
+  const entries: MenuEntry[] = [];
+  if (collapsed.has("read-pointer")) {
+    entries.push(
+      {
+        id: "o-select",
+        label: "Select text",
+        icon: TextCursor,
+        shortcut: "V",
+        radio: true,
+        checked: view.tool === "select",
+        onSelect: () => useViews.getState().patch(tabId, { tool: "select" }),
+      },
+      {
+        id: "o-hand",
+        label: "Hand",
+        icon: Hand,
+        shortcut: "H",
+        radio: true,
+        checked: view.tool === "hand",
+        onSelect: () => useViews.getState().patch(tabId, { tool: "hand" }),
+      },
+    );
+  }
+  if (collapsed.has("read-rotate")) {
+    entries.push({
+      id: "o-rotate",
+      label: "Rotate view",
+      icon: RotateCw,
+      shortcut: "Ctrl+Shift+Plus",
+      onSelect: () => controllerFor(tabId)?.rotate(1),
+    });
+  }
+  return entries;
+}
+
+/** Page and zoom controls that collapsed into ⋯ (fit.ts). */
+function viewOverflow(
+  tabId: string,
+  doc: DocumentInfo | undefined,
+  view: ViewState | undefined,
+  collapsed: ReadonlySet<string>,
+): MenuEntry[] {
+  if (!doc || !view || view.mode === "organize") return [];
+  const controller = () => controllerFor(tabId);
+  const entries: MenuEntry[] = [];
+  if (collapsed.has("page-arrows")) {
+    entries.push(
+      {
+        id: "o-previous",
+        label: "Previous page",
+        icon: ArrowUp,
+        shortcut: "PgUp",
+        disabled: view.page <= 0,
+        onSelect: () => controller()?.previousPage(),
+      },
+      {
+        id: "o-next",
+        label: "Next page",
+        icon: ArrowDown,
+        shortcut: "PgDn",
+        disabled: view.page >= doc.pageCount - 1,
+        onSelect: () => controller()?.nextPage(),
+      },
+    );
+  }
+  if (collapsed.has("zoom-steps")) {
+    entries.push(
+      { id: "o-zoom-out", label: "Zoom out", icon: Minus, shortcut: "Ctrl+Minus", onSelect: () => controller()?.zoomStep(-1) },
+      { id: "o-zoom-in", label: "Zoom in", icon: Plus, shortcut: "Ctrl+Plus", onSelect: () => controller()?.zoomStep(1) },
+    );
+  }
+  if (collapsed.has("zoom-box")) {
+    entries.push({ type: "header", id: "o-zoom", label: `Zoom ${formatZoom(view.zoom)}` }, ...fitItems(tabId, view));
+  }
+  return entries;
 }
 
 function formItems(doc: DocumentInfo | undefined, highlight: boolean): MenuEntry[] {
@@ -265,19 +368,51 @@ function formItems(doc: DocumentInfo | undefined, highlight: boolean): MenuEntry
   ];
 }
 
-function MoreMenu({
+function MoreMenu(props: { hasDocument: boolean; doc?: DocumentInfo; tabId: string; view?: ViewState }) {
+  const menu = useMenu();
+  return (
+    <>
+      <IconButton
+        icon={Ellipsis}
+        label="More"
+        tipAlign="end"
+        aria-haspopup="menu"
+        aria-expanded={Boolean(menu.anchor)}
+        onClick={(event) => menu.toggle(event.currentTarget)}
+      />
+      {menu.anchor && <MoreMenuList {...props} anchor={menu.anchor} onClose={menu.close} />}
+    </>
+  );
+}
+
+/** The open ⋯ menu: first what collapsed out of the toolbar, then the document commands. */
+function MoreMenuList({
   hasDocument,
   doc,
   tabId,
-  mode,
+  view,
+  anchor,
+  onClose,
 }: {
   hasDocument: boolean;
   doc?: DocumentInfo;
   tabId: string;
-  mode?: Mode;
+  view?: ViewState;
+  anchor: HTMLElement;
+  onClose: (reason: "select" | "dismiss") => void;
 }) {
   const docId = doc?.docId;
-  const menu = useMenu();
+  const mode = view?.mode;
+  const collapsed = useCollapsed();
+  const annotateOverflow = useAnnotateOverflow(tabId, doc, mode === "annotate" ? collapsed : null);
+  const organizeOverflow = useOrganizeOverflow(tabId, doc, mode === "organize" ? collapsed : null);
+  // In toolbar order: the mode's tools, then the view controls.
+  const overflow = [
+    [...readOverflow(tabId, view, collapsed), ...annotateOverflow, ...organizeOverflow],
+    viewOverflow(tabId, doc, view, collapsed),
+  ]
+    .filter((group) => group.length > 0)
+    .flatMap((group, index): MenuEntry[] => [...group, { type: "separator", id: `s-overflow-${index}` }]);
   const theme = useSettings((state) => state.theme);
   const darkPages = useSettings((state) => state.darkPages);
   const highlightFields = useSettings((state) => state.highlightFields);
@@ -288,6 +423,7 @@ function MoreMenu({
     ["dark", "Dark theme"],
   ];
   const items: MenuEntry[] = [
+    ...overflow,
     { id: "open", label: "Open…", shortcut: "Ctrl+O", onSelect: () => runCommand("openFile") },
     {
       id: "save",
@@ -373,28 +509,17 @@ function MoreMenu({
     },
     { id: "about", label: "About Arno", onSelect: () => runCommand("about") },
   ];
-  return (
-    <>
-      <IconButton
-        icon={Ellipsis}
-        label="More"
-        tipAlign="end"
-        aria-haspopup="menu"
-        aria-expanded={Boolean(menu.anchor)}
-        onClick={(event) => menu.toggle(event.currentTarget)}
-      />
-      {menu.anchor && (
-        <Menu anchor={menu.anchor} label="More" align="end" items={items} onClose={menu.close} />
-      )}
-    </>
-  );
+  return <Menu anchor={anchor} label="More" align="end" items={items} onClose={onClose} />;
 }
 
-const MODES: { value: Mode; label: string; tip: string; disabled?: boolean }[] = [
-  { value: "read", label: "Read", tip: "Read  Alt+1" },
-  { value: "annotate", label: "Annotate", tip: "Annotate  Alt+2" },
-  { value: "organize", label: "Organize", tip: "Organize  Alt+3" },
+const MODES: SegmentItem<Mode>[] = [
+  { value: "read", label: "Read", icon: BookOpen, tip: "Read  Alt+1" },
+  { value: "annotate", label: "Annotate", icon: PencilLine, tip: "Annotate  Alt+2" },
+  { value: "organize", label: "Organize", icon: LayoutGrid, tip: "Organize  Alt+3" },
 ];
+
+/** Width of the mode switch as icons: three 32px segments and two 2px gaps. */
+const MODE_ICONS_WIDTH = 3 * 32 + 2 * 2;
 
 export function Toolbar({ tabId, doc, view }: { tabId: string; doc?: DocumentInfo; view?: ViewState }) {
   const patch = useViews((state) => state.patch);
@@ -404,82 +529,99 @@ export function Toolbar({ tabId, doc, view }: { tabId: string; doc?: DocumentInf
 
   const announce = useAnnouncedPage(view?.page, doc?.pageCount);
   const organizing = view?.mode === "organize";
+  const toolbar = useRef<HTMLDivElement>(null);
+  const spacer = useRef<HTMLDivElement>(null);
+  const collapsed = useToolbarFit(toolbar, spacer);
 
   return (
-    <div className={styles.toolbar} role="toolbar" aria-label="Document" data-mode={view?.mode}>
-      <IconButton
-        icon={PanelLeft}
-        label="Sidebar"
-        tip={organizing ? "Sidebar\nThe page grid already shows every page" : "Sidebar  F4"}
-        pressed={Boolean(view?.sidebarOpen) && !organizing}
-        inert={!enabled || organizing}
-        onClick={() => view && patch(tabId, { sidebarOpen: !view.sidebarOpen })}
-      />
-      <Segmented
-        label="Mode"
-        items={MODES}
-        value={view?.mode ?? "read"}
-        onChange={(mode) => setMode(tabId, mode)}
-      />
-      <Divider />
-      {view?.mode === "annotate" && doc ? (
-        <AnnotateToolbar tabId={tabId} doc={doc} />
-      ) : organizing && doc ? (
-        <OrganizeToolbar tabId={tabId} doc={doc} />
-      ) : (
-        <div className={styles.group}>
-          <Segmented<Tool>
-            label="Pointer"
-            variant="icons"
-            items={[
-              { value: "select", label: "Select text", icon: TextCursor, tip: "Select text  V" },
-              { value: "hand", label: "Hand", icon: Hand, tip: "Hand  H" },
-            ]}
-            value={view?.tool ?? "select"}
-            onChange={(tool) => patch(tabId, { tool })}
-          />
-          <IconButton
-            icon={RotateCw}
-            label="Rotate view"
-            tip={"Rotate view  Ctrl+Shift+Plus"}
-            inert={!enabled}
-            onClick={() => controllerFor(tabId)?.rotate(1)}
-          />
-          <IconButton
-            icon={Moon}
-            label="Dark pages"
-            pressed={darkPages}
-            onClick={() => useSettings.getState().setDarkPages(!darkPages)}
-          />
-        </div>
-      )}
-      <div className={styles.spacer} />
-      {doc && <SaveButton docId={doc.docId} />}
-      {doc && view && organizing && <OrganizeStatus tabId={tabId} doc={doc} />}
-      {doc && view && !organizing && (
-        <div className={styles.group}>
-          <PageIndicator tabId={tabId} doc={doc} page={view.page} />
-          <Divider />
-          <ZoomControl tabId={tabId} view={view} />
-          <Divider />
-        </div>
-      )}
-      {!organizing && (
+    <CollapsedContext.Provider value={collapsed}>
+      <div ref={toolbar} className={styles.toolbar} role="toolbar" aria-label="Document" data-mode={view?.mode}>
         <IconButton
-          icon={Search}
-          label="Find"
-          tip={"Find  Ctrl+F"}
-          tipAlign="end"
-          pressed={findOpen}
-          inert={!enabled}
-          onClick={() => (findOpen ? dismissFind(tabId) : openFind(tabId))}
+          icon={PanelLeft}
+          label="Sidebar"
+          tip={organizing ? "Sidebar\nThe page grid already shows every page" : "Sidebar  F4"}
+          pressed={Boolean(view?.sidebarOpen) && !organizing}
+          inert={!enabled || organizing}
+          onClick={() => view && patch(tabId, { sidebarOpen: !view.sidebarOpen })}
         />
-      )}
-      <MoreMenu hasDocument={enabled} doc={doc} tabId={tabId} mode={view?.mode} />
-      <span className="visually-hidden" aria-live="polite">
-        {organizing ? "" : announce}
-      </span>
-    </div>
+        <FitItem id="mode-labels" priority={FIT_PRIORITY.modeLabels} compact estimate={MODE_ICONS_WIDTH}>
+          {(icons) => (
+            <Segmented
+              label="Mode"
+              variant={icons ? "icons" : "text"}
+              items={MODES}
+              value={view?.mode ?? "read"}
+              onChange={(mode) => setMode(tabId, mode)}
+            />
+          )}
+        </FitItem>
+        <Divider />
+        {view?.mode === "annotate" && doc ? (
+          <AnnotateToolbar tabId={tabId} doc={doc} />
+        ) : organizing && doc ? (
+          <OrganizeToolbar tabId={tabId} doc={doc} />
+        ) : (
+          <div className={styles.group}>
+            <FitItem id="read-pointer" priority={FIT_PRIORITY.tool}>
+              <Segmented<Tool>
+                label="Pointer"
+                variant="icons"
+                items={[
+                  { value: "select", label: "Select text", icon: TextCursor, tip: "Select text  V" },
+                  { value: "hand", label: "Hand", icon: Hand, tip: "Hand  H" },
+                ]}
+                value={view?.tool ?? "select"}
+                onChange={(tool) => patch(tabId, { tool })}
+              />
+            </FitItem>
+            <FitItem id="read-rotate" priority={FIT_PRIORITY.tool}>
+              <IconButton
+                icon={RotateCw}
+                label="Rotate view"
+                tip={"Rotate view  Ctrl+Shift+Plus"}
+                inert={!enabled}
+                onClick={() => controllerFor(tabId)?.rotate(1)}
+              />
+            </FitItem>
+            {/* Dark pages is always in ⋯ as well. */}
+            <FitItem id="read-dark" priority={FIT_PRIORITY.tool}>
+              <IconButton
+                icon={Moon}
+                label="Dark pages"
+                pressed={darkPages}
+                onClick={() => useSettings.getState().setDarkPages(!darkPages)}
+              />
+            </FitItem>
+          </div>
+        )}
+        <div ref={spacer} className={styles.spacer} />
+        {doc && <SaveButton docId={doc.docId} />}
+        {doc && view && organizing && <OrganizeStatus tabId={tabId} doc={doc} />}
+        {doc && view && !organizing && (
+          <div className={styles.group}>
+            <PageIndicator tabId={tabId} doc={doc} page={view.page} />
+            <Divider />
+            <ZoomControl tabId={tabId} view={view} />
+            <Divider />
+          </div>
+        )}
+        {!organizing && (
+          <IconButton
+            icon={Search}
+            label="Find"
+            tip={"Find  Ctrl+F"}
+            tipAlign="end"
+            pressed={findOpen}
+            inert={!enabled}
+            onClick={() => (findOpen ? dismissFind(tabId) : openFind(tabId))}
+          />
+        )}
+        <MoreMenu hasDocument={enabled} doc={doc} tabId={tabId} view={view} />
+        <span className="visually-hidden" aria-live="polite">
+          {organizing ? "" : announce}
+        </span>
+      </div>
+    </CollapsedContext.Provider>
   );
 }
 
