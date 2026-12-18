@@ -4,6 +4,10 @@ A lightweight, open-source PDF reader and editor for people who are tired of pay
 
 Arno aims to cover what most people actually use Adobe Acrobat for (reading, annotating, filling and signing forms, organizing pages, redacting, OCR, and an optional AI assistant) in a desktop app that installs in tens of megabytes, not gigabytes. Every feature is free. There is no paid tier.
 
+![Arno showing a page with a river map, with page thumbnails in the sidebar](docs/images/reader.png)
+
+**Download:** get the Windows x64 installer from the [latest release](https://github.com/nalyDzzz/arno/releases/latest). The installer is not code-signed yet, so Windows SmartScreen may warn you the first time; choose **More info → Run anyway**.
+
 The project was called Recto until 2026-12-18.
 
 > **Status (first build, Windows x64):** a working reader, annotator and page organizer.
@@ -11,6 +15,20 @@ The project was called Recto until 2026-12-18.
 > Annotate with highlights, comments, ink, shapes and text boxes; fill and flatten forms; sign with drawn, typed or image signatures.
 > Organize pages (reorder, rotate, delete, duplicate, insert), merge, split, extract, convert images, and add watermarks, headers and page numbers. Saves are incremental with undo and crash recovery.
 > Engines for compression, passwords, clean copies, repair, making scans searchable (OCR) and the bring-your-own-provider AI assistant are built and tested but not yet in the interface. See [Next up](docs/ROADMAP.md#next-up-deferred-from-the-first-build-2026-12-17).
+
+## Screenshots
+
+![Annotate mode with yellow and green highlights, a red freehand loop, a blue text box and a sticky note, listed in the Comments panel](docs/images/annotate.png)
+
+Annotate with highlights, notes, freehand ink and text boxes. Every comment is listed in the sidebar.
+
+![Organize mode showing all eleven pages of a document as a grid of thumbnails](docs/images/organize.png)
+
+Organize pages in a grid: reorder, rotate, delete, duplicate, insert and extract.
+
+![The reader in dark mode, showing an illustrated cover page](docs/images/dark.png)
+
+Dark mode for the interface. Pages keep their own colors unless you turn on dark pages.
 
 ## Planned features
 
