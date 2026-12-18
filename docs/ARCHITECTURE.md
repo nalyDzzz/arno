@@ -1,6 +1,6 @@
 # Architecture
 
-This document records the decisions that every part of Recto follows. Change it in the same commit as any code that departs from it.
+This document records the decisions that every part of Arno follows. Change it in the same commit as any code that departs from it.
 
 ## Goals that drive the design
 
@@ -16,7 +16,7 @@ This document records the decisions that every part of Recto follows. Change it 
 │ React app                                     │  IPC   │ Tauri commands (thin)             │
 │  viewer, sidebar, tools, stores               │◀──────▶│   │                               │
 │  src/lib/api/  ← only IPC boundary            │        │   ▼  request + oneshot reply      │
-│                                               │ recto: │ Engine thread (owns PDFium)       │
+│                                               │ arno:  │ Engine thread (owns PDFium)       │
 │  <canvas> page tiles ◀────────────────────────┼────────┤  documents, render, text, edits   │
 └───────────────────────────────────────────────┘ scheme └───────────────────────────────────┘
 ```
@@ -33,7 +33,7 @@ PDFium is not thread-safe, and `pdfium-render`'s `PdfDocument<'a>` borrows the `
 
 Keep the `thread_safe` feature enabled. In `pdfium-render` 0.9.7, `Pdfium::new` only calls `FPDF_InitLibrary` under this feature. It also makes document types Send/Sync, so the one-thread rule is enforced by convention. Tests share one engine per process because the binding is stored in a global OnceCell.
 
-On Windows the engine allows shared reads only. Another program cannot overwrite a PDF until Recto closes it, matching Acrobat. This protects PDFium's on-demand reads. Opening reads rotation-applied sizes and labels directly from the document without loading page content. A size failure reserves 612 × 792 points with `broken: true`. Requests for that page fail with `brokenPage`. Intrinsic rotation stays in the engine. Crop bounds and rotation are cached per document page on first use, including for coordinate destinations in links and outlines. Page edits must invalidate affected entries.
+On Windows the engine allows shared reads only. Another program cannot overwrite a PDF until Arno closes it, matching Acrobat. This protects PDFium's on-demand reads. Opening reads rotation-applied sizes and labels directly from the document without loading page content. A size failure reserves 612 × 792 points with `broken: true`. Requests for that page fail with `brokenPage`. Intrinsic rotation stays in the engine. Crop bounds and rotation are cached per document page on first use, including for coordinate destinations in links and outlines. Page edits must invalidate affected entries.
 
 Link and outline URI actions are limited to `http`, `https` and `mailto`. The UI must still confirm external navigation.
 
@@ -45,10 +45,10 @@ If one engine thread is ever too slow, the planned extension is N engine threads
 
 The main webview permits navigation only within its own origin. Rust derives it from Tauri's development URL or the webview's platform-specific `tauri` protocol URL. The render handler requires exactly one matching `Origin` header from the main webview before submitting work. Foreign or missing origins receive HTTP 403 without CORS permission.
 
-Page pixels do not go through JSON IPC. A custom URI scheme handler (`recto://`, which WebView2 sees as `http://recto.localhost/`) answers render requests asynchronously:
+Page pixels do not go through JSON IPC. A custom URI scheme handler (`arno://`, which WebView2 sees as `http://arno.localhost/`) answers render requests asynchronously:
 
 ```
-recto://localhost/render/{docId}/{pageIndex}?scale={s}&gen={g}[&view=main|thumbs][&x=&y=&w=&h=]
+arno://localhost/render/{docId}/{pageIndex}?scale={s}&gen={g}[&view=main|thumbs][&x=&y=&w=&h=]
 ```
 
 - `view` (default `main`) names an independent generation counter per document. The main page view and the thumbnail strip each advance their own generation, so scrolling the page view never cancels thumbnails and vice versa. Thumbnail renders are background work regardless of scale.
@@ -158,7 +158,7 @@ Register the main window's `open-paths` listener **before** calling `takeLaunchP
 
 ## OCR
 
-Windows recognition runs locally against installed language packs. Recto ships
+Windows recognition runs locally against installed language packs. Arno ships
 no OCR models. Recognition alone never changes the PDF. The commands are Windows-only.
 
 ```ts
@@ -289,8 +289,8 @@ scan geometry and content. This allows reuse after undo without exposing
 cancelled work in viewer search. Strong viewer results at the current
 revision and language can also be reused on unstamped pages.
 
-A private preview omits RectoStamp streams for coverage and recognition.
-Ignore whitespace and the existing Recto OCR font when replacing. Pages
+A private preview omits ArnoStamp streams for coverage and recognition.
+Ignore whitespace and the existing Arno OCR font when replacing. Pages
 without images report `noImage`. For nested images, estimate area from the
 containing form bounds (up to 16 levels). Sample the union of image and
 native character boxes on a 128 × 128 grid. By default, skip as `nativeText`
@@ -320,14 +320,14 @@ A rewritten or merged marker reports `modifiedLayer` even if only whitespace
 changed. Removal reports `noLayer` on unmarked pages. Incremental revisions
 preserve the scan and earlier layers. Removal is not secure erasure.
 
-The private keys `/RectoOCR` (font resource name), `/RectoOCRHash` (digest)
-and `/RectoAlphabet` (UTF-8 CID order) are Recto conventions retained for
+The private keys `/ArnoOCR` (font resource name), `/ArnoOCRHash` (digest)
+and `/ArnoAlphabet` (UTF-8 CID order) are Arno conventions retained for
 compatibility. They are not registered Annex E second-class names. **Tagged
 PDFs retain their existing structure tree, but the new text is untagged.**
 This can break PDF/UA conformance. Tagging OCR text is deferred to the
 accessibility work.
 
-One shared Type0 font uses RectoOCR-Identity-H with a RectoOCR CIDFontType2
+One shared Type0 font uses ArnoOCR-Identity-H with a ArnoOCR CIDFontType2
 descendant. All CIDs map to a half-em glyph with a four-point rectangular
 contour. An empty glyph caused PDFium to lose search hits on rotated pages.
 Rendering mode 3 keeps the contour invisible. Regenerate with
@@ -468,7 +468,7 @@ publishing it. No PDFium handles leave the engine thread. No PDF objects or file
 
 - Both listing commands use PDFium, including on view-only files. IDs are opaque and stable for the open document. Listing supported annotations or form widgets also consults the object table for editability and focus order. The first such access or edit loads the source bytes and object table, freezing ordinal IDs before insertions or removals. PDFium exposes choice labels and sometimes omits an unchecked export state. Accept the returned label or On token and resolve it to the stored value at edit time. An edit preview serves reads from the locked file plus an incremental suffix streamed to an anonymous temporary file. Only changed objects are serialized for the preview. Geometry stays valid because these edits preserve page boxes and rotation.
 - Each document keeps at most 100 undo and redo actions combined, with a 32 MiB budget for estimated object storage. Always keep the newest entry, even if a single undo or redo exceeds that budget. Private appearance streams are reused and Flate-compressed when beneficial. Unreachable new objects are omitted. History entries swap previous indirect objects with replacements, preserving foreign dictionary entries and appearance references. Undo and redo each advance page revisions. Branching after undo gets a fresh state ID, so returning to the same stack depth cannot incorrectly mark a document clean.
-- Save writes and syncs a temporary file in the destination directory, checks the page tree and opens the candidate with PDFium. Windows uses a hidden .recto-save- temporary file, removes stale files older than a day, and uses ReplaceFileW for existing destinations or a non-overwriting move for new ones. Keep the preview on a delete-sharing source reader while releasing the locks. Retry transient sharing failures briefly. After replacement, reacquire the read lock and verify the length and SHA-256 before marking clean. A failed verification keeps the dirty preview for Save As. A failed replacement leaves the original path and save point unchanged. Incremental saves preserve history. Stream the locked prefix and reuse the exact preview suffix. Re-read the candidate with lopdf and PDFium before replacement. Reject xref recovery by either parser. On first edit a private throwaway revision assigns distinct page sizes to prove PDFium and lopdf agree on every page object, including untyped leaves.
+- Save writes and syncs a temporary file in the destination directory, checks the page tree and opens the candidate with PDFium. Windows uses a hidden .arno-save- temporary file, removes stale files older than a day, and uses ReplaceFileW for existing destinations or a non-overwriting move for new ones. Keep the preview on a delete-sharing source reader while releasing the locks. Retry transient sharing failures briefly. After replacement, reacquire the read lock and verify the length and SHA-256 before marking clean. A failed verification keeps the dirty preview for Save As. A failed replacement leaves the original path and save point unchanged. Incremental saves preserve history. Stream the locked prefix and reuse the exact preview suffix. Re-read the candidate with lopdf and PDFium before replacement. Reject xref recovery by either parser. On first edit a private throwaway revision assigns distinct page sizes to prove PDFium and lopdf agree on every page object, including untyped leaves.
 - Annotations have a normal Form XObject with local resources. Keep strokes and arrowheads inside the supplied rect. Text notes explicitly use NoRotate and NoZoom with a top-left anchor. PNG stamps use an RGB image and an optional grayscale soft mask. Inputs are limited to 8 MiB and 4,194,304 pixels.
 - FreeText wraps words at Helvetica advances, preserves explicit line breaks and clips to its bounds. FreeText and text/choice widget appearances use Helvetica with WinAnsi encoding. Unsupported glyphs return unsupportedCharacters with the offending code points. Form appearances use Helvetica advances, inherited DA and Q, rotation, auto size, wrapping and comb spacing. Refresh all affected widgets before clearing NeedAppearances. Flatten refuses clipped or unrepresentable values and skips signature fields. Comment strings can carry Unicode. Radio and checkbox widgets select existing named appearances or receive a fallback. Multi-select lists, pushbuttons and certificate fields are read-only. Form JavaScript is not run. Flattening paints normal appearances into page resources and removes the affected fields from the form hierarchy. Missing appearances that cannot be regenerated fail the operation.
 - Use closeDocument for tabs. Main-window close is intercepted on the engine queue. Clean windows close directly. For dirty documents the shell receives close-requested, can cancel by ignoring it, save and close, or explicitly discard via confirmWindowClose. A requestId is valid only for that prompt and the dirty revisions shown. Stale requests return unsavedChanges. Browser accelerators are disabled on release WebView2 windows.
@@ -530,7 +530,7 @@ discarded. Conflicting form names get a suffix. Internal destinations follow
 page references and deleted targets are removed. Stamps use
 WinAnsi text, {n} (selection ordinal starting at start, default 1), {total}
 (selection count), clockwise rotation in degrees and opacity 0–1. removeStamps
-removes Recto content stamps only.
+removes Arno content stamps only.
 
 ### Page graph and output jobs
 
@@ -968,7 +968,7 @@ page images in a following user message. No provider-side tools are enabled.
   or comment, anchor quote and form label, kind, current and proposed values.
   Preview the intended highlight or comment on the page. Make control,
   bidi and zero-width characters visible. Provide an expander for any
-  shortened content. Put quoted data in a plain box under a fixed Recto
+  shortened content. Put quoted data in a plain box under a fixed Arno
   heading such as “The assistant proposes…”. Keep buttons outside, disable
   both after one click and never focus Approve by default or bind it to Enter.
   Remove the card on done, error or cancellation. A toolResult may arrive
@@ -1007,7 +1007,7 @@ The local test suite uses loopback mocks exclusively.
 
 ## UI
 
-- React + TypeScript + Vite. State in small Zustand stores per concern (`src/stores/`): `tabs` (documents and Start tabs), `views` (page, zoom, rotation and sidebar per tab), `settings`, `recents`. Settings and recent files persist through `tauri-plugin-store` (`recto.json`), with debounced writes; the last page and zoom of each file live in its recent entry.
+- React + TypeScript + Vite. State in small Zustand stores per concern (`src/stores/`): `tabs` (documents and Start tabs), `views` (page, zoom, rotation and sidebar per tab), `settings`, `recents`. Settings and recent files persist through `tauri-plugin-store` (`arno.json`), with debounced writes; the last page and zoom of each file live in its recent entry.
 - Styling: plain CSS with design tokens as CSS custom properties (light and dark), CSS Modules per component. No component kit. Icons from `lucide-react`.
 - The viewer is a virtualized continuous scroll: page offsets computed from `pages[]` sizes and zoom; only pages in or near the viewport mount. Zoom keeps the point under the cursor fixed. Layout, zoom and tile math (`src/viewer/layout.ts`, `zoom.ts`, `tiles.ts`, `plan.ts`) are pure functions with unit tests.
 - **Render pipeline** (`src/viewer/`): each view plans its jobs from the visible range: quick low-resolution previews for visible pages that show nothing yet (when the sharp render is expected to take over 50 ms), then sharp visible pages or tiles, then tile backdrops, then the overscan. A `RenderQueue` keeps a few requests in flight. When planned work goes stale it advances the document's generation, aborts the old fetches and sends again what is still wanted. Late decodes are dropped, and a cancelled (409) render is normal, not an error. During a zoom gesture, pages stretch their last bitmap and request nothing until it settles. Above 8 MP a page becomes 1024px tiles over a 2 MP backdrop.
@@ -1027,7 +1027,7 @@ The local test suite uses loopback mocks exclusively.
 - **Forms** (`src/forms/`): in Read mode, `FormLayer` puts a native control over each fillable field. Text fields are see-through: the page draws the value until the field is edited, then the control draws on white. List boxes use the PDF appearance until focused. Regeneration scrolls /TI to the selection, highlights it and paints visible rows from the top left using the DA size (12 for auto). Values commit through `runEdit` with the "fill" action. Tab and Shift+Tab follow tabOrder across pages. /Tabs R and C group rows and columns, S follows structure-tree object references, and the default is annotation array order (`fields.ts`). The form bar offers field highlights, Reset and Flatten, or says why the form can't be filled (XFA, permissions).
 - **Signatures** (`src/signature/`): made in the web view on a canvas (drawn strokes, a typed name in an installed handwriting font, or a photo with its paper removed against the local paper brightness) and exported as a trimmed transparent PNG within the engine's stamp limits. Saved ones live in the settings store; session-only ones are never written. Placing one adds a Stamp with `imagePng`; Flatten into page makes it page content.
 - **Page list changes** (`src/document/structure.ts`, `pageList.ts`, `pageListEvents.ts`, `followPages.ts`, `historyMirror.ts`; `src/viewer/structuralWindow.ts`, `remap.ts`): an edit that can reorder pages is sent with `structural: true`, which opens a structural window: any render or page read answered while it is open may show the new order under old indices, so it is dropped and asked again. When the `EditResult` carries `pages`, `applyEditOutcome` diffs the old and new lists by page id into a `PageListChange` (where each old index went, which pages turned), moves cached page and thumbnail bitmaps to their new indices (or drops them when the result can't be trusted index by index, as after inserting another file), and tells the `onPageListChange` listeners before the tab shows the new list. Listeners make everything keyed by page index follow its page: the view's page and scroll anchor, back/forward history, the selected annotation, broken pages, the recent entry's last page, Organize selections, page data and outlines; Find searches again. A page that went away maps to the page that took its place. `historyMirror.ts` keeps the UI's copy of the undo stack, so undo and redo of a rotation turn the right thumbnails at once. All of this is pure and tested.
-- **Organize** (`src/organize/`): `OrganizeView` is a virtualized ARIA grid (rows mounted around the viewport plus the focused row) laid out by `gridLayout.ts`; thumbnails come from the `thumbs` view through `ThumbRenderer`, which re-plans when page revisions change. Selection and keyboard rules are pure (`selection.ts`); selections live per tab by page id (`store.ts`), so they survive moves, undo and redo. Reorder animates with FLIP (Web Animations, 250 ms standard ease). Page operations (`actions.ts`) are one `organize` edit each through `runEdit`; a signed document asks once per open document, and `permissions.ts` gives each disabled tool its reason. Output jobs (`jobs.ts`, state in `jobState.ts`) run through `runOrganizeJob` with progress and Cancel in one toast; closing a tab cancels its document's jobs, because the engine cancels them only when the document goes away. The engine has no merge job, so Merge extracts the document to the new file, opens it, inserts each file at its end and saves; Insert images makes a temporary PDF in the temp folder with the images-to-PDF job, inserts it and deletes it (the capability allows removing only `$TEMP/recto-insert-*.pdf`). Stamp dialogs preview by drawing the stamp over the engine's render with the engine's geometry (`stamps.ts`). The removed-content notice has a marked `HOOK(qpdf)` for Save clean copy, off until qpdf lands.
+- **Organize** (`src/organize/`): `OrganizeView` is a virtualized ARIA grid (rows mounted around the viewport plus the focused row) laid out by `gridLayout.ts`; thumbnails come from the `thumbs` view through `ThumbRenderer`, which re-plans when page revisions change. Selection and keyboard rules are pure (`selection.ts`); selections live per tab by page id (`store.ts`), so they survive moves, undo and redo. Reorder animates with FLIP (Web Animations, 250 ms standard ease). Page operations (`actions.ts`) are one `organize` edit each through `runEdit`; a signed document asks once per open document, and `permissions.ts` gives each disabled tool its reason. Output jobs (`jobs.ts`, state in `jobState.ts`) run through `runOrganizeJob` with progress and Cancel in one toast; closing a tab cancels its document's jobs, because the engine cancels them only when the document goes away. The engine has no merge job, so Merge extracts the document to the new file, opens it, inserts each file at its end and saves; Insert images makes a temporary PDF in the temp folder with the images-to-PDF job, inserts it and deletes it (the capability allows removing only `$TEMP/arno-insert-*.pdf`). Stamp dialogs preview by drawing the stamp over the engine's render with the engine's geometry (`stamps.ts`). The removed-content notice has a marked `HOOK(qpdf)` for Save clean copy, off until qpdf lands.
 - **Print** (`src/print/`): `printDocument` shows the Windows print dialog over the main window, then the print thread spools the chosen pages; progress and Cancel show in one toast. On current Windows 11 the dialog itself is the system's modern print dialog, hosted by the shell.
 - Window chrome: frameless window with Mica. The title bar uses `app-region: drag`, and `tauri-plugin-frame` answers `HTMAXBUTTON` over the maximize button for Snap Layouts (DESIGN 2.1).
 - System font stack (`"Segoe UI Variable", "Segoe UI", system-ui, sans-serif` on Windows). No web font downloads.

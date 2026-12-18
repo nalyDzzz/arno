@@ -1,6 +1,6 @@
-# Working on Recto
+# Working on Arno
 
-Recto is an open-source, lightweight Adobe Acrobat replacement: Tauri 2 (Rust) + React/TypeScript + PDFium. License: GPL-3.0-or-later. Read `docs/ARCHITECTURE.md` before changing structure, and `docs/ROADMAP.md` for scope.
+Arno is an open-source, lightweight Adobe Acrobat replacement: Tauri 2 (Rust) + React/TypeScript + PDFium. License: GPL-3.0-or-later. Read `docs/ARCHITECTURE.md` before changing structure, and `docs/ROADMAP.md` for scope.
 
 ## Layout
 
@@ -64,8 +64,8 @@ Windows 11, PowerShell. Use forward-slash or properly quoted paths. WebView2 is 
 
 This is the maintainer's everyday computer, with their own browser, files and apps open.
 
-- When you drive the app with synthetic input or screenshots, act only on Recto's own window. Before any drag, drop, click or keystroke, confirm the target window is Recto; never let input land in another application.
+- When you drive the app with synthetic input or screenshots, act only on Arno's own window. Before any drag, drop, click or keystroke, confirm the target window is Arno; never let input land in another application.
 - Do not open external URLs in the user's browser. Test external links up to the confirmation dialog, or stub the opener.
-- Take screenshots of Recto's window only, not the whole desktop, and delete any capture that shows other apps.
+- Take screenshots of Arno's window only, not the whole desktop, and delete any capture that shows other apps.
 - Never change the user's system settings (default apps, Windows personalization, accessibility options). If a test needs one, report it instead.
-- Install builds only in temporary locations and remove them afterwards; close every Recto process you started.
+- Install builds only in temporary locations and remove them afterwards; close every Arno process you started.

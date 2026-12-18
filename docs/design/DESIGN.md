@@ -1,6 +1,6 @@
-# Recto design
+# Arno design
 
-This is the visual and interaction direction for the Recto UI. The frontend follows it; when the code has to depart from it, change this file in the same commit.
+This is the visual and interaction direction for the Arno UI. The frontend follows it; when the code has to depart from it, change this file in the same commit.
 
 - Tokens: [`tokens.css`](tokens.css). Copy it into `src/styles/` unchanged, and use token names in CSS Modules instead of raw values.
 - Mockup: [`mockup.html`](mockup.html). Open it straight from disk, with no server. It covers the reader window, the start screen and the Organize grid, in light and dark.
@@ -40,9 +40,9 @@ Regions from the top: **title bar** (tabs and caption buttons), **toolbar**, the
 
 ### 2.1 Title bar: custom, with the tabs in it
 
-**Decision:** the window is created with `decorations: false`, and Recto draws its own title bar with the document tabs in it, the way Edge, Windows Terminal and Explorer do.
+**Decision:** the window is created with `decorations: false`, and Arno draws its own title bar with the document tabs in it, the way Edge, Windows Terminal and Explorer do.
 
-**Why:** a native title bar plus a tab strip under it would cost a 32px row that carries nothing but the window title, and the title is already on the active tab. The tabs-in-title-bar pattern is now standard on Windows 11, so it reads as native. Reclaiming that row matters most on 1366×768 and 1280×800 laptops, which are common among the people Recto is for.
+**Why:** a native title bar plus a tab strip under it would cost a 32px row that carries nothing but the window title, and the title is already on the active tab. The tabs-in-title-bar pattern is now standard on Windows 11, so it reads as native. Reclaiming that row matters most on 1366×768 and 1280×800 laptops, which are common among the people Arno is for.
 
 **What native behavior it has to keep** (acceptance criteria for the implementation spike):
 
@@ -66,7 +66,7 @@ Regions from the top: **title bar** (tabs and caption buttons), **toolbar**, the
 
 If none of the three meets the criteria, ship the **native title bar** with the tab strip as the first row of the client area. Every layout dimension is a token, so this is a configuration change, not a redesign. macOS later uses `titleBarStyle: "Overlay"`, with the traffic lights on the left and the tabs starting at 80px.
 
-**Outcome (2026-12-17): option 1 for the drag area, option 2 for the caption buttons.** wry 0.58 hosts WebView2 in windowed mode, where only the caption region kind works. `app-region: drag` makes the empty title bar report `HTCAPTION`, but the caption buttons can't report minimize, maximize or close. Recto uses [`tauri-plugin-frame`](https://crates.io/crates/tauri-plugin-frame) (MIT): a transparent native child window over the maximize button answers `HTMAXBUTTON` and sends hover, press and click to the web title bar, which draws all three buttons. Checked on Windows 11 24H2 with `WM_NCHITTEST` probes and real input. Maximize answers `HTMAXBUTTON`, the empty title bar answers `HTCAPTION`, and tabs and the other buttons stay client area. Double-click, clicking Maximize/Restore, the system menu (right-click and Alt+Space) and Win+Z all work; Win+Z opens the Snap Layouts flyout under Recto's maximize button. The hover flyout wasn't seen, because the test machine has "Show snap layouts when I hover over a window's maximize button" turned off. Check it on a machine with that setting on before release.
+**Outcome (2026-12-17): option 1 for the drag area, option 2 for the caption buttons.** wry 0.58 hosts WebView2 in windowed mode, where only the caption region kind works. `app-region: drag` makes the empty title bar report `HTCAPTION`, but the caption buttons can't report minimize, maximize or close. Arno uses [`tauri-plugin-frame`](https://crates.io/crates/tauri-plugin-frame) (MIT): a transparent native child window over the maximize button answers `HTMAXBUTTON` and sends hover, press and click to the web title bar, which draws all three buttons. Checked on Windows 11 24H2 with `WM_NCHITTEST` probes and real input. Maximize answers `HTMAXBUTTON`, the empty title bar answers `HTCAPTION`, and tabs and the other buttons stay client area. Double-click, clicking Maximize/Restore, the system menu (right-click and Alt+Space) and Win+Z all work; Win+Z opens the Snap Layouts flyout under Arno's maximize button. The hover flyout wasn't seen, because the test machine has "Show snap layouts when I hover over a window's maximize button" turned off. Check it on a machine with that setting on before release.
 
 **Mica:** in Tauri 2 set `transparent: true` and `windowEffects: { effects: ["mica"] }`. Only the title bar is transparent, so Mica shows through; every other region paints an opaque token color. `--color-titlebar` is the solid fallback used when Mica isn't available.
 
@@ -108,7 +108,7 @@ The **Save** text button shows up in the right zone only while the document has 
 
 **AI assistant** (phase 5) is a **panel, not a mode**, since you ask about a document while reading, annotating or editing it. A toggle in the right zone (`message-square-text` icon, label "Assistant") opens a 360px panel on the right of the canvas. The panel header always names where text goes ("Answers from Claude via Anthropic API", or "Local model: llama3 via Ollama"). Actions the assistant proposes (highlight, comment, fill form, redact) appear as cards with Apply and Dismiss, and nothing changes in the document until the user applies one.
 
-**`⋯` (More) menu:** Open… (Ctrl+O), Open recent ▸, Save as… (Ctrl+Shift+S), Print… (Ctrl+P), Show in folder, Document properties (Ctrl+D), Theme ▸ (System, Light, Dark), Settings (Ctrl+,), Keyboard shortcuts (Ctrl+/), About Recto.
+**`⋯` (More) menu:** Open… (Ctrl+O), Open recent ▸, Save as… (Ctrl+Shift+S), Print… (Ctrl+P), Show in folder, Document properties (Ctrl+D), Theme ▸ (System, Light, Dark), Settings (Ctrl+,), Keyboard shortcuts (Ctrl+/), About Arno.
 
 ### 2.4 Sidebar
 
@@ -153,7 +153,7 @@ The **Save** text button shows up in the right zone only while the document has 
 The start screen shows in a **Start tab**: at launch without a file, from `+` / Ctrl+T, and when the last document closes. The window doesn't close when you close the last document. Opening a file from a Start tab replaces that tab, like browser navigation. The toolbar is hidden on Start.
 
 ```
-  ▣ Recto
+  ▣ Arno
 
   [ Open file… ]   Or drop PDFs anywhere in this window.
 
@@ -178,7 +178,7 @@ The start screen shows in a **Start tab**: at launch without a file, from `+` / 
   - Wrong password: the field gets a danger border, the message "That password is incorrect." under it, and the text is selected so the user can retype. No shake animation.
   - Buttons: **Open** (primary, disabled while the field is empty) and **Cancel**, which closes the tab. Enter submits and Esc cancels.
   - Passwords are never stored or logged.
-- **Can't open the file** (`invalidPdf`, `fileNotFound`, `io`): the tab shows a centered message in the canvas instead of a dialog. Title "Recto couldn't open this file", one line of reason derived from the error code (for example "The file is damaged or isn't a PDF."), and the buttons Try again and Close tab.
+- **Can't open the file** (`invalidPdf`, `fileNotFound`, `io`): the tab shows a centered message in the canvas instead of a dialog. Title "Arno couldn't open this file", one line of reason derived from the error code (for example "The file is damaged or isn't a PDF."), and the buttons Try again and Close tab.
 
 ### 2.10 Toasts
 
@@ -240,19 +240,19 @@ These match browsers and common PDF readers. Single-letter tool keys work only i
 | Rotate view clockwise / counter | Ctrl+Shift+Plus / Ctrl+Shift+Minus | Acrobat |
 | Toggle sidebar | F4 | Acrobat |
 | Full screen / read mode | F11; Esc exits | browsers |
-| Read / Annotate / Organize / Edit | Alt+1 / Alt+2 / Alt+3 / Alt+4 | Recto |
+| Read / Annotate / Organize / Edit | Alt+1 / Alt+2 / Alt+3 / Alt+4 | Arno |
 | Select text tool / Hand tool | V / H (Read); hold Space for temporary hand | design tools |
 | Copy | Ctrl+C | all |
 | Select all (text on page; pages in Organize) | Ctrl+A | all |
 | Undo / redo | Ctrl+Z / Ctrl+Y, Ctrl+Shift+Z | all |
-| Annotate tools | H highlight, U underline, K strikeout, N note, P pen, R rectangle, O ellipse, L line, A arrow, T text box, S signature, Esc back to select | Recto |
-| Organize | Delete removes selected pages; R / Shift+R rotate right / left; Ctrl+Left / Ctrl+Right move selection | Recto |
+| Annotate tools | H highlight, U underline, K strikeout, N note, P pen, R rectangle, O ellipse, L line, A arrow, T text box, S signature, Esc back to select | Arno |
+| Organize | Delete removes selected pages; R / Shift+R rotate right / left; Ctrl+Left / Ctrl+Right move selection | Arno |
 | Move focus between regions | F6 / Shift+F6 (title bar → toolbar → sidebar → canvas → panel → toasts) | Windows, browsers |
 | Context menu | Shift+F10, Menu key | Windows |
 | Settings | Ctrl+, | common |
 | Keyboard shortcuts | Ctrl+/ | common |
 
-Conflict notes: Ctrl+1…9 belong to tabs, as in browsers, so Acrobat's Ctrl+1 / Ctrl+2 (actual size / fit width) aren't bound; Actual size is in the zoom dropdown. Browsers use Ctrl+G for "find next"; Recto follows the PDF-reader meaning (go to page), and F3 and Enter cover find next. Don't use Ctrl+Alt combinations for anything: on AltGr layouts they type characters.
+Conflict notes: Ctrl+1…9 belong to tabs, as in browsers, so Acrobat's Ctrl+1 / Ctrl+2 (actual size / fit width) aren't bound; Actual size is in the zoom dropdown. Browsers use Ctrl+G for "find next"; Arno follows the PDF-reader meaning (go to page), and F3 and Enter cover find next. Don't use Ctrl+Alt combinations for anything: on AltGr layouts they type characters.
 
 ## 4. Accessibility
 
@@ -327,21 +327,21 @@ Common to all controls: `--radius-sm`, height `--size-control` (32px) unless not
 | Modes switched by a text segmented control at the toolbar's left; view controls fixed at the right | Modes are concepts best named in words; fixed view controls mean muscle memory survives a mode change. |
 | Assistant is a panel, not a mode | You ask about a document while doing something else with it. |
 | Quick-annotate bar on text selection in Read mode | Highlighting while reading is the most common annotation and shouldn't need a mode switch. |
-| Accent "Recto ink" `#136A78` light / `#5FC3D1` dark | A calm blue-green, like fountain-pen ink. It sets Recto apart from Windows default blue and Acrobat red, and doesn't clash with the yellow and orange used for find hits and highlights. AA for text in both themes. |
+| Accent "Arno ink" `#136A78` light / `#5FC3D1` dark | A calm blue-green, like fountain-pen ink. It sets Arno apart from Windows default blue and Acrobat red, and doesn't clash with the yellow and orange used for find hits and highlights. AA for text in both themes. |
 | Compact density: 40 + 44px of chrome, 32px controls, 13px UI text | Productivity tool used all day on laptop screens; still meets 24px target minimum. |
 | Pages stay white in dark theme; inversion is an opt-in view setting | The document's colors are the document; inverting changes meaning of images and color-coded content. |
 | Find bar floats over the canvas corner | Opening find never moves the text being read. |
 | No status bar | Page and zoom are in the toolbar; the bottom edge belongs to the page. |
-| Keep "Recto ink" as the accent; "follow Windows accent color" may come later as a setting | A fixed accent keeps the find-hit and highlight colors predictable. |
+| Keep "Arno ink" as the accent; "follow Windows accent color" may come later as a setting | A fixed accent keeps the find-hit and highlight colors predictable. |
 | Snap Layouts via `tauri-plugin-decorum` (or similar) is acceptable; if no approach is reliable, use the native title bar | Native window behavior matters more than the saved row. |
 | Ctrl+1–9 switch tabs; Ctrl+G is go to page | Browser tab habits are stronger than Acrobat's zoom shortcuts; every PDF reader uses Ctrl+G for go to page. F3 / Shift+F3 and Enter in the find bar cover find next. |
 | v1 dark-page inversion also inverts images | It is opt-in; selective recoloring of text and vector content can come later from the engine. |
-| Print uses the Windows print dialog first | Cheapest path to working printing; a Recto print preview can come later. |
+| Print uses the Windows print dialog first | Cheapest path to working printing; a Arno print preview can come later. |
 | Closing the last document leaves the window open on the Start tab | A reader is often kept open between documents; Ctrl+W on Start closes the window. |
 | Snap Layouts through `tauri-plugin-frame` (option 2 in 2.1), with `app-region: drag` for the drag area (2026-12-17) | wry's windowed WebView2 supports only the caption region kind, so the maximize button needs a native window that answers `HTMAXBUTTON`. The plugin is small and MIT-licensed, and the buttons stay HTML. Verified by hit-test probes, Win+Z and the system menu. The hover flyout still has to be seen on a machine with that Windows setting on. |
 | Fit width and Fit page use the widest and tallest page | With mixed page sizes, fitting the current page would change the zoom on every page turn. Fitting the largest keeps one zoom for the whole document and never crops a page. |
 | Space: a tap scrolls a screen when released; holding Space and dragging pans | Section 3 gives Space two jobs (scroll a screen, temporary hand). Deciding on release lets both work. |
-| A lone Alt press is swallowed | In the frameless window a lone Alt becomes `SC_KEYMENU`, and Windows' menu mode stalls the web view until the next key. Recto has no menu bar. Alt+Space and Alt+1 still work. |
+| A lone Alt press is swallowed | In the frameless window a lone Alt becomes `SC_KEYMENU`, and Windows' menu mode stalls the web view until the next key. Arno has no menu bar. Alt+Space and Alt+1 still work. |
 | Ctrl+W on a Start tab closes the window only when it is the only tab; otherwise it closes that tab | Closing a stray Start tab shouldn't take the open documents with it. |
 | The tab-modal password dialog dims the tab's toolbar too | The toolbar belongs to the tab and has nothing to act on until the file opens. Other tabs and the title bar stay live. |
 | Recent rows are 52px with a 32×44 thumbnail, as in the mockup (2.8 says 48px and 32×40) | The mockup's thumbnail is closer to the shape of Letter and A4 pages. |
@@ -373,5 +373,5 @@ Common to all controls: `--radius-sm`, height `--size-control` (32px) unless not
 | The restricted-document notice names page changes ("…don't allow you to add, remove or move pages") when only assembly is refused (2026-12-17) | The general text didn't say which tools are off or why. |
 | The removed-content warning ("What you removed can still be recovered from the saved file…") stays until the document closes; it can't be dismissed (2026-12-17) | It is a privacy warning about the file on disk; dismissing it doesn't make it untrue. "Save clean copy" joins it when qpdf lands. |
 | Job progress is one toast per job with Cancel, shown after 400ms and updated at most every 100ms; it turns into the result (with Show in folder) or the error (2026-12-17) | Most jobs finish before 400ms; a toast that flashes is noise. One toast per job keeps the three-toast limit for the outcome. |
-| Stamp dialogs preview on the current page (or the first page stamped), drawn by Recto over the engine's render using the engine's geometry; text is limited to Western European letters (2026-12-17) | The engine has no preview command, and its built-in font covers WinAnsi only; the dialog says so before Add instead of failing after. |
+| Stamp dialogs preview on the current page (or the first page stamped), drawn by Arno over the engine's render using the engine's geometry; text is limited to Western European letters (2026-12-17) | The engine has no preview command, and its built-in font covers WinAnsi only; the dialog says so before Add instead of failing after. |
 | Up, down and remove buttons in the Merge and Images to PDF file lists have no tooltips (2026-12-17) | Hidden tooltips still overflow a scrolling list and showed scrollbars for three files. The icons are the usual ones and have accessible names. |

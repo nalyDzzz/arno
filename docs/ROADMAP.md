@@ -53,7 +53,7 @@ Milestones are merged to `main` in order. Each one leaves the app usable.
 - [ ] Chat with the document, answers cite pages
 - [ ] Summarize, explain selection, rewrite/draft text
 - [ ] Assistant actions through the same commands as the UI (highlight, comment, fill forms, redact), each shown for approval
-- [ ] Optional MCP server so external agents can drive Recto
+- [ ] Optional MCP server so external agents can drive Arno
 
 ## Next up (deferred from the first build, 2026-12-17)
 

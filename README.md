@@ -1,8 +1,10 @@
-# Recto
+# Arno
 
 A lightweight, open-source PDF reader and editor for people who are tired of paywalls.
 
-Recto aims to cover what most people actually use Adobe Acrobat for (reading, annotating, filling and signing forms, organizing pages, redacting, OCR, and an optional AI assistant) in a desktop app that installs in tens of megabytes, not gigabytes. Every feature is free. There is no paid tier.
+Arno aims to cover what most people actually use Adobe Acrobat for (reading, annotating, filling and signing forms, organizing pages, redacting, OCR, and an optional AI assistant) in a desktop app that installs in tens of megabytes, not gigabytes. Every feature is free. There is no paid tier.
+
+The project was called Recto until 2026-12-18.
 
 > **Status (first build, Windows x64):** a working reader, annotator and page organizer.
 > Read with tabs, zoom, thumbnails, bookmarks, search, text selection, dark mode and printing.
@@ -63,6 +65,6 @@ Contributor conventions are in [AGENTS.md](AGENTS.md).
 
 ## License
 
-Recto is free software under the [GNU General Public License v3.0 or later](LICENSE). Anyone may use, study, change and share it; distributed modifications must stay under the same license.
+Arno is free software under the [GNU General Public License v3.0 or later](LICENSE). Anyone may use, study, change and share it; distributed modifications must stay under the same license.
 
 Third-party components keep their own licenses (PDFium is BSD-3-Clause). See [third-party notices](THIRD_PARTY_NOTICES.md).
