@@ -246,7 +246,7 @@ impl Handle<'_> {
 }
 
 pub(super) fn slot(page: u32, i: usize, nm: &str) -> String {
-    if let Some(id) = nm.strip_prefix("Recto-")
+    if let Some(id) = nm.strip_prefix("Arno-")
         && id
             .split_once('.')
             .is_some_and(|(n, g)| n.parse::<u32>().is_ok() && g.parse::<u16>().is_ok())

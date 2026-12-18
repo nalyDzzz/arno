@@ -39,7 +39,7 @@ def generate(path):
 
 
 def validate_font():
-    data = (Path(__file__).resolve().parents[1] / "src-tauri/src/engine/edit/RectoOCR.ttf").read_bytes()
+    data = (Path(__file__).resolve().parents[1] / "src-tauri/src/engine/edit/ArnoOCR.ttf").read_bytes()
     font = TTFont(io.BytesIO(data), checkChecksums=2)
     font.ensureDecompiled()
     assert font["OS/2"].fsSelection & 64
@@ -87,7 +87,7 @@ def verify(path, expected):
             if not ocr:
                 assert not any(t.strip() for t in texts), texts
                 continue
-            fonts.update(f[0] for f in page.get_fonts() if f[3] == "RectoOCR-Identity-H")
+            fonts.update(f[0] for f in page.get_fonts() if f[3] == "ArnoOCR-Identity-H")
             words = page.get_text("words")
             assert len(words) == sum(len(line["words"]) for line in ocr["lines"])
             for line in ocr["lines"]:

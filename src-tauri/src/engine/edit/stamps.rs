@@ -139,7 +139,7 @@ impl Stamp {
             let key = editor.pages[index];
             let mut dict = c.dict(editor, key)?;
             let (mut res, mut objects) = resources(editor, &dict)?;
-            let mut name = format!("RectoStamp{}", form.0);
+            let mut name = format!("ArnoStamp{}", form.0);
             while objects.has(name.as_bytes()) {
                 name.push('_');
             }
@@ -157,7 +157,7 @@ impl Stamp {
                     height: h,
                 },
             );
-            let marker = dictionary! {"RectoStamp"=>Object::Name(name.as_bytes().to_vec())};
+            let marker = dictionary! {"ArnoStamp"=>Object::Name(name.as_bytes().to_vec())};
             let (saves, restores) = graphics_stack(editor, &items)?;
             items.insert(
                 0,
@@ -184,8 +184,8 @@ pub(super) fn remove(editor: &Editor, c: &mut Change, index: usize) -> Result<()
     let mut removed = BTreeSet::new();
     items.retain(|obj| {
         if let Some(Object::Stream(s)) = editor.resolve(obj)
-            && let Ok(name) = s.dict.get(b"RectoStamp").and_then(Object::as_name)
-            && name.starts_with(b"RectoStamp")
+            && let Ok(name) = s.dict.get(b"ArnoStamp").and_then(Object::as_name)
+            && name.starts_with(b"ArnoStamp")
         {
             removed.insert(name.to_vec());
             return false;

@@ -196,7 +196,7 @@ async fn native_checks(engine: &Engine, id: &str, pages: &[Option<Arc<OcrPage>>]
             }
         }
         eprintln!(
-            "Recto selection page {} max corner error {max_error:.4} pt",
+            "Arno selection page {} max corner error {max_error:.4} pt",
             page.page_index
         );
         assert!(max_error < 0.5);

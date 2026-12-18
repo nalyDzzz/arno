@@ -257,9 +257,9 @@ impl Editor {
                     return Err(unsupported("Unexpected reference outside selected pages"));
                 }
                 if let Some(nm) = self.get(d, b"NM")
-                    && string_value(nm).starts_with("Recto-")
+                    && string_value(nm).starts_with("Arno-")
                 {
-                    d.set("NM", text_string(&format!("Recto-{}", object_id(new))));
+                    d.set("NM", text_string(&format!("Arno-{}", object_id(new))));
                 }
                 if copy.fields.contains(&id) {
                     if let Some(Object::Array(items)) = self.get(d, b"Kids") {

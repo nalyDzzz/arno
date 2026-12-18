@@ -14,7 +14,7 @@ fn candidate(mut file: File) -> Result<bool> {
         let len = carry + n;
         if buffer[..len]
             .split(|b| *b == b'/')
-            .any(|name| name.starts_with(b"RectoOCR"))
+            .any(|name| name.starts_with(b"ArnoOCR"))
         {
             return Ok(true);
         }
@@ -28,11 +28,11 @@ fn candidate(mut file: File) -> Result<bool> {
 fn keep(id: ObjectId, obj: &mut Object) -> Option<(ObjectId, Object)> {
     match obj {
         Object::Stream(stream) => {
-            let name = stream.dict.get(b"RectoOCR").ok()?.as_name().ok()?;
-            if !name.starts_with(b"RectoOCR") {
+            let name = stream.dict.get(b"ArnoOCR").ok()?.as_name().ok()?;
+            if !name.starts_with(b"ArnoOCR") {
                 return None;
             }
-            *obj = Object::Name(b"RectoOCR".to_vec());
+            *obj = Object::Name(b"ArnoOCR".to_vec());
         }
         Object::Array(_) | Object::Reference(_) => (),
         Object::Dictionary(dict)
@@ -58,7 +58,7 @@ pub(super) fn layers(doc: &Document) -> Result<Vec<u32>> {
         lopdf::Document::load_with_options(&doc.path, options).map_err(AppError::internal)?;
     let marked = |o: &Object| {
         file.dereference(o)
-            .is_ok_and(|(_, o)| o.as_name().is_ok_and(|n| n == b"RectoOCR"))
+            .is_ok_and(|(_, o)| o.as_name().is_ok_and(|n| n == b"ArnoOCR"))
     };
     let mut found = vec![];
     for (i, key) in file.page_iter().enumerate() {

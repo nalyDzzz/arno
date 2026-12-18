@@ -14,7 +14,7 @@ def variants():
         del doc.pages[1:]
         for revision in (4, 6):
             doc.save(root / f"aes{revision}.pdf", encryption=pdf.Encryption(
-                owner="owner", user="recto", R=revision, aes=True))
+                owner="owner", user="arno", R=revision, aes=True))
         p = doc.pages[0]
         p.Resources.Font = Dictionary(F1=Dictionary(Type=Name.Font, Subtype=Name.Type1,
                                                    BaseFont=Name.Helvetica))

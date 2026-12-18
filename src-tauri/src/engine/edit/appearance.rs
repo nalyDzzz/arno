@@ -196,7 +196,7 @@ pub(super) fn store(
     // Reuse private streams only. Imported objects can have other owners.
     if let Some(key) = flatten::selected(editor, d)
         && key.0 > editor.original_max
-        && d.get(b"RectoSource").and_then(Object::as_reference).ok() != Some(key)
+        && d.get(b"ArnoSource").and_then(Object::as_reference).ok() != Some(key)
         && editor.object(key).is_some_and(|o| o.as_stream().is_ok())
     {
         change.set(key, stream);
@@ -276,9 +276,9 @@ pub(super) fn make(
         "Stamp" => {
             // Imported stamps can contain arbitrary vector or image resources.
             // Wrap their original normal appearance without decoding its contents.
-            if png.is_none() && !dict.has(b"RectoImage") && dict.has(b"AP") {
+            if png.is_none() && !dict.has(b"ArnoImage") && dict.has(b"AP") {
                 let key = dict
-                    .get(b"RectoSource")
+                    .get(b"ArnoSource")
                     .and_then(Object::as_reference)
                     .ok()
                     .or_else(|| flatten::selected(editor, dict))
@@ -291,7 +291,7 @@ pub(super) fn make(
                 let [l, b, r, t]: [f32; 4] = numbers(dict.get(b"Rect").ok())
                     .try_into()
                     .map_err(|_| invalid("Missing stamp bounds"))?;
-                dict.set("RectoSource", key);
+                dict.set("ArnoSource", key);
                 resources.set("XObject", dictionary! {"Original"=>key});
                 let bbox = vec![0.into(), 0.into(), (r - l).into(), (t - b).into()];
                 let draw = format!(
@@ -302,12 +302,12 @@ pub(super) fn make(
                 return Ok(change.add(Stream::new(dictionary!{"Type"=>"XObject","Subtype"=>"Form","BBox"=>bbox,"Resources"=>resources},draw.into_bytes())));
             }
             let key = if let Some(bytes) = png {
-                dict.remove(b"RectoSource");
+                dict.remove(b"ArnoSource");
                 let key = image(change, bytes)?;
-                dict.set("RectoImage", key);
+                dict.set("ArnoImage", key);
                 key
             } else {
-                dict.get(b"RectoImage")
+                dict.get(b"ArnoImage")
                     .and_then(Object::as_reference)
                     .ok()
                     .filter(|id| {

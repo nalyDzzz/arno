@@ -399,7 +399,7 @@ impl Editor {
                         .map(string_value)
                         .unwrap_or_default();
                     let id = listing::slot(page, i, &nm);
-                    // qpdf renumbers indirect objects but keeps Recto /NM.
+                    // qpdf renumbers indirect objects but keeps Arno /NM.
                     // Never allocate that public ID a second time.
                     if let Some((number, _)) = id.split_once('.')
                         && let Ok(number) = number.parse::<u32>()

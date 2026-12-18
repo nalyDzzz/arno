@@ -179,12 +179,12 @@ impl Editor {
                             .and_then(Object::as_name)
                             .is_ok_and(|s| s != b"S")
                 })
-            || (subtype == "Stamp" && !dict.has(b"RectoImage"));
+            || (subtype == "Stamp" && !dict.has(b"ArnoImage"));
         let contents = !foreign || (subtype != "FreeText" && !dict.has(b"RC"));
         let reason = if !contents {
-            Some("Recto can move this annotation but cannot change its text or appearance.")
+            Some("Arno can move this annotation but cannot change its text or appearance.")
         } else if foreign {
-            Some("Recto preserves the appearance created by another app.")
+            Some("Arno preserves the appearance created by another app.")
         } else {
             None
         };
@@ -240,7 +240,7 @@ impl Editor {
             contents: string(b"Contents"),
             author: string(b"T"),
             modified: string(b"M"),
-            font_size: size.unwrap_or_else(|| number(b"RectoFontSize", 12.)),
+            font_size: size.unwrap_or_else(|| number(b"ArnoFontSize", 12.)),
             quads: coords(b"QuadPoints").as_chunks::<4>().0.to_vec(),
             ink_paths: get(b"InkList")
                 .and_then(|o| o.as_array().ok())
@@ -487,7 +487,7 @@ impl Annotation {
                 }),
             ),
             "FreeText" => {
-                dict.set("RectoFontSize", self.font_size);
+                dict.set("ArnoFontSize", self.font_size);
                 dict.set(
                     "DA",
                     Object::string_literal(format!(
@@ -588,7 +588,7 @@ impl Document {
                 let key = change.add(Object::Null);
                 annots.push(key.into());
                 let mut dict = dictionary! {"Type"=>"Annot","Subtype"=>Object::Name(new.subtype.into_bytes()),"F"=>4,
-                "P"=>page_id,"NM"=>text_string(&format!("Recto-{}",object_id(key))),"CreationDate"=>text_string(&date())};
+                "P"=>page_id,"NM"=>text_string(&format!("Arno-{}",object_id(key))),"CreationDate"=>text_string(&date())};
                 if let Some(role) = new.role {
                     if dict.get(b"Subtype").and_then(Object::as_name).ok() != Some(b"Stamp") {
                         return Err(invalid("Only stamps can be signatures or initials"));

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use super::*;
 
-const PROGRAM: &[u8] = include_bytes!("../RectoOCR.ttf");
-pub(super) const NAME: &str = "RectoOCR";
-const TYPE0: &str = "RectoOCR-Identity-H";
+const PROGRAM: &[u8] = include_bytes!("../ArnoOCR.ttf");
+pub(super) const NAME: &str = "ArnoOCR";
+const TYPE0: &str = "ArnoOCR-Identity-H";
 const FIRST: usize = 32;
 
 fn descendant(change: &mut Change) -> Result<ObjectId> {
@@ -35,7 +35,7 @@ fn cmap(chars: &str) -> Vec<u8> {
     let mut out = String::from(
         "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n\
         /CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n\
-        /CMapName /RectoOCR-UCS def\n/CMapType 2 def\n\
+        /CMapName /ArnoOCR-UCS def\n/CMapType 2 def\n\
         1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n",
     );
     let entries: Vec<_> = chars.chars().enumerate().collect();
@@ -74,12 +74,12 @@ pub(super) fn shared(editor: &Editor, change: &mut Change, pages: &[Arc<OcrPage>
         let font = editor.dict(id).ok()?;
         (font.get(b"BaseFont").ok()?.as_name().ok()? == TYPE0.as_bytes()
             && font.get(b"Subtype").ok()?.as_name().ok()? == b"Type0"
-            && font.has(b"RectoAlphabet"))
+            && font.has(b"ArnoAlphabet"))
         .then_some((id, font))
     });
     let mut chars = match existing {
         Some((_, font)) => font
-            .get(b"RectoAlphabet")
+            .get(b"ArnoAlphabet")
             .ok()
             .and_then(|v| v.as_str().ok())
             .filter(|b| b.len() <= 4 * 65536 && b.starts_with(b" "))
@@ -125,7 +125,7 @@ pub(super) fn shared(editor: &Editor, change: &mut Change, pages: &[Arc<OcrPage>
     let unicode = compressed(change, Dictionary::new(), cmap(&chars))?;
     dict.set("ToUnicode", unicode);
     dict.set(
-        "RectoAlphabet",
+        "ArnoAlphabet",
         Object::String(chars.into_bytes(), lopdf::StringFormat::Hexadecimal),
     );
     change.set(id, dict);

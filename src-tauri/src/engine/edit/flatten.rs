@@ -88,7 +88,7 @@ pub(super) fn paint(
             .clone(),
         None => Dictionary::new(),
     };
-    let mut name = format!("Recto{}", key.0);
+    let mut name = format!("Arno{}", key.0);
     while xobjects.has(name.as_bytes()) {
         name.push('_');
     }
