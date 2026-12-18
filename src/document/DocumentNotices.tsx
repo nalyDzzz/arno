@@ -22,7 +22,7 @@ function persistent(id: NoticeId) {
 /**
  * HOOK(qpdf): "Save clean copy" rewrites the file without the earlier
  * revisions (qpdf --linearize or a full rewrite), so removed content is
- * really gone. qpdf isn't part of Recto yet; until it is, this returns
+ * really gone. qpdf isn't part of Arno yet; until it is, this returns
  * nothing and the notice only explains. Turn it on by setting
  * CLEAN_COPY_AVAILABLE and calling the engine's clean-save command here.
  */

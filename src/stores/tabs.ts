@@ -13,11 +13,11 @@ export interface StartTab {
   kind: "start";
 }
 
-/** A copy Recto kept of unsaved changes (ARCHITECTURE: recovery). */
+/** A copy Arno kept of unsaved changes (ARCHITECTURE: recovery). */
 export interface RecoveredInfo {
   /** The recovery file in app data, which this tab has open. */
   recoveryPath: string;
-  /** Where the document came from, when Recto knows it. */
+  /** Where the document came from, when Arno knows it. */
   originalPath?: string;
 }
 
@@ -336,7 +336,7 @@ export const useTabs = create<TabsState>()((set, get) => {
           doc: undefined,
           error: {
             code: "internal",
-            message: "Recto stopped working on this file twice in a row.",
+            message: "Arno stopped working on this file twice in a row.",
           },
         });
         return;

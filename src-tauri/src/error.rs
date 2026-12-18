@@ -76,7 +76,7 @@ impl AppError {
     pub fn engine_unavailable() -> Self {
         Self::new(
             ErrorCode::EngineUnavailable,
-            "PDF engine unavailable. Restart Recto.",
+            "PDF engine unavailable. Restart Arno.",
         )
     }
     pub fn missing_document() -> Self {

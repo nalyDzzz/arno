@@ -146,7 +146,7 @@ export function padBounds(bounds: Bounds, margin: number, width: number, height:
   };
 }
 
-/** The engine takes stamp images up to 4,194,304 pixels; Recto keeps signatures well under. */
+/** The engine takes stamp images up to 4,194,304 pixels; Arno keeps signatures well under. */
 export const MAX_SIGNATURE_PIXELS = 1_500_000;
 export const MAX_SIGNATURE_SIDE = 2400;
 

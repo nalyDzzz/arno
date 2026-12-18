@@ -33,7 +33,7 @@ fn main() {
             Ok(())
         })
         .on_window_event(commands::edit::guard_close)
-        .register_asynchronous_uri_scheme_protocol("recto", commands::render::handle)
+        .register_asynchronous_uri_scheme_protocol("arno", commands::render::handle)
         .invoke_handler(tauri::generate_handler![
             commands::launch::take_launch_paths,
             commands::ai::get_settings,
@@ -102,6 +102,6 @@ fn main() {
         ])
         .run(tauri::generate_context!());
     if let Err(error) = result {
-        startup::fatal(&format!("Recto could not start.\n\n{error}"));
+        startup::fatal(&format!("Arno could not start.\n\n{error}"));
     }
 }

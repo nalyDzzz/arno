@@ -74,7 +74,7 @@ export const useRecovery = create<RecoveryState>()((set, get) => ({
     );
   },
   async discard(offer) {
-    // Recto holds an open copy; let go of it first.
+    // Arno holds an open copy; let go of it first.
     const open = useTabs
       .getState()
       .tabs.find((tab): tab is DocTab => tab.kind === "doc" && pathKey(tab.path) === pathKey(offer.path));
@@ -87,7 +87,7 @@ export const useRecovery = create<RecoveryState>()((set, get) => ({
       await deleteRecoveryFile(offer.path);
       dismissRecovery(offer.path);
     } catch {
-      showToast({ kind: "error", text: "Recto couldn't delete this recovery copy." });
+      showToast({ kind: "error", text: "Arno couldn't delete this recovery copy." });
     }
   },
 }));
@@ -141,8 +141,8 @@ export function startRecovery(): () => void {
       key: "recovery",
       text:
         offers.length === 1
-          ? `Recto kept unsaved changes to ${offers[0]!.title}.`
-          : `Recto kept unsaved changes to ${offers.length} documents.`,
+          ? `Arno kept unsaved changes to ${offers[0]!.title}.`
+          : `Arno kept unsaved changes to ${offers.length} documents.`,
       action: { label: "Review", run: () => useTabs.getState().newStartTab() },
     });
   };
@@ -174,7 +174,7 @@ export function startRecovery(): () => void {
       showToast({
         kind: "error",
         key: "recovery",
-        text: `Recto had to reopen ${tab.title}. Your unsaved changes are in a recovered copy.`,
+        text: `Arno had to reopen ${tab.title}. Your unsaved changes are in a recovered copy.`,
         action: { label: "Open copy", run: () => useRecovery.getState().open(offer) },
       });
     }), 500);

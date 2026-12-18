@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Saved signatures and initials: transparent PNGs kept in Recto's settings
+// Saved signatures and initials: transparent PNGs kept in Arno's settings
 // store in app data, never sent anywhere. Placing one adds a Stamp.
 import { create } from "zustand";
 import type { DocId, Point } from "../lib/api/types";

@@ -140,7 +140,7 @@ export function renderUrl({
     params.set("w", String(tile.width));
     params.set("h", String(tile.height));
   }
-  return `${convertFileSrc("render", "recto")}/${encodeURIComponent(docId)}/${pageIndex}?${params}`;
+  return `${convertFileSrc("render", "arno")}/${encodeURIComponent(docId)}/${pageIndex}?${params}`;
 }
 
 export function renderPage(request: RenderRequest, signal?: AbortSignal) {

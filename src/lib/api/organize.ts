@@ -46,7 +46,7 @@ export async function insertTempPath(): Promise<string> {
   try {
     const folder = await tempDir();
     const separator = folder.endsWith("\\") || folder.endsWith("/") ? "" : "\\";
-    return `${folder}${separator}recto-insert-${crypto.randomUUID()}.pdf`;
+    return `${folder}${separator}arno-insert-${crypto.randomUUID()}.pdf`;
   } catch (error) {
     throw asAppError(error);
   }

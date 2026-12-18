@@ -78,8 +78,8 @@ export function editWarnings(result: Pick<EditResult, "removedDestinations" | "s
   if (scripts > 0) {
     warnings.push(
       scripts === 1
-        ? "Recto left out 1 script from the added pages. Scripts from other files are never copied."
-        : `Recto left out ${scripts} scripts from the added pages. Scripts from other files are never copied.`,
+        ? "Arno left out 1 script from the added pages. Scripts from other files are never copied."
+        : `Arno left out ${scripts} scripts from the added pages. Scripts from other files are never copied.`,
     );
   }
   return warnings;

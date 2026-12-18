@@ -108,7 +108,7 @@ export function QuickAnnotateBar({
   const markup = (tool: MarkupTool) =>
     void markupSelection(doc.docId, tool)
       .then((made) => {
-        if (made.length === 0) showToast({ kind: "error", text: "Recto couldn't find text to mark up in the selection." });
+        if (made.length === 0) showToast({ kind: "error", text: "Arno couldn't find text to mark up in the selection." });
       })
       .finally(refocus);
 
@@ -151,7 +151,7 @@ export function QuickAnnotateBar({
           onClick={() =>
             void copySelection().then(
               () => showToast({ kind: "success", text: "Copied" }),
-              () => showToast({ kind: "error", text: "Recto couldn't copy the text." }),
+              () => showToast({ kind: "error", text: "Arno couldn't copy the text." }),
             )
           }
         />

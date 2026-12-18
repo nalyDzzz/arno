@@ -24,7 +24,7 @@ export function isCertified(doc: Doc) {
 }
 
 export function organizeBlock(doc: Doc, action: OrganizeAction): string | null {
-  if (doc.needsRepair) return "This file is damaged, so Recto opens it view-only.";
+  if (doc.needsRepair) return "This file is damaged, so Arno opens it view-only.";
   const { assemble, copy, modify } = doc.permissions;
   const certified = isCertified(doc);
   if (action === "output") {

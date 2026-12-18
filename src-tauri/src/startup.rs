@@ -12,19 +12,19 @@ pub fn initialize(app: &tauri::App) -> Result<(), String> {
     // this probe fails. Report the problem once, in both build modes.
     #[cfg(windows)]
     tauri::webview_version().map_err(|_| {
-        "Recto requires the Microsoft Edge WebView2 Runtime. Install or repair it and try again."
+        "Arno requires the Microsoft Edge WebView2 Runtime. Install or repair it and try again."
     })?;
     let resources = app
         .path()
         .resource_dir()
-        .map_err(|e| format!("Cannot locate Recto's resources.\n\n{e}"))?;
+        .map_err(|e| format!("Cannot locate Arno's resources.\n\n{e}"))?;
     let recovery = app
         .path()
         .app_data_dir()
         .map_err(|e| format!("Cannot locate application data: {e}"))?
         .join("recovery");
     let engine = Engine::start_with_recovery(resources, recovery).map_err(|e| {
-        format!("Recto could not load PDFium. Reinstall Recto to restore pdfium.dll.\n\n{e}")
+        format!("Arno could not load PDFium. Reinstall Arno to restore pdfium.dll.\n\n{e}")
     })?;
     app.manage(engine);
     let config = app
@@ -41,7 +41,7 @@ pub fn initialize(app: &tauri::App) -> Result<(), String> {
             builder.build()
         })
         .map_err(|e| {
-            format!("Recto could not open its window. Install or repair the Microsoft Edge WebView2 Runtime and try again.\n\n{e}")
+            format!("Arno could not open its window. Install or repair the Microsoft Edge WebView2 Runtime and try again.\n\n{e}")
         })?;
     // Without the overlay the caption buttons still work; only the Snap
     // Layouts flyout over Maximize is lost.
@@ -49,8 +49,8 @@ pub fn initialize(app: &tauri::App) -> Result<(), String> {
         eprintln!("Snap Layouts overlay unavailable: {error}");
     }
     // The UI may only open this store; it cannot load one at another path.
-    // A damaged settings file must not stop Recto from opening documents.
-    if let Err(error) = app.store("recto.json") {
+    // A damaged settings file must not stop Arno from opening documents.
+    if let Err(error) = app.store("arno.json") {
         eprintln!("Settings storage unavailable: {error}");
     }
     Ok(())
@@ -68,7 +68,7 @@ pub fn fatal(message: &str) -> ! {
             MessageBoxW(
                 std::ptr::null_mut(),
                 text.as_ptr(),
-                windows_sys::w!("Recto"),
+                windows_sys::w!("Arno"),
                 MB_ICONERROR | MB_OK,
             );
         }
@@ -101,7 +101,7 @@ fn origin(url: &Url) -> Option<String> {
 }
 
 pub fn main_webview() -> plugin::TauriPlugin<Wry> {
-    plugin::Builder::new("recto-main")
+    plugin::Builder::new("arno-main")
         .on_navigation(|webview, url| {
             webview.label() != "main"
                 || app_origin(webview).is_some_and(|trusted| origin(url).as_ref() == Some(&trusted))

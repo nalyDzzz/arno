@@ -7,7 +7,7 @@
 //    while selecting, and is moved right after (or before) the span being
 //    selected, so the jump is limited to that span.
 // 2. Starting: a press on empty page space has no text under it, so the
-//    browser picks an arbitrary caret. Recto places the caret at the nearest
+//    browser picks an arbitrary caret. Arno places the caret at the nearest
 //    run (textHit.ts) and extends the selection itself until release.
 import { boxToPage, nearestRun } from "./textHit";
 import type { Rotation } from "./layout";

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Create a signature or initials (Draw, Type or Image) as a transparent PNG,
-// keep it in Recto's settings on this computer, and place it; or manage the
+// keep it in Arno's settings on this computer, and place it; or manage the
 // saved ones. Drawing is smoothed; a photo's paper is made transparent.
 import { Trash2, Upload } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -128,7 +128,7 @@ function CreateDialog({ dialog, onClose }: { dialog: SignatureDialogState & { ki
         Keep for next time
       </label>
       <p className={styles.privacy}>
-        Saved {initials ? "initials" : "signatures"} stay on this computer, in Recto's settings. Placing one adds an
+        Saved {initials ? "initials" : "signatures"} stay on this computer, in Arno's settings. Placing one adds an
         image to the page; it isn't a certificate-based digital signature.
       </p>
     </Dialog>
@@ -321,7 +321,7 @@ function ImagePad({ onChange }: { onChange: (image: SignatureImage | null) => vo
     try {
       setBitmap({ name: file.name, image: await createImageBitmap(file) });
     } catch {
-      setProblem("Recto couldn't read that image.");
+      setProblem("Arno couldn't read that image.");
     }
   };
 

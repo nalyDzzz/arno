@@ -371,7 +371,7 @@ function MoreMenu({
       shortcut: "Ctrl+/",
       onSelect: () => runCommand("shortcutsSheet"),
     },
-    { id: "about", label: "About Recto", onSelect: () => runCommand("about") },
+    { id: "about", label: "About Arno", onSelect: () => runCommand("about") },
   ];
   return (
     <>

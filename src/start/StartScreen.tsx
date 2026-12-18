@@ -14,8 +14,8 @@ import { useTabs } from "../stores/tabs";
 import { openFileDialog } from "../app/commands";
 import styles from "./StartScreen.module.css";
 
-/** Recto's mark: a left page in outline and a filled right page. */
-export function RectoMark({ size = 28 }: { size?: number }) {
+/** Arno's mark: a left page in outline and a filled right page. */
+export function ArnoMark({ size = 28 }: { size?: number }) {
   return (
     <svg
       width={size}
@@ -150,7 +150,7 @@ function moveBetweenRows(event: KeyboardEvent<HTMLElement>) {
   }
 }
 
-/** Unsaved work Recto kept when a document closed unexpectedly. */
+/** Unsaved work Arno kept when a document closed unexpectedly. */
 function RecoveredSection({ offers }: { offers: RecoveryOffer[] }) {
   const [pending, setPending] = useState<RecoveryOffer | null>(null);
   const { open, discard } = useRecovery.getState();
@@ -170,7 +170,7 @@ function RecoveredSection({ offers }: { offers: RecoveryOffer[] }) {
         Recovered changes
       </h2>
       <p className={styles.recoveredHint}>
-        Recto kept these unsaved changes when a document closed unexpectedly. Open one to check it, then save it to
+        Arno kept these unsaved changes when a document closed unexpectedly. Open one to check it, then save it to
         keep it.
       </p>
       <ul className={styles.list} onKeyDown={moveBetweenRows}>
@@ -246,9 +246,9 @@ export function StartScreen() {
       <div className={styles.inner}>
         <div className={styles.brand}>
           <span className={styles.mark}>
-            <RectoMark />
+            <ArnoMark />
           </span>
-          Recto
+          Arno
         </div>
         <div className={styles.openRow}>
           <Button

@@ -14,7 +14,7 @@ import { BINDINGS } from "../shortcuts/bindings";
 import { formatKeys } from "../shortcuts/keymap";
 import { useSettings, type Theme } from "../stores/settings";
 import { activeTab, useTabs } from "../stores/tabs";
-import { RectoMark } from "../start/StartScreen";
+import { ArnoMark } from "../start/StartScreen";
 import { formatBytes, formatPdfDate } from "./format";
 import styles from "./dialogs.module.css";
 
@@ -153,13 +153,13 @@ function AboutDialog({ onClose }: { onClose: () => void }) {
     void appVersion().then(setVersion);
   }, []);
   return (
-    <Dialog title="About Recto" onClose={onClose} footer={<CloseFooter onClose={onClose} />}>
+    <Dialog title="About Arno" onClose={onClose} footer={<CloseFooter onClose={onClose} />}>
       <div className={styles.about}>
         <span className={styles.aboutMark}>
-          <RectoMark size={40} />
+          <ArnoMark size={40} />
         </span>
         <div>
-          <p className={styles.text}>Recto{version && ` ${version}`}</p>
+          <p className={styles.text}>Arno{version && ` ${version}`}</p>
           <p className={styles.settingHint}>
             A lightweight PDF reader. Free software under the GNU GPL, version 3 or later. Pages are
             rendered with PDFium.
@@ -178,7 +178,7 @@ function OpenLinkDialog({ uri, onClose }: { uri: string; onClose: () => void }) 
     onClose();
     if (!link) return;
     openExternal(link.url).catch(() =>
-      showToast({ kind: "error", text: mail ? "Recto couldn't start your email app." : "Recto couldn't open the link in your browser." }),
+      showToast({ kind: "error", text: mail ? "Arno couldn't start your email app." : "Arno couldn't open the link in your browser." }),
     );
   };
   return (
@@ -198,8 +198,8 @@ function OpenLinkDialog({ uri, onClose }: { uri: string; onClose: () => void }) 
         {link
           ? mail
             ? "It opens a new message in your email app."
-            : "It opens in your web browser, outside Recto."
-          : "Recto opens only web and email links."}
+            : "It opens in your web browser, outside Arno."
+          : "Arno opens only web and email links."}
       </p>
       {/* Show what will open, after normalization: never the raw text. */}
       {link && <p className={styles.linkTarget}>{link.target}</p>}

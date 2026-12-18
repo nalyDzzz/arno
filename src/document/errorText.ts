@@ -44,9 +44,9 @@ export type EditAction =
 export function editErrorText(error: AppError, action: EditAction = "edit"): string {
   switch (error.code) {
     case "readOnlyFile":
-      return "This file is read-only, so Recto can't save over it. Use Save as to save a copy somewhere else.";
+      return "This file is read-only, so Arno can't save over it. Use Save as to save a copy somewhere else.";
     case "saveFailed":
-      return "Recto couldn't save the file. Your changes are still open here: try again, or use Save as to save a copy.";
+      return "Arno couldn't save the file. Your changes are still open here: try again, or use Save as to save a copy.";
     case "restricted":
       if (action === "print") return "The document's permissions don't allow printing.";
       if (action === "fill") return "The document's permissions don't allow filling in its form.";
@@ -57,47 +57,47 @@ export function editErrorText(error: AppError, action: EditAction = "edit"): str
       if (action === "import") return "That file's permissions don't allow copying its pages.";
       return "The document's permissions don't allow this change.";
     case "needsRepair":
-      return "This file is damaged, so Recto opens it view-only. Repairing files comes in a later version.";
+      return "This file is damaged, so Arno opens it view-only. Repairing files comes in a later version.";
     case "unsupportedCharacters": {
       const chars = unsupportedCharacters(error.message);
       const what = chars.length ? list(chars) : "some of these characters";
-      return `Recto can't write ${what} into the page yet: the built-in font covers Western European letters only. Remove ${chars.length === 1 ? "it" : "them"} and try again.`;
+      return `Arno can't write ${what} into the page yet: the built-in font covers Western European letters only. Remove ${chars.length === 1 ? "it" : "them"} and try again.`;
     }
     case "unsupportedAnnotation":
-      return "This annotation comes from another app and its style is locked. Recto can move or delete it, but not restyle it.";
+      return "This annotation comes from another app and its style is locked. Arno can move or delete it, but not restyle it.";
     case "unsupportedXfa":
-      return "This form is built with XFA, which Recto can't fill. Use an app that supports XFA forms.";
+      return "This form is built with XFA, which Arno can't fill. Use an app that supports XFA forms.";
     case "unsavedChanges":
       return "The document changed before it closed. Close again to review the unsaved changes.";
     case "invalidEdit":
-      return "Recto couldn't make that change because the document changed. Try again.";
+      return "Arno couldn't make that change because the document changed. Try again.";
     case "unsupported":
       if (action === "save")
-        return "Recto saves changes as an update added to the end of the file. Rewriting the whole file comes in a later version.";
-      return "Recto can't make this change to this file yet.";
+        return "Arno saves changes as an update added to the end of the file. Rewriting the whole file comes in a later version.";
+      return "Arno can't make this change to this file yet.";
     case "io":
-      return "Recto couldn't read or write the file. Check that it is still there and try again.";
+      return "Arno couldn't read or write the file. Check that it is still there and try again.";
     case "fileNotFound":
-      return "The file is no longer where Recto opened it from.";
+      return "The file is no longer where Arno opened it from.";
     case "pageOutOfRange":
     case "brokenPage":
-      return "That page can't be changed because Recto can't load it.";
+      return "That page can't be changed because Arno can't load it.";
     case "signedDocument":
       return "This document is digitally signed. Changing its pages makes the signature report that the document was modified after signing.";
     case "documentChanged":
-      return "The document changed while Recto was working on it. Try again.";
+      return "The document changed while Arno was working on it. Try again.";
     case "sourceInvalid":
-      return "Recto couldn't read the other file: it is damaged or isn't a PDF.";
+      return "Arno couldn't read the other file: it is damaged or isn't a PDF.";
     case "pathExists":
-      return "A file with that name already exists. Recto never replaces files here: choose another name or folder.";
+      return "A file with that name already exists. Arno never replaces files here: choose another name or folder.";
     case "tooLarge":
-      return "That is more than Recto can organize at once: up to 384 MB of PDF, or 128 MB per image. Try smaller files or fewer at a time.";
+      return "That is more than Arno can organize at once: up to 384 MB of PDF, or 128 MB per image. Try smaller files or fewer at a time.";
     case "passwordRequired":
     case "invalidPassword":
       return "That file is protected with a password.";
     case "invalidPdf":
       return "That file is damaged or isn't a PDF.";
     default:
-      return "Recto couldn't make that change.";
+      return "Arno couldn't make that change.";
   }
 }

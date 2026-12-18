@@ -356,7 +356,7 @@ function SignedDialog({ dialog }: { dialog: Of<"signed"> }) {
         signature as <strong>modified after signing</strong>.
       </p>
       <p className={styles.text}>
-        The signature stays in the file. You can undo the change until you close the document; Recto asks only once
+        The signature stays in the file. You can undo the change until you close the document; Arno asks only once
         for this document.
       </p>
     </Dialog>
@@ -541,7 +541,7 @@ function SplitDialog({ dialog, doc }: { dialog: Of<"split">; doc: DocumentInfo }
       <Row label="Folder">{folderField}</Row>
       <Row
         label="File names"
-        hint={errors.pattern ?? "{n} is the part number, {start} and {end} its first and last page. Recto adds .pdf."}
+        hint={errors.pattern ?? "{n} is the part number, {start} and {end} its first and last page. Arno adds .pdf."}
       >
         <TextInput label="File names" value={pattern} onChange={setPattern} invalid={Boolean(errors.pattern)} />
       </Row>
@@ -650,7 +650,7 @@ function ExportImagesDialog({ dialog, doc }: { dialog: Of<"exportImages">; doc: 
         <Select label="Resolution" value={dpi} onChange={setDpi} options={DPIS} />
       </Row>
       <Row label="Folder">{folderField}</Row>
-      <Row label="File names" hint={patternError(pattern, ["{n}"]) ?? "{n} is the page number. Recto adds the extension."}>
+      <Row label="File names" hint={patternError(pattern, ["{n}"]) ?? "{n} is the page number. Arno adds the extension."}>
         <TextInput label="File names" value={pattern} onChange={setPattern} invalid={Boolean(patternError(pattern, ["{n}"]))} />
       </Row>
     </Dialog>
@@ -897,7 +897,7 @@ function RemoveStampsDialog({ dialog, doc }: { dialog: Of<"removeStamps">; doc: 
   return (
     <Dialog title="Remove stamps" onClose={close} footer={<Footer action="Remove" onAction={remove} disabled={Boolean(pages.error)} />}>
       <p className={styles.text}>
-        Removes the watermarks, headers, footers and page numbers Recto added. Stamps made by other apps stay.
+        Removes the watermarks, headers, footers and page numbers Arno added. Stamps made by other apps stay.
       </p>
       <Row label="Pages">{pages.field}</Row>
     </Dialog>

@@ -238,7 +238,7 @@ mod tests {
     }
 
     fn request(path: &str) -> Request<Vec<u8>> {
-        Request::get(format!("recto://localhost{path}"))
+        Request::get(format!("arno://localhost{path}"))
             .body(vec![])
             .unwrap()
     }

@@ -19,7 +19,7 @@ export interface ExternalLink {
   mail: boolean;
 }
 
-/** What a link would open, or null if Recto must not open it. */
+/** What a link would open, or null if Arno must not open it. */
 export function externalLink(uri: string): ExternalLink | null {
   const raw = uri.trim();
   if (DECEPTIVE.test(raw)) return null;
@@ -44,7 +44,7 @@ function mailAddress(path: string) {
   }
 }
 
-/** The URL if Recto may open it, otherwise null. */
+/** The URL if Arno may open it, otherwise null. */
 export function externalUrl(uri: string): string | null {
   return externalLink(uri)?.url ?? null;
 }
@@ -57,7 +57,7 @@ export function visibleUri(uri: string): string {
 /** Opens a confirmed link in the default browser or mail app. */
 export async function openExternal(uri: string): Promise<void> {
   const url = externalUrl(uri);
-  if (!url) throw { code: "unsupported", message: "Recto opens only web and email links." };
+  if (!url) throw { code: "unsupported", message: "Arno opens only web and email links." };
   try {
     await openUrl(url);
   } catch (error) {
