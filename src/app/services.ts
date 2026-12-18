@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // App-wide wiring that is not a component: keyboard dispatch, persistence,
 // theme, window title, launch paths, file drops and the recent-files list.
-import { defaultCommentAuthor, renderPage } from "../lib/api";
+import { renderPage } from "../lib/api";
 import type { DocumentInfo } from "../lib/api/types";
 import { onOpenPaths, takeLaunchPaths } from "../lib/api/launch";
 import { readValue, writeValue } from "../lib/api/persist";
@@ -112,10 +112,6 @@ async function persistence(): Promise<Cleanup> {
     readValue<unknown>("organize").catch(() => undefined),
   ]);
   if (settings !== undefined) useSettings.getState().hydrate(settings);
-  if (useSettings.getState().commentAuthor === undefined) {
-    const name = await defaultCommentAuthor().catch(() => "");
-    if (useSettings.getState().commentAuthor === undefined) useSettings.getState().setCommentAuthor(name);
-  }
   if (recents !== undefined) useRecents.getState().hydrate(recents);
   if (annotate !== undefined) useAnnotate.getState().hydrate(annotate);
   if (signatures !== undefined) useSignatures.getState().hydrate(signatures);

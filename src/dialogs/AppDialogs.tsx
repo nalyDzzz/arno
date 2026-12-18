@@ -64,10 +64,10 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
       <div className={styles.settingRow}>
         <div>
           <label className={styles.settingLabel} htmlFor="comment-author">Name shown on your comments</label>
-          <div className={styles.settingHint} id="author-hint">Saved in the PDF with each comment.</div>
+          <div className={styles.settingHint} id="author-hint">Comments are saved without a name until you set one.</div>
         </div>
         <Field>
-          <input id="comment-author" aria-describedby="author-hint" value={author ?? ""}
+          <input id="comment-author" aria-describedby="author-hint" value={author}
             onChange={(event) => useSettings.getState().setCommentAuthor(event.target.value)} />
         </Field>
       </div>

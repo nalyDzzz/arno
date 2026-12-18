@@ -394,7 +394,6 @@ interface EditResult {
   dirty: boolean; canUndo: boolean; canRedo: boolean
   undoLabel?: string; redoLabel?: string; annotationId?: string
 }
-defaultCommentAuthor(): string // Windows display name or user name, used until changed or cleared in Settings
 getEditState(docId): EditResult
 undo(docId): EditResult
 redo(docId): EditResult
@@ -448,6 +447,7 @@ flattenForm(docId, pageIndex?: number): EditResult
 ```
 
 - Selection is inclusive, in extraction order in either drag direction. Empty pages return empty text and quads.
+- New annotations omit the optional PDF title entry /T unless an author is supplied. The UI uses only the name typed in Settings. Older settings cannot distinguish a typed name from an automatically populated Windows name, so users must enter it again. Unrelated edits preserve existing /T entries. The first successful anonymous annotation shows a Settings tip once per profile.
 - New markup accepts selection quads. Ink needs paths, a Line accepts endpoints and None/OpenArrow/ClosedArrow endings, a Stamp needs an image. Opacity is 0–1. A rect-only patch transforms existing points with the rect. Imported annotations retain their appearance. Unsupported style or rich-content changes return unsupportedAnnotation. Deleting or flattening the parent removes its popups and reply tree. Create returns the new annotationId. Use flattenAnnotation on a signature Stamp to paint it permanently into page content. This does not sign with a certificate.
 - Unchecked checkboxes and radio buttons report checked=false and value="Off". Set button states by exportValue or "Off", choices by option value. A group update, reset or flatten is one undo step even across pages. Flatten only the requested widgets, keeping other annotations interactive.
 - DocumentInfo gains dirty, needsRepair and permissions { annotate, fillForms, modify } for the effective password and PDFium-reported DocMDP certification permissions. Repaired tables and files with bytes before the PDF header are view-only (needsRepair). Disallowed edits return restricted. Flatten also requires modify. Query getEditState for current status and revisions. For edits, invalidate changedPages only. RenderRequest accepts revision (cache key) and hideAnnotations (default false, widgets stay visible). Ignore late bitmaps for obsolete revisions. Close refuses dirty documents unless forced.

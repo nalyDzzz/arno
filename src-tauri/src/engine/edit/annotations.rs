@@ -451,7 +451,6 @@ impl Annotation {
             dictionary! {"Type"=>"Border","W"=>self.stroke_width,"S"=>"S"},
         );
         dict.set("Contents", text_string(&self.contents));
-        dict.set("T", text_string(&self.author));
         dict.set("M", text_string(&self.modified));
         dict.remove(b"RC");
         if MARKUP.contains(&self.subtype.as_str()) {
@@ -719,6 +718,14 @@ impl Document {
                 }
                 dict.set("IRT", parent);
             }
+            // Preserve existing /T objects verbatim on unrelated edits.
+            if author {
+                if a.author.trim().is_empty() {
+                    dict.remove(b"T");
+                } else {
+                    dict.set("T", text_string(&a.author));
+                }
+            }
             if foreign {
                 // A normal appearance maps to Rect. Preserve the exact stream,
                 // its resources, rich text, fills and border style.
@@ -728,9 +735,6 @@ impl Document {
                     if let Ok(value) = geometry.get(k.as_bytes()) {
                         dict.set(k, value.clone());
                     }
-                }
-                if author {
-                    dict.set("T", text_string(&a.author));
                 }
                 if contents {
                     dict.set("Contents", text_string(&a.contents));

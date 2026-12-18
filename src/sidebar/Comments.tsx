@@ -30,6 +30,10 @@ import {
 import type { SidebarPanelProps } from "./Sidebar";
 import styles from "./Comments.module.css";
 
+export function CommentAuthor({ author }: Pick<Annotation, "author">) {
+  return author.trim() ? <span className={styles.author}>{author}</span> : null;
+}
+
 interface Loaded {
   docId: string;
   byPage: ReadonlyMap<number, Annotation[]>;
@@ -342,7 +346,7 @@ export function Comments({ tabId, doc }: SidebarPanelProps) {
                       )}
                     </span>
                     {text && <span className={styles.text}>{text}</span>}
-                    {annotation.author && <span className={styles.author}>{annotation.author}</span>}
+                    <CommentAuthor author={annotation.author} />
                   </button>
                   <IconButton
                     icon={Ellipsis}

@@ -9,7 +9,8 @@ export const SIDEBAR_DEFAULT = 216;
 
 export interface Settings {
   theme: Theme;
-  commentAuthor?: string;
+  commentAuthor: string;
+  authorTipShown: boolean;
   sidebarWidth: number;
   darkPages: boolean;
   /** Tint fillable form fields (the form bar's "Highlight fields"). */
@@ -18,6 +19,8 @@ export interface Settings {
 
 export const DEFAULT_SETTINGS: Settings = {
   theme: "system",
+  commentAuthor: "",
+  authorTipShown: false,
   sidebarWidth: SIDEBAR_DEFAULT,
   darkPages: false,
   highlightFields: false,
@@ -25,6 +28,7 @@ export const DEFAULT_SETTINGS: Settings = {
 
 interface SettingsState extends Settings {
   setCommentAuthor(author: string): void;
+  claimAuthorTip(): boolean;
   setTheme(theme: Theme): void;
   setSidebarWidth(width: number): void;
   setDarkPages(on: boolean): void;
@@ -39,9 +43,11 @@ export function clampSidebarWidth(width: number) {
 
 /** Accepts whatever was on disk and keeps only valid values. */
 export function sanitizeSettings(saved: unknown): Settings {
-  const value = (saved && typeof saved === "object" ? saved : {}) as Partial<Settings>;
+  const value = (saved && typeof saved === "object" ? saved : {}) as Partial<Settings> & { chosenCommentAuthor?: unknown };
   return {
-    commentAuthor: typeof value.commentAuthor === "string" ? value.commentAuthor : undefined,
+    // Legacy commentAuthor could be an automatically saved Windows name.
+    commentAuthor: typeof value.chosenCommentAuthor === "string" ? value.chosenCommentAuthor : "",
+    authorTipShown: value.authorTipShown === true,
     theme: value.theme === "light" || value.theme === "dark" ? value.theme : "system",
     sidebarWidth:
       typeof value.sidebarWidth === "number"
@@ -52,9 +58,14 @@ export function sanitizeSettings(saved: unknown): Settings {
   };
 }
 
-export const useSettings = create<SettingsState>()((set) => ({
+export const useSettings = create<SettingsState>()((set, get) => ({
   ...DEFAULT_SETTINGS,
   setCommentAuthor: (commentAuthor) => set({ commentAuthor }),
+  claimAuthorTip() {
+    if (get().authorTipShown || get().commentAuthor.trim()) return false;
+    set({ authorTipShown: true });
+    return true;
+  },
   setTheme: (theme) => set({ theme }),
   setSidebarWidth: (width) => set({ sidebarWidth: clampSidebarWidth(width) }),
   setDarkPages: (darkPages) => set({ darkPages }),
@@ -62,9 +73,10 @@ export const useSettings = create<SettingsState>()((set) => ({
   hydrate: (saved) => set(sanitizeSettings(saved)),
 }));
 
-export function settingsSnapshot(state: Settings): Settings {
+export function settingsSnapshot(state: Settings) {
   return {
-    commentAuthor: state.commentAuthor,
+    chosenCommentAuthor: state.commentAuthor,
+    authorTipShown: state.authorTipShown,
     theme: state.theme,
     sidebarWidth: state.sidebarWidth,
     darkPages: state.darkPages,

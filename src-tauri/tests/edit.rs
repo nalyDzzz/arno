@@ -112,6 +112,45 @@ fn assert_visual(a: &[u8], b: &[u8], label: &str) {
 }
 
 #[test]
+fn saved_notes_only_have_a_title_when_named() {
+    block_on(async {
+        let (_dir, path) = copy("text.pdf");
+        let id = open(&path).await;
+        for author in [None, Some("  "), Some("Sam")] {
+            let mut note = annotation("Text");
+            note.props.author = author.map(str::to_owned);
+            let created = engine()
+                .create_annotation(id.clone(), 0, note)
+                .await
+                .unwrap();
+            engine()
+                .update_annotation(
+                    id.clone(),
+                    0,
+                    created.annotation_id.unwrap(),
+                    AnnotationPatch {
+                        contents: Some("Edited".into()),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+        }
+        save(engine(), &id, "").await;
+        engine().close(id).await.unwrap();
+        let pdf = lopdf::Document::load(path).unwrap();
+        let notes = pdf.get_page_annotations(pdf.get_pages()[&1]).unwrap();
+        assert_eq!(notes.len(), 3);
+        assert!(!notes[0].has(b"T"));
+        assert!(!notes[1].has(b"T"));
+        assert_eq!(
+            lopdf::decode_text_string(notes[2].get(b"T").unwrap()).unwrap(),
+            "Sam"
+        );
+    });
+}
+
+#[test]
 fn saved_text_box_wraps_words_keeps_blank_lines_and_clips() {
     block_on(async {
         let (_dir, path) = copy("text.pdf");

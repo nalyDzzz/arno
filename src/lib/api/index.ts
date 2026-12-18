@@ -100,10 +100,6 @@ export function confirmWindowClose(requestId: string) {
   return invoke<void>("confirmWindowClose", { requestId });
 }
 
-export function defaultCommentAuthor() {
-  return invoke<string>("defaultCommentAuthor", {});
-}
-
 /** Open a selected recovery copy via openDocument, then Save As. */
 export function listRecoveryFiles() {
   return invoke<RecoveryFile[]>("listRecoveryFiles", {});
